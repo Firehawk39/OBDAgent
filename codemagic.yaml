@@ -1,0 +1,50 @@
+workflows:
+  ios-unsigned-ipa:
+    name: OBDAgent iOS 15+ Unsigned IPA (iPhone SE Baseline)
+    max_build_duration: 30
+    instance_type: mac_mini_m2
+    environment:
+      xcode: latest
+    scripts:
+      - name: Generate Xcode project with XcodeGen
+        script: |
+          cd CarOBDiOS
+          if ! command -v xcodegen >/dev/null 2>&1; then
+            brew install xcodegen
+          fi
+          xcodegen generate
+      - name: Run CarOBDCore unit tests
+        script: |
+          cd CarOBDiOS
+          SIM_UDID=$(xcrun simctl list devices available iPhone | grep -m1 -oE '[0-9A-F-]{36}')
+          echo "Using Simulator UDID: $SIM_UDID"
+          xcodebuild test \
+            -project OBDAgent.xcodeproj \
+            -scheme CarOBDCoreTests \
+            -destination "platform=iOS Simulator,id=$SIM_UDID" \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY=""
+      - name: Build unsigned arm64 iOS 15+ app
+        script: |
+          cd CarOBDiOS
+          xcodebuild build \
+            -project OBDAgent.xcodeproj \
+            -scheme OBDAgent \
+            -configuration Release \
+            -sdk iphoneos \
+            -derivedDataPath build \
+            ARCHS=arm64 \
+            ONLY_ACTIVE_ARCH=NO \
+            IPHONEOS_DEPLOYMENT_TARGET=15.0 \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY=""
+      - name: Package unsigned IPA
+        script: |
+          mkdir -p build_ipa/Payload
+          cp -R CarOBDiOS/build/Build/Products/Release-iphoneos/OBDAgent.app build_ipa/Payload/
+          cd build_ipa
+          zip -qry ../OBDAgent-unsigned.ipa Payload
+    artifacts:
+      - OBDAgent-unsigned.ipa

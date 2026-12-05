@@ -1,0 +1,26 @@
+[
+  {
+    "id": "ecm_2124_10",
+    "group": "Engine Actuators (22E024 / 2124)",
+    "name": "MIL",
+    "codeHex": "10",
+    "requestHeader": "7E0",
+    "responseHeader": "7E8",
+    "openSession": "1003",
+    "startCommand": "30100A",
+    "stopCommand": "301000",
+    "notes": "Hyundai/Kia Engine Actuator Test. Ignition ON, engine OFF unless specified."
+  },
+  {
+    "id": "ecm_2124_12",
+    "group": "Engine Actuators (22E024 / 2124)",
+    "name": "Fuel pump relay",
+    "codeHex": "12",
+    "requestHeader": "7E0",
+    "responseHeader": "7E8",
+    "openSession": "1003",
+    "startCommand": "30120A",
+    "stopCommand": "301200",
+    "notes": "Hyundai/Kia Engine Actuator Test. Ignition ON, engine OFF unless specified."
+  }
+]

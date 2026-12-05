@@ -1,0 +1,40 @@
+[
+  {
+    "id": "hk_dct7_adaptation",
+    "category": "Transmission (7DCT)",
+    "name": "DCT7 Transmission Adaptation",
+    "description": "WARNING! Experimental option! Resets & re-learns 7-speed dry Dual Clutch Transmission (D7UF1 / 7DCT) touch-points and clutch fork positions.",
+    "notes": "Step 1: Ignition ON, Engine OFF, Selector in P (~30-60s).\nStep 2: Ignition ON, Engine RUNNING at idle, Selector in P (~60s).\nAfter both steps: turn ignition OFF and wait 30s.",
+    "requestHeader": "7E1",
+    "responseHeader": "7E9",
+    "openSession": "1003",
+    "closeSession": "1001",
+    "readCommand": "",
+    "writePrefix": "31",
+    "preRead": "",
+    "preWrite": "",
+    "postWrite": "3E00",
+    "timingATST": "96",
+    "hasCurrentState": false,
+    "valueType": 0,
+    "multiChangeID": false,
+    "sbi": 0,
+    "dl": 1,
+    "mul": 1,
+    "ofs": 0,
+    "sig": false,
+    "rbs": false,
+    "options": [
+      {
+        "title": "Step 1: Ignition ON, Engine OFF",
+        "valueHex": "01F00301",
+        "readExpected": ""
+      },
+      {
+        "title": "Step 2: Ignition ON, Engine ON (Idle)",
+        "valueHex": "01F00302",
+        "readExpected": ""
+      }
+    ]
+  }
+]

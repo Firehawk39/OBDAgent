@@ -1,0 +1,195 @@
+import Foundation
+
+public enum TemperatureUnitPref: String, Codable, CaseIterable, Sendable {
+    case celsius = "°C"
+    case fahrenheit = "°F"
+}
+
+public enum SpeedUnitPref: String, Codable, CaseIterable, Sendable {
+    case kmh = "km/h"
+    case mph = "mph"
+
+    public var distanceLabel: String {
+        self == .kmh ? "km" : "miles"
+    }
+}
+
+public enum PressureUnitPref: String, Codable, CaseIterable, Sendable {
+    case kpa = "kPa"
+    case hpa = "hPa"
+    case bar = "bar"
+    case psi = "psi"
+}
+
+public enum FuelEconomyUnitPref: String, Codable, CaseIterable, Sendable {
+    case lPer100Km = "L/100km"
+    case kmPerL = "km/L"
+    case mpg = "MPG"
+}
+
+public enum ELMSpeedProfile: String, Codable, CaseIterable, Sendable {
+    case normal = "Normal (Safe)"
+    case fast = "Fast (ATAT2 + 100ms)"
+    case turbo = "Turbo Clone (ATAT2 + 48ms)"
+
+    public var adaptiveTimingCmd: String {
+        switch self {
+        case .normal: return "ATAT1"
+        case .fast, .turbo: return "ATAT2"
+        }
+    }
+
+    public var timeoutCmd: String {
+        switch self {
+        case .normal: return "ATST32" // 50 * 4ms = 200ms
+        case .fast: return "ATST19"   // 25 * 4ms = 100ms
+        case .turbo: return "ATST0C"  // 12 * 4ms = 48ms
+        }
+    }
+}
+
+public struct AppSettings: Codable, Equatable, Sendable {
+    public var temperatureUnit: TemperatureUnitPref = .celsius
+    public var speedUnit: SpeedUnitPref = .kmh
+    public var pressureUnit: PressureUnitPref = .kpa
+    public var fuelEconomyUnit: FuelEconomyUnitPref = .lPer100Km
+    public var speedCorrectionFactor: Double = 1.0
+    public var pollingIntervalMs: Int = 150
+    public var elmSpeedProfile: ELMSpeedProfile = .fast
+    public var batchMode01: Bool = true
+    public var singleFrameHint: Bool = true
+    public var fastSlowTiering: Bool = true
+    public var hudMirrored: Bool = false
+    public var autoConnectLastDevice: Bool = false
+    public var selectedCatalogTitle: String = "i20 (BC3) 1.0 T-GDI (2021-n.d.)"
+    public var safeReadOnlyMode: Bool = true
+    public var gpsTrackingEnabled: Bool = true
+    public var backgroundLoggingEnabled: Bool = true
+
+    public init() {}
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        temperatureUnit = try c.decodeIfPresent(TemperatureUnitPref.self, forKey: .temperatureUnit) ?? .celsius
+        speedUnit = try c.decodeIfPresent(SpeedUnitPref.self, forKey: .speedUnit) ?? .kmh
+        pressureUnit = try c.decodeIfPresent(PressureUnitPref.self, forKey: .pressureUnit) ?? .kpa
+        fuelEconomyUnit = try c.decodeIfPresent(FuelEconomyUnitPref.self, forKey: .fuelEconomyUnit) ?? .lPer100Km
+        speedCorrectionFactor = try c.decodeIfPresent(Double.self, forKey: .speedCorrectionFactor) ?? 1.0
+        pollingIntervalMs = try c.decodeIfPresent(Int.self, forKey: .pollingIntervalMs) ?? 150
+        elmSpeedProfile = try c.decodeIfPresent(ELMSpeedProfile.self, forKey: .elmSpeedProfile) ?? .fast
+        batchMode01 = try c.decodeIfPresent(Bool.self, forKey: .batchMode01) ?? true
+        singleFrameHint = try c.decodeIfPresent(Bool.self, forKey: .singleFrameHint) ?? true
+        fastSlowTiering = try c.decodeIfPresent(Bool.self, forKey: .fastSlowTiering) ?? true
+        hudMirrored = try c.decodeIfPresent(Bool.self, forKey: .hudMirrored) ?? false
+        autoConnectLastDevice = try c.decodeIfPresent(Bool.self, forKey: .autoConnectLastDevice) ?? false
+        selectedCatalogTitle = try c.decodeIfPresent(String.self, forKey: .selectedCatalogTitle) ?? "i20 (BC3) 1.0 T-GDI (2021-n.d.)"
+        safeReadOnlyMode = try c.decodeIfPresent(Bool.self, forKey: .safeReadOnlyMode) ?? true
+        gpsTrackingEnabled = try c.decodeIfPresent(Bool.self, forKey: .gpsTrackingEnabled) ?? true
+        backgroundLoggingEnabled = try c.decodeIfPresent(Bool.self, forKey: .backgroundLoggingEnabled) ?? true
+    }
+}
+
+public enum AppSettingsStore {
+    private static let key = "CarOBD.AppSettings.v1"
+
+    public static func load(defaults: UserDefaults = .standard) -> AppSettings {
+        guard let data = defaults.data(forKey: key),
+              let decoded = try? JSONDecoder().decode(AppSettings.self, from: data) else {
+            return AppSettings()
+        }
+        return decoded
+    }
+
+    public static func save(_ settings: AppSettings, defaults: UserDefaults = .standard) {
+        if let data = try? JSONEncoder().encode(settings) {
+            defaults.set(data, forKey: key)
+        }
+    }
+}
+
+public enum UnitConverter {
+    /// Converts a raw decoded PID value (`fromUnitCode` matching standard OBD unit enum `0...111`)
+    /// into the user's preferred units and applies `speedCorrectionFactor` to speed values.
+    public static func convert(value: Double, fromUnitCode unitCode: Int?, settings: AppSettings) -> (value: Double, label: String) {
+        let baseLabel = CustomPIDDefinition.unitLabel(for: unitCode)
+        guard let code = unitCode else {
+            return (value, baseLabel)
+        }
+
+        switch code {
+        // Temperature: 15 = °C, 16 = °F
+        case 15:
+            if settings.temperatureUnit == .fahrenheit {
+                return (value * 9.0 / 5.0 + 32.0, "°F")
+            }
+            return (value, "°C")
+        case 16:
+            if settings.temperatureUnit == .celsius {
+                return ((value - 32.0) * 5.0 / 9.0, "°C")
+            }
+            return (value, "°F")
+
+        // Speed: 1 = km/h, 2 = mph
+        case 1:
+            let corrected = value * settings.speedCorrectionFactor
+            if settings.speedUnit == .mph {
+                return (corrected * 0.621371, "mph")
+            }
+            return (corrected, "km/h")
+        case 2:
+            let corrected = value * settings.speedCorrectionFactor
+            if settings.speedUnit == .kmh {
+                return (corrected / 0.621371, "km/h")
+            }
+            return (corrected, "mph")
+
+        // Distance: 3 = km, 4 = miles
+        case 3:
+            if settings.speedUnit == .mph {
+                return (value * 0.621371, "miles")
+            }
+            return (value, "km")
+        case 4:
+            if settings.speedUnit == .kmh {
+                return (value / 0.621371, "km")
+            }
+            return (value, "miles")
+
+        // Pressure: 5 = kPa, 47 = psi, 48 = bar, 52 = mbar, 69 = hPa
+        case 5, 47, 48, 52, 69:
+            let kpa: Double
+            switch code {
+            case 5: kpa = value
+            case 47: kpa = value * 6.89476
+            case 48: kpa = value * 100.0
+            case 52, 69: kpa = value * 0.1
+            default: kpa = value
+            }
+            switch settings.pressureUnit {
+            case .kpa: return (kpa, "kPa")
+            case .hpa: return (kpa * 10.0, "hPa")
+            case .bar: return (kpa / 100.0, "bar")
+            case .psi: return (kpa * 0.145038, "psi")
+            }
+
+        // Fuel Economy: 22 = L/100km, 23 = MPG (US), 50 = km/L
+        case 22, 23, 50:
+            guard value > 0 else { return (value, settings.fuelEconomyUnit.rawValue) }
+            let l100: Double
+            switch code {
+            case 22: l100 = value
+            case 23: l100 = 235.214583 / value
+            case 50: l100 = 100.0 / value
+            default: l100 = value
+            }
+            switch settings.fuelEconomyUnit {
+            case .lPer100Km: return (l100, "L/100km")
+            case .kmPerL: return (100.0 / l100, "km/L")
+            case .mpg: return (235.214583 / l100, "MPG")
+            }
+
+        default:
+            return (value, baseLabel)
+        }
+    }
+}

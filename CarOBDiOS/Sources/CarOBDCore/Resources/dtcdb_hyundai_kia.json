@@ -1,0 +1,6 @@
+{
+  "P1111": "Fuel Pump - Electrical / System Pass",
+  "P1115": "Engine Coolant Temperature Input - Abnormal",
+  "P1602": "ECM-TCM Serial Communication Malfunction",
+  "P2187": "System Too Lean at Idle (Bank 1)"
+}

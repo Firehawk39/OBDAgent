@@ -1,0 +1,28 @@
+# Third-party binaries, reverse-engineering artifacts, and local tools
+*.ipa
+extracted/
+extracted_old/
+.tools/
+tools/ghidra_fast/
+tools/ghidra_project/
+tools/extracted_db/
+tools/rea/
+tools/rea/node_modules/
+
+# Personal telemetry logs, local data backups, and agent configs
+exported_records/
+local_data/
+.agents/
+common.md
+
+# Swift / Xcode / Build artifacts
+CarOBDiOS/.build/
+CarOBDiOS/build/
+CarOBDiOS/*.xcodeproj/
+CarOBDiOS/.swiftpm/
+DerivedData/
+build_ipa/
+CarOBD-unsigned.ipa
+OBDAgent-unsigned.ipa
+*.xcuserdata
+.DS_Store

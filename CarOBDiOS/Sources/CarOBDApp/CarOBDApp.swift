@@ -1,0 +1,851 @@
+import SwiftUI
+import CarOBDCore
+import CoreLocation
+
+@main
+struct CarOBDApp: App {
+    @StateObject private var store = OBDViewModel()
+
+    var body: some Scene {
+        WindowGroup {
+            ContentView()
+                .environmentObject(store)
+        }
+    }
+}
+
+@MainActor
+final class OBDViewModel: ObservableObject, MCPToolDelegate {
+    @Published var isConnected = false
+    @Published var statusText = "Disconnected"
+    @Published var adapterInfo = ""
+    @Published var liveValues: [UInt8: Double] = [:]
+    @Published var customValues: [String: Double] = [:]
+    @Published var dtcs: [DiagnosticTroubleCode] = []
+    @Published var vin: String = "-"
+    @Published var terminalLog: [String] = []
+
+    @Published var availablePacks: [String] = []
+    @Published var selectedPack: String = ""
+    @Published var customPIDs: [CustomPIDDefinition] = []
+
+    @Published var ecuDTCs: [ECUDTCResult] = []
+    @Published var freezeFrameValues: [(pid: OBDPIDDefinition, value: Double)] = []
+    @Published var mode06Tests: [Mode06Result] = []
+    @Published var readinessReport: EmissionReadinessReport?
+    @Published var mode09Info: VehicleInfoMode09?
+    @Published var serviceRoutines: [ServiceRoutine] = []
+    @Published var serviceLog: [String] = []
+    @Published var lastServiceResult: String = ""
+    @Published var isPollingCustom = false
+    @Published var isExecutingService = false
+
+    @Published var settings: AppSettings = AppSettingsStore.load()
+    @Published var codingBackups: [CodingBackupRecord] = CodingBackupStore.load()
+    @Published var actuators: [HyundaiKiaActuator] = []
+    @Published var supportedStandardPIDs: Set<UInt8> = []
+    @Published var ecuProbeResults: [ECUProbeResult] = []
+    @Published var tripComputer = TripComputer()
+    @Published var accelTimer = AccelerationTimer()
+    @Published var isRecordingCSV = false
+    @Published var recordedSampleCount = 0
+    @Published var lastCSVURL: URL?
+    @Published var lastGPXURL: URL?
+    @Published var gpsEnabled = false
+    @Published var isDashboardPolling = false
+    @Published var lastPollCycleMs = 0
+    @Published var rpmHistory: [Double] = []
+    @Published var boostHistory: [Double] = []
+    @Published var clutch1History: [Double] = []
+    @Published var clutch2History: [Double] = []
+    @Published var calculatedSnapshot = CalculatedSensorSnapshot()
+    @Published var importedLogs: [ImportedTelemetryLog] = []
+    @Published var activeTrip = ActiveTripTracker()
+    @Published var savedTrips: [TripRecord] = TripLogbookStore.load()
+
+    @Published var mcpEnabled = false
+    @Published var mcpEndpointText = "Off"
+
+    let gpsManager = GPSRouteManager()
+    let calculatedEngine = CalculatedSensorEngine()
+
+    private var session: ELM327Session?
+    private var pollingTask: Task<Void, Never>?
+    private var customPollingTask: Task<Void, Never>?
+    private var dashboardPollingTask: Task<Void, Never>?
+    private let telemetryRecorder = TelemetryRecorder()
+    #if canImport(Network)
+    private var mcpServer: MCPHttpServer?
+    #endif
+
+    init() {
+        availablePacks = CustomPIDLoader.availablePacks()
+        serviceRoutines = HyundaiKiaServiceEngine.loadRoutines()
+        actuators = VehicleCatalogLoader.loadActuators()
+        if let first = availablePacks.first {
+            selectPack(first)
+        }
+        gpsEnabled = settings.gpsTrackingEnabled
+        gpsManager.setBackgroundLogging(settings.backgroundLoggingEnabled)
+    }
+
+    func scanSupportedPIDsAndECUs() {
+        guard let session = session else { return }
+        Task {
+            supportedStandardPIDs = await session.scanSupportedMode01PIDs()
+            ecuProbeResults = await session.probeECUs()
+        }
+    }
+
+    func updateSettings(_ mutate: (inout AppSettings) -> Void) {
+        let oldProfile = settings.elmSpeedProfile
+        mutate(&settings)
+        AppSettingsStore.save(settings)
+        if settings.elmSpeedProfile != oldProfile, let session = session {
+            let newProfile = settings.elmSpeedProfile
+            Task { await session.applySpeedProfile(newProfile) }
+        }
+    }
+
+    func formattedValue(_ raw: Double, unitCode: Int?) -> (text: String, value: Double, unit: String) {
+        let converted = UnitConverter.convert(value: raw, fromUnitCode: unitCode, settings: settings)
+        let str = String(format: "%.2f %@", converted.value, converted.label).trimmingCharacters(in: .whitespaces)
+        return (str, converted.value, converted.label)
+    }
+
+    func selectPack(_ name: String) {
+        selectedPack = name
+        customPIDs = CustomPIDLoader.loadPack(named: name)
+    }
+
+    func toggleMCPServer(_ enabled: Bool) {
+        #if canImport(Network)
+        if enabled {
+            let server = mcpServer ?? MCPHttpServer(port: 8765, delegate: self)
+            do {
+                try server.start()
+                mcpServer = server
+                mcpEnabled = true
+                let ip = MCPHttpServer.localWiFiIPAddress() ?? "<iphone-ip>"
+                mcpEndpointText = "http://\(ip):8765/mcp"
+            } catch {
+                mcpEnabled = false
+                mcpEndpointText = "Error: \(error.localizedDescription)"
+            }
+        } else {
+            mcpServer?.stop()
+            mcpEnabled = false
+            mcpEndpointText = "Off"
+        }
+        #endif
+    }
+
+    func connectMock() { connect(using: MockTransport(), label: "Mock ELM327") }
+
+    func connectBLE() {
+        #if canImport(CoreBluetooth)
+        connect(using: BLETransport(), label: "BLE Adapter")
+        #endif
+    }
+
+    func connectWiFi(host: String = "192.168.0.10", port: UInt16 = 35000) {
+        #if canImport(Network)
+        if let transport = try? WiFiTransport(host: host, port: port) {
+            connect(using: transport, label: "Wi-Fi \(host):\(port)")
+        }
+        #endif
+    }
+
+    private func connect(using transport: OBDTransport, label: String) {
+        statusText = "Connecting..."
+        let newSession = ELM327Session(transport: transport)
+        self.session = newSession
+        Task {
+            do {
+                try await newSession.initialize()
+                adapterInfo = await newSession.adapterVersion
+                isConnected = true
+                statusText = "Connected (\(adapterInfo)) — Scanning sensors..."
+                await fetchVIN()
+                supportedStandardPIDs = await newSession.scanSupportedMode01PIDs()
+                ecuProbeResults = await newSession.probeECUs()
+                let onlineECUs = ecuProbeResults.filter { $0.responded }.count
+                statusText = "Connected • \(supportedStandardPIDs.count) PIDs • \(onlineECUs) ECUs"
+            } catch {
+                isConnected = false
+                statusText = "Error: \(error.localizedDescription)"
+            }
+        }
+    }
+
+    func disconnect() {
+        pollingTask?.cancel()
+        pollingTask = nil
+        customPollingTask?.cancel()
+        customPollingTask = nil
+        dashboardPollingTask?.cancel()
+        dashboardPollingTask = nil
+        isPollingCustom = false
+        isDashboardPolling = false
+        if isRecordingCSV { stopCSVRecording() }
+        if activeTrip.isActive { finishAndSaveTrip() }
+        Task {
+            await session?.disconnect()
+            isConnected = false
+            statusText = "Disconnected"
+        }
+    }
+
+    func toggleDashboardPolling() {
+        if dashboardPollingTask != nil {
+            dashboardPollingTask?.cancel()
+            dashboardPollingTask = nil
+            isDashboardPolling = false
+            return
+        }
+        isDashboardPolling = true
+        if !activeTrip.isActive { startTrip() }
+        dashboardPollingTask = Task {
+            await session.applySpeedProfile(settings.elmSpeedProfile)
+            var tick = 0
+            let fastStdIDs: Set<UInt8> = [0x0C, 0x0D, 0x0B, 0x11, 0x04, 0x49]
+            let slowCmds: Set<String> = ["22E001", "22E009", "22B002", "220104"]
+            while !Task.isCancelled, let session = session {
+                let cycleStart = Date()
+                let includeSlow = !settings.fastSlowTiering || (tick % 5 == 0)
+
+                let allStd = supportedStandardPIDs.isEmpty
+                    ? PIDRegistry.standardPIDs
+                    : PIDRegistry.standardPIDs.filter { supportedStandardPIDs.contains($0.id) }
+                let stdToPoll = includeSlow
+                    ? allStd
+                    : allStd.filter { fastStdIDs.contains($0.id) }
+
+                let stdVals = await session.queryMode01Batch(
+                    stdToPoll,
+                    useBatch: settings.batchMode01,
+                    singleFrameHint: settings.singleFrameHint
+                )
+                for (k, v) in stdVals { liveValues[k] = v }
+
+                let tcmOffline = ecuProbeResults.contains { $0.header == "7E1" && !$0.responded }
+                let customToPoll = customPIDs.filter { pid in
+                    if tcmOffline && pid.effectiveHeader == "7E1" { return false }
+                    if !includeSlow && slowCmds.contains(pid.command) { return false }
+                    return true
+                }
+                let batch = await session.queryCustomPIDs(customToPoll)
+                for (k, v) in batch {
+                    customValues[k] = v
+                }
+
+                lastPollCycleMs = Int(Date().timeIntervalSince(cycleStart) * 1000)
+                tick += 1
+
+                let now = Date()
+                let speedKmh = (liveValues[0x0D] ?? 0) * settings.speedCorrectionFactor
+                let maf = liveValues[0x10]
+                tripComputer.update(speedKmh: speedKmh, mafGramsPerSec: maf, at: now)
+                accelTimer.update(speedKmh: speedKmh, at: now)
+                let calcSnap = calculatedEngine.update(
+                    standardValues: liveValues,
+                    speedCorrectionFactor: settings.speedCorrectionFactor,
+                    at: now
+                )
+                calculatedSnapshot = calcSnap
+
+                if activeTrip.isActive {
+                    let oilPid = customPIDs.first(where: { $0.name == "[ECM] Engine oil temperature" })
+                    let oilC = oilPid.flatMap { customValues[$0.id] }
+                    activeTrip.update(
+                        obdSpeedKmh: liveValues[0x0D].map { $0 * settings.speedCorrectionFactor },
+                        gpsSpeedKmh: gpsEnabled ? gpsManager.latestSpeedKmh : nil,
+                        rpm: liveValues[0x0C],
+                        fuelRateLh: calcSnap.valuesByName["Calculated instant fuel rate (L/h)"],
+                        boostPsi: calcSnap.valuesByName["Calculated boost (psi)"],
+                        coolantC: liveValues[0x05],
+                        oilTempC: oilC,
+                        latitude: gpsEnabled ? gpsManager.latestCoordinate?.latitude : nil,
+                        longitude: gpsEnabled ? gpsManager.latestCoordinate?.longitude : nil,
+                        altitudeMeters: gpsEnabled ? gpsManager.latestAltitudeMeters : nil,
+                        at: now
+                    )
+                }
+
+                if let rpm = liveValues[0x0C] { appendHistory(&rpmHistory, value: rpm) }
+                if let boostPid = customPIDs.first(where: { $0.name.contains("boost throttle valve - actual") }),
+                   let boost = customValues[boostPid.id] {
+                    appendHistory(&boostHistory, value: boost)
+                }
+                if let c1 = customPIDs.first(where: { $0.name.contains("Clutch #1 Temperature") }),
+                   let v1 = customValues[c1.id] {
+                    appendHistory(&clutch1History, value: v1)
+                }
+                if let c2 = customPIDs.first(where: { $0.name.contains("Clutch #2 Temperature") }),
+                   let v2 = customValues[c2.id] {
+                    appendHistory(&clutch2History, value: v2)
+                }
+
+                if isRecordingCSV {
+                    var snap: [String: Double] = [:]
+                    for p in PIDRegistry.standardPIDs {
+                        if let v = liveValues[p.id] {
+                            let header = p.unit.isEmpty ? "\(p.name) ()" : "\(p.name) (\(p.unit))"
+                            snap[header] = v
+                        }
+                    }
+                    for p in customPIDs {
+                        if let v = customValues[p.id] {
+                            let u = p.unitLabel
+                            let header = u.isEmpty ? "\(p.name) ()" : "\(p.name) (\(u))"
+                            snap[header] = v
+                        }
+                    }
+                    for (k, v) in calcSnap.valuesByName {
+                        snap[k] = v
+                    }
+                    telemetryRecorder.record(
+                        values: snap,
+                        latitude: gpsEnabled ? gpsManager.latestCoordinate?.latitude : nil,
+                        longitude: gpsEnabled ? gpsManager.latestCoordinate?.longitude : nil,
+                        altitudeMeters: gpsEnabled ? gpsManager.latestAltitudeMeters : nil,
+                        gpsSpeedKmh: gpsEnabled ? gpsManager.latestSpeedKmh : nil,
+                        at: now
+                    )
+                    recordedSampleCount = telemetryRecorder.samples.count
+                }
+
+                let delayNs = UInt64(max(100, settings.pollingIntervalMs)) * 1_000_000
+                try? await Task.sleep(nanoseconds: delayNs)
+            }
+            isDashboardPolling = false
+        }
+    }
+
+    private func appendHistory(_ arr: inout [Double], value: Double) {
+        arr.append(value)
+        if arr.count > 40 {
+            arr.removeFirst(arr.count - 40)
+        }
+    }
+
+    var recordedRouteCoordinates: [CLLocationCoordinate2D] {
+        telemetryRecorder.routePoints.map { CLLocationCoordinate2D(latitude: $0.lat, longitude: $0.lon) }
+    }
+
+    func toggleGPS(_ enabled: Bool) {
+        gpsEnabled = enabled
+        updateSettings { $0.gpsTrackingEnabled = enabled }
+        gpsManager.setEnabled(enabled)
+    }
+
+    func toggleBackgroundLogging(_ enabled: Bool) {
+        updateSettings { $0.backgroundLoggingEnabled = enabled }
+        gpsManager.setBackgroundLogging(enabled)
+    }
+
+    func startTrip() {
+        if settings.gpsTrackingEnabled && !gpsManager.isEnabled {
+            gpsManager.setEnabled(true)
+        }
+        activeTrip.start(at: Date(), startPlace: "Point A")
+        if let coord = gpsManager.latestCoordinate {
+            Task {
+                if let name = await gpsManager.reverseGeocode(coord) {
+                    activeTrip.setPlaces(start: name)
+                }
+            }
+        }
+    }
+
+    func finishAndSaveTrip() {
+        guard activeTrip.isActive else { return }
+        let lastCoord = gpsManager.latestCoordinate
+        let price = calculatedEngine.fuelPricePerLiter
+        guard let record = activeTrip.finish(at: Date(), fuelPricePerLiter: price) else { return }
+        if record.distanceKm >= 0.05 || record.durationSeconds >= 10 {
+            savedTrips = TripLogbookStore.append(record)
+            if let coord = lastCoord {
+                Task {
+                    if let endName = await gpsManager.reverseGeocode(coord) {
+                        var updated = savedTrips
+                        if let idx = updated.firstIndex(where: { $0.id == record.id }) {
+                            let r = updated[idx]
+                            updated[idx] = TripRecord(
+                                id: r.id, startTime: r.startTime, endTime: r.endTime,
+                                startPlace: r.startPlace, endPlace: endName,
+                                distanceKm: r.distanceKm, maxSpeedKmh: r.maxSpeedKmh, avgSpeedKmh: r.avgSpeedKmh,
+                                drivingSeconds: r.drivingSeconds, idleSeconds: r.idleSeconds, stopsCount: r.stopsCount,
+                                fuelUsedLiters: r.fuelUsedLiters, fuelCost: r.fuelCost,
+                                maxRPM: r.maxRPM, maxBoostPsi: r.maxBoostPsi,
+                                maxCoolantC: r.maxCoolantC, maxOilTempC: r.maxOilTempC,
+                                elevationGainMeters: r.elevationGainMeters,
+                                harshBrakingCount: r.harshBrakingCount, rapidAccelCount: r.rapidAccelCount,
+                                routePoints: r.routePoints
+                            )
+                            TripLogbookStore.save(updated)
+                            savedTrips = updated
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    func startCSVRecording() {
+        telemetryRecorder.start()
+        isRecordingCSV = true
+        recordedSampleCount = 0
+        lastCSVURL = nil
+        lastGPXURL = nil
+    }
+
+    func stopCSVRecording() {
+        telemetryRecorder.stop()
+        isRecordingCSV = false
+        lastCSVURL = telemetryRecorder.saveTelemetryCSVToDocuments()
+        if !telemetryRecorder.routePoints.isEmpty {
+            lastGPXURL = telemetryRecorder.saveGPXToDocuments()
+        }
+    }
+
+    func importTelemetryCSV(from url: URL) -> ImportedTelemetryLog? {
+        let accessed = url.startAccessingSecurityScopedResource()
+        defer { if accessed { url.stopAccessingSecurityScopedResource() } }
+        guard let text = try? String(contentsOf: url, encoding: .utf8),
+              let log = TelemetryCSVCodec.parse(csvText: text, filename: url.lastPathComponent) else {
+            return nil
+        }
+        importedLogs.insert(log, at: 0)
+        return log
+    }
+
+    func importDashboardLayout(from url: URL) -> ImportedDashboardResult? {
+        let accessed = url.startAccessingSecurityScopedResource()
+        defer { if accessed { url.stopAccessingSecurityScopedResource() } }
+        guard let data = try? Data(contentsOf: url),
+              let imported = try? DashboardCanvasStore.importDashboardLayout(from: data) else {
+            return nil
+        }
+        DashboardCanvasStore.saveWidgets(imported.widgets)
+        return imported.result
+    }
+
+    func refreshCodingBackups() {
+        codingBackups = CodingBackupStore.load()
+    }
+
+    var safetyContext: OBDSafetyContext {
+        let speed = (liveValues[0x0D] ?? 0) * settings.speedCorrectionFactor
+        let ecmBatt = customPIDs.first(where: { $0.name == "[ECM] Battery voltage" }).flatMap { customValues[$0.id] }
+        let voltage = liveValues[0x42] ?? ecmBatt
+        return OBDSafetyContext(
+            safeReadOnlyMode: settings.safeReadOnlyMode,
+            vehicleSpeedKmh: speed,
+            batteryVoltage: voltage
+        )
+    }
+
+    func restoreCodingBackup(_ record: CodingBackupRecord) {
+        guard let session = session, !isExecutingService else { return }
+        do {
+            try OBDSafetyGuard.validateWriteOperation(named: "Restore Backup: \(record.routineName)", context: safetyContext)
+        } catch {
+            lastServiceResult = error.localizedDescription
+            serviceLog.append(error.localizedDescription)
+            return
+        }
+        isExecutingService = true
+        serviceLog.append("--- Restoring Backup: \(record.routineName) (\(record.originalHex)) ---")
+        Task {
+            let res = await CodingBackupStore.restore(record, session: session)
+            serviceLog.append(contentsOf: res.log)
+            lastServiceResult = res.summary
+            isExecutingService = false
+        }
+    }
+
+    func executeActuator(_ actuator: HyundaiKiaActuator, start: Bool) {
+        guard let session = session, !isExecutingService else { return }
+        do {
+            try OBDSafetyGuard.validateWriteOperation(named: "Actuator: \(actuator.name)", context: safetyContext)
+        } catch {
+            lastServiceResult = error.localizedDescription
+            serviceLog.append(error.localizedDescription)
+            return
+        }
+        isExecutingService = true
+        serviceLog.append("--- Actuator: \(actuator.name) (\(start ? "START" : "STOP")) ---")
+        Task {
+            let res = await VehicleCatalogLoader.executeActuator(actuator, start: start, session: session)
+            serviceLog.append(contentsOf: res.log)
+            lastServiceResult = res.summary
+            isExecutingService = false
+        }
+    }
+
+    func togglePolling() {
+        if pollingTask != nil {
+            pollingTask?.cancel()
+            pollingTask = nil
+            return
+        }
+        pollingTask = Task {
+            while !Task.isCancelled, let session = session {
+                let stdToPoll = supportedStandardPIDs.isEmpty
+                    ? PIDRegistry.standardPIDs
+                    : PIDRegistry.standardPIDs.filter { supportedStandardPIDs.contains($0.id) }
+                for pid in stdToPoll {
+                    if Task.isCancelled { break }
+                    if let bytes = try? await session.queryHexBytes(pid.command, expectedHeaderByte: 0x41),
+                       let val = pid.decode(Array(bytes.dropFirst(2))) {
+                        liveValues[pid.id] = val
+                    }
+                }
+                try? await Task.sleep(nanoseconds: 250_000_000)
+            }
+        }
+    }
+
+    func toggleCustomPolling(ecuFilter: String = "All") {
+        if customPollingTask != nil {
+            customPollingTask?.cancel()
+            customPollingTask = nil
+            isPollingCustom = false
+            return
+        }
+        isPollingCustom = true
+        customPollingTask = Task {
+            while !Task.isCancelled, let session = session {
+                let targetPIDs = customPIDs.filter { ecuFilter == "All" || $0.ecuCategory == ecuFilter }
+                let batch = await session.queryCustomPIDs(targetPIDs)
+                for (k, v) in batch {
+                    customValues[k] = v
+                }
+                try? await Task.sleep(nanoseconds: 350_000_000)
+            }
+            isPollingCustom = false
+        }
+    }
+
+    func pollAllCustomPIDsOnce(ecuFilter: String = "All") {
+        guard let session = session else { return }
+        Task {
+            let targetPIDs = customPIDs.filter { ecuFilter == "All" || $0.ecuCategory == ecuFilter }
+            let batch = await session.queryCustomPIDs(targetPIDs)
+            for (k, v) in batch {
+                customValues[k] = v
+            }
+        }
+    }
+
+    func queryCustomPID(_ pid: CustomPIDDefinition) {
+        guard let session = session else { return }
+        Task {
+            if let val = try? await session.queryCustomPID(pid) {
+                customValues[pid.id] = val
+            }
+        }
+    }
+
+    func readDTCs() {
+        guard let session = session else { return }
+        Task {
+            let results = await session.readMultiECUDTCs()
+            ecuDTCs = results
+            dtcs = results.flatMap(\.dtcs)
+        }
+    }
+
+    func clearDTCs() {
+        guard let session = session else { return }
+        do {
+            try OBDSafetyGuard.validateWriteOperation(named: "Clear DTCs", context: safetyContext)
+        } catch {
+            statusText = error.localizedDescription
+            return
+        }
+        Task {
+            await session.clearAllECUDTCs()
+            ecuDTCs = []
+            dtcs = []
+        }
+    }
+
+    func readFreezeFrame() {
+        guard let session = session else { return }
+        Task {
+            freezeFrameValues = await session.readFreezeFrameValues()
+        }
+    }
+
+    func readMode06() {
+        guard let session = session else { return }
+        Task {
+            mode06Tests = await session.readMode06Tests()
+        }
+    }
+
+    func readReadiness() {
+        guard let session = session else { return }
+        Task {
+            readinessReport = await session.readReadinessMonitors()
+        }
+    }
+
+    func readMode09() {
+        guard let session = session else { return }
+        Task {
+            mode09Info = await session.readMode09VehicleInfo()
+        }
+    }
+
+    func readServiceState(_ routine: ServiceRoutine) async -> (hex: String, decodedLabel: String?) {
+        guard let session = session else { return ("", nil) }
+        return await HyundaiKiaServiceEngine.readState(for: routine, session: session)
+    }
+
+    func executeServiceRoutine(_ routine: ServiceRoutine, option: ServiceOption?, customHex: String? = nil) {
+        guard let session = session, !isExecutingService else { return }
+        if !routine.isReadOnly {
+            do {
+                try OBDSafetyGuard.validateWriteOperation(named: "Service: \(routine.name)", context: safetyContext)
+            } catch {
+                lastServiceResult = error.localizedDescription
+                serviceLog.append(error.localizedDescription)
+                return
+            }
+        }
+        isExecutingService = true
+        serviceLog.append("--- Running \(routine.name) ---")
+        Task {
+            let result = await HyundaiKiaServiceEngine.execute(
+                routine: routine,
+                option: option,
+                customValueHex: customHex,
+                session: session
+            )
+            serviceLog.append(contentsOf: result.log)
+            lastServiceResult = result.summary
+            refreshCodingBackups()
+            isExecutingService = false
+        }
+    }
+
+    func fetchVIN() async {
+        guard let session = session else { return }
+        if let bytes = try? await session.queryHexBytes("0902", expectedHeaderByte: 0x49),
+           let decoded = DTCDecoder.decodeVIN(fromMode09Bytes: bytes) {
+            vin = decoded
+        }
+    }
+
+    func sendTerminalCommand(_ cmd: String) {
+        guard let session = session, !cmd.isEmpty else { return }
+        do {
+            try OBDSafetyGuard.validateRawCommand(cmd, context: safetyContext)
+        } catch {
+            terminalLog.append("> \(cmd)")
+            terminalLog.append(error.localizedDescription)
+            return
+        }
+        terminalLog.append("> \(cmd)")
+        Task {
+            do {
+                let resp = try await session.sendRaw(cmd)
+                terminalLog.append(resp)
+            } catch {
+                terminalLog.append("ERR: \(error.localizedDescription)")
+            }
+        }
+    }
+
+    // MARK: - MCPToolDelegate
+
+    func mcpSnapshot() async -> MCPSnapshot {
+        var pidMap: [String: Double] = [:]
+        for pid in PIDRegistry.standardPIDs {
+            if let v = liveValues[pid.id] {
+                pidMap[pid.name] = v
+            }
+        }
+        for pid in customPIDs {
+            if let v = customValues[pid.id] {
+                pidMap[pid.shortName ?? pid.name] = v
+            }
+        }
+        for (k, v) in calculatedSnapshot.valuesByName {
+            pidMap[k] = v
+        }
+        return MCPSnapshot(
+            isConnected: isConnected,
+            statusText: statusText,
+            adapterInfo: adapterInfo,
+            vin: vin,
+            selectedPack: selectedPack,
+            liveValues: pidMap,
+            dtcs: dtcs
+        )
+    }
+
+    func mcpReadDTCs() async -> [DiagnosticTroubleCode] {
+        guard let session = session else { return dtcs }
+        if let bytes = try? await session.queryHexBytes("03", expectedHeaderByte: 0x43) {
+            let decoded = DTCDecoder.decode(bytes: Array(bytes.dropFirst(2)))
+            dtcs = decoded
+            return decoded
+        }
+        return dtcs
+    }
+
+    func mcpQueryOBD(_ command: String) async throws -> String {
+        guard let session = session else {
+            throw OBDTransportError.notConnected
+        }
+        let strictReadOnly = OBDSafetyContext(safeReadOnlyMode: true, vehicleSpeedKmh: safetyContext.vehicleSpeedKmh, batteryVoltage: safetyContext.batteryVoltage)
+        try OBDSafetyGuard.validateRawCommand(command, context: strictReadOnly)
+        return try await session.sendRaw(command)
+    }
+
+    func mcpGetDiagnostics() async -> [String: Any] {
+        let probes = ecuProbeResults.map { res -> [String: Any] in
+            [
+                "header": res.header,
+                "name": res.ecuName,
+                "responded": res.responded,
+                "summary": res.summary
+            ]
+        }
+        let supportedHex = supportedStandardPIDs.sorted().map { String(format: "%02X", $0) }
+        let freeze = freezeFrameValues.map { ["pid": $0.pid.name, "value": $0.value, "unit": $0.pid.unit] }
+        let m06 = mode06Tests.map { ["label": $0.label, "value": $0.rawValue, "passed": $0.passed] }
+        return [
+            "ecu_probes": probes,
+            "supported_mode01_pids": supportedHex,
+            "supported_mode01_count": supportedHex.count,
+            "freeze_frame": freeze,
+            "mode06_count": m06.count,
+            "mode06_failed_count": mode06Tests.filter { !$0.passed }.count,
+            "readiness_mil_on": readinessReport?.milOn ?? false,
+            "readiness_dtc_count": readinessReport?.dtcCount ?? 0,
+            "mode09_vin": mode09Info?.vin ?? vin,
+            "mode09_cal_ids": mode09Info?.calibrationIDs ?? []
+        ]
+    }
+
+    func mcpGetLogs(limit: Int) async -> [String: Any] {
+        let termTail = Array(terminalLog.suffix(limit))
+        let svcTail = Array(serviceLog.suffix(limit))
+        let importedSummary = importedLogs.map { log -> [String: Any] in
+            [
+                "filename": log.filename,
+                "rows": log.samples.count,
+                "sensors": log.columns.count,
+                "duration_sec": Int(log.durationSeconds)
+            ]
+        }
+        return [
+            "terminal_log": termTail,
+            "service_log": svcTail,
+            "is_recording_csv": isRecordingCSV,
+            "recorded_sample_count": recordedSampleCount,
+            "last_csv_file": lastCSVURL?.lastPathComponent ?? "",
+            "last_gpx_file": lastGPXURL?.lastPathComponent ?? "",
+            "imported_logs": importedSummary,
+            "coding_backups_count": codingBackups.count
+        ]
+    }
+
+    func mcpRunHealthCheck() async -> [String: Any] {
+        var checks: [[String: Any]] = []
+        var recs: [String] = []
+
+        checks.append([
+            "name": "Adapter Connection",
+            "status": isConnected ? "pass" : "fail",
+            "detail": isConnected ? "\(statusText) (\(adapterInfo))" : "Not connected"
+        ])
+        if !isConnected {
+            recs.append("Connect BLE or Wi-Fi ELM327 adapter in the Connect tab.")
+        }
+
+        checks.append([
+            "name": "Zero-Risk Safety Guard",
+            "status": settings.safeReadOnlyMode ? "pass" : "warn",
+            "detail": "safeReadOnlyMode=\(settings.safeReadOnlyMode), speed=\(String(format: "%.1f", safetyContext.vehicleSpeedKmh)) km/h, voltage=\(safetyContext.batteryVoltage.map { String(format: "%.2fV", $0) } ?? "unknown")"
+        ])
+
+        let cycleStatus = !isDashboardPolling ? "warn" : (lastPollCycleMs <= 250 ? "pass" : "warn")
+        checks.append([
+            "name": "Polling & Latency",
+            "status": cycleStatus,
+            "detail": "polling=\(isDashboardPolling), cycle_ms=\(lastPollCycleMs), profile=\(settings.elmSpeedProfile.rawValue), batchMode01=\(settings.batchMode01)"
+        ])
+        if isDashboardPolling && lastPollCycleMs > 300 && settings.elmSpeedProfile != .turbo {
+            recs.append("Poll cycle is \(lastPollCycleMs)ms; try switching elmSpeedProfile to turbo (ATST0C) or enabling fastSlowTiering.")
+        }
+
+        checks.append([
+            "name": "Standard Mode 01 PIDs",
+            "status": supportedStandardPIDs.isEmpty ? "warn" : "pass",
+            "detail": "\(supportedStandardPIDs.count) supported / \(PIDRegistry.standardPIDs.count) registered"
+        ])
+        if isConnected && supportedStandardPIDs.isEmpty {
+            recs.append("Run scan_pids via carobd_control_monitoring to discover all supported Mode 01 PIDs on this ECU.")
+        }
+
+        checks.append([
+            "name": "Hyundai i20 Custom PIDs",
+            "status": customValues.isEmpty ? "warn" : "pass",
+            "detail": "\(customValues.count) live / \(customPIDs.count) loaded"
+        ])
+
+        let respondedECUs = ecuProbeResults.filter { $0.responded }.map { $0.header }
+        checks.append([
+            "name": "ECU Probe Coverage",
+            "status": respondedECUs.isEmpty ? "warn" : "pass",
+            "detail": respondedECUs.isEmpty ? "Not probed yet" : "Online: \(respondedECUs.joined(separator: ", "))"
+        ])
+
+        return [
+            "checks": checks,
+            "recommendations": recs,
+            "timestamp": ISO8601DateFormatter().string(from: Date())
+        ]
+    }
+
+    func mcpControlMonitoring(action: String, value: String?) async -> [String: Any] {
+        switch action.lowercased() {
+        case "start_polling":
+            if !isDashboardPolling { toggleDashboardPolling() }
+            return ["ok": true, "is_polling": isDashboardPolling]
+        case "stop_polling":
+            if isDashboardPolling { toggleDashboardPolling() }
+            return ["ok": true, "is_polling": isDashboardPolling]
+        case "start_recording":
+            if !isRecordingCSV { startCSVRecording() }
+            return ["ok": true, "is_recording_csv": isRecordingCSV]
+        case "stop_recording":
+            if isRecordingCSV { stopCSVRecording() }
+            return ["ok": true, "is_recording_csv": isRecordingCSV, "saved_file": lastCSVURL?.lastPathComponent ?? ""]
+        case "scan_pids", "probe_ecus":
+            scanSupportedPIDsAndECUs()
+            return ["ok": true, "started": "scanSupportedPIDsAndECUs"]
+        case "set_speed_profile":
+            guard let v = value?.lowercased() else {
+                return ["ok": false, "error": "Missing value (normal|fast|turbo)"]
+            }
+            let profile: ELMSpeedProfile
+            switch v {
+            case "normal": profile = .normal
+            case "fast": profile = .fast
+            case "turbo": profile = .turbo
+            default: return ["ok": false, "error": "Unknown profile: \(v)"]
+            }
+            updateSettings { $0.elmSpeedProfile = profile }
+            return ["ok": true, "elm_speed_profile": profile.rawValue]
+        default:
+            return ["ok": false, "error": "Unknown action: \(action)"]
+        }
+    }
+}

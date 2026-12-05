@@ -1,0 +1,8 @@
+{
+  "P0100": "Mass or Volume Air Flow Circuit Malfunction",
+  "P0115": "Engine Coolant Temperature Circuit Malfunction",
+  "P0133": "O2 Sensor Circuit Slow Response (Bank 1 Sensor 1)",
+  "P0300": "Random/Multiple Cylinder Misfire Detected",
+  "P0420": "Catalyst System Efficiency Below Threshold (Bank 1)",
+  "U0100": "Lost Communication With ECM/PCM"
+}
