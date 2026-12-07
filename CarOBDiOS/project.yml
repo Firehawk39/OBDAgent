@@ -33,6 +33,9 @@ targets:
       - path: Sources/CarOBDCore/Resources/CustomPIDs
         type: folder
         buildPhase: resources
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
 
   OBDAgent:
     type: application
