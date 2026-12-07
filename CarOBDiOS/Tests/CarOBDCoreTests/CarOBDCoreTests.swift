@@ -190,14 +190,14 @@ final class CarOBDCoreTests: XCTestCase {
         settings.temperatureUnit = .fahrenheit
         settings.speedUnit = .mph
         settings.pressureUnit = .psi
-        settings.fuelEconomyUnit = .mpgUS
+        settings.fuelEconomyUnit = .mpg
         settings.speedCorrectionFactor = 1.05
 
-        let temp = UnitConverter.convert(value: 100.0, fromUnitCode: 3, settings: settings)
+        let temp = UnitConverter.convert(value: 100.0, fromUnitCode: 15, settings: settings)
         XCTAssertEqual(temp.value, 212.0, accuracy: 0.01)
         XCTAssertEqual(temp.label, "°F")
 
-        let speed = UnitConverter.convert(value: 100.0, fromUnitCode: 4, settings: settings)
+        let speed = UnitConverter.convert(value: 100.0, fromUnitCode: 1, settings: settings)
         XCTAssertEqual(speed.value, 105.0 * 0.621371, accuracy: 0.1)
         XCTAssertEqual(speed.label, "mph")
 
@@ -205,9 +205,9 @@ final class CarOBDCoreTests: XCTestCase {
         XCTAssertEqual(pressure.value, 14.5038, accuracy: 0.05)
         XCTAssertEqual(pressure.label, "psi")
 
-        let mpg = UnitConverter.convert(value: 10.0, fromUnitCode: 34, settings: settings)
+        let mpg = UnitConverter.convert(value: 10.0, fromUnitCode: 22, settings: settings)
         XCTAssertEqual(mpg.value, 23.5215, accuracy: 0.05)
-        XCTAssertEqual(mpg.label, "MPG (US)")
+        XCTAssertEqual(mpg.label, "MPG")
     }
 
     func testActuatorsAndSupportedPIDScan() async throws {
@@ -229,18 +229,20 @@ final class CarOBDCoreTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: tempURL) }
 
         let record = CodingBackupRecord(
-            routineID: "hk_vin_write",
-            routineTitle: "Write VIN",
+            routineId: "hk_vin_write",
+            routineName: "Write VIN",
             ecuHeader: "7DF",
+            openSession: "1003",
+            preWrite: "",
             readCommand: "22F190",
-            previousRawHex: "62 F1 90 4D 41 4C",
-            writtenOptionTitle: "Write VIN",
-            writtenCommand: "2EF1904D414C"
+            writePrefix: "2EF190",
+            originalHex: "62 F1 90 4D 41 4C",
+            writtenHex: "4D414C"
         )
         CodingBackupStore.append(record, fileURL: tempURL)
         let loaded = CodingBackupStore.load(fileURL: tempURL)
         XCTAssertEqual(loaded.count, 1)
-        XCTAssertEqual(loaded.first?.previousRawHex, "62 F1 90 4D 41 4C")
+        XCTAssertEqual(loaded.first?.originalHex, "62 F1 90 4D 41 4C")
 
         let jsonData = CodingBackupStore.exportJSON(fileURL: tempURL)
         XCTAssertNotNil(jsonData)
@@ -256,18 +258,18 @@ final class CarOBDCoreTests: XCTestCase {
         recorder.record(values: ["010C": 2500, "010D": 60], at: t0)
         recorder.record(values: ["010C": 3200, "010D": 80], at: t0.addingTimeInterval(1.0))
         let csv = recorder.exportCSV()
-        XCTAssertTrue(csv.contains("timestamp_iso"))
+        XCTAssertTrue(csv.contains("Timestamp"))
         XCTAssertTrue(csv.contains("010C"))
         XCTAssertTrue(csv.contains("2500"))
         recorder.stop()
 
-        let trip = TripComputer()
+        var trip = TripComputer()
         trip.update(speedKmh: 72.0, mafGramsPerSec: 12.0, at: t0)
         trip.update(speedKmh: 72.0, mafGramsPerSec: 12.0, at: t0.addingTimeInterval(10.0))
         XCTAssertGreaterThan(trip.distanceKm, 0.15)
         XCTAssertEqual(trip.maxSpeedKmh, 72.0, accuracy: 0.01)
 
-        let timer = AccelerationTimer()
+        var timer = AccelerationTimer()
         timer.arm()
         timer.update(speedKmh: 0.0, at: t0)
         timer.update(speedKmh: 5.0, at: t0.addingTimeInterval(0.1))
