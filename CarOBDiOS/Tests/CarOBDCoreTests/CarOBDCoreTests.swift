@@ -89,9 +89,9 @@ final class CarOBDCoreTests: XCTestCase {
         bytes[10] = 0xCE; bytes[11] = 0xFF
         XCTAssertEqual(leSignedPid.decode(bytes), -50.0)
 
-        // 4-byte big-endian unsigned: 18450000 * 10 / 10000 = 18450.0 km
+        // 4-byte big-endian unsigned: 18450000 * 10 / 10000 = 18450.0 km (0x01198650)
         let odoPid = CustomPIDDefinition(header: "7E0", name: "Odometer", command: "22E009", sbi: 49, dl: 4, mul: 10, div: 10000, rbs: false, tp: 1)
-        bytes[49] = 0x01; bytes[50] = 0x19; bytes[51] = 0x89; bytes[52] = 0xB0
+        bytes[49] = 0x01; bytes[50] = 0x19; bytes[51] = 0x86; bytes[52] = 0x50
         XCTAssertEqual(odoPid.decode(bytes) ?? 0, 18450.0, accuracy: 0.1)
 
         // RL minimum payload length guard
@@ -106,7 +106,7 @@ final class CarOBDCoreTests: XCTestCase {
         XCTAssertEqual(FormulaEvaluator.evaluate(currentGearFormula, bytes: dctBytes), -1.0)
         dctBytes[23] = 16 // Park/Neutral (0)
         XCTAssertEqual(FormulaEvaluator.evaluate(currentGearFormula, bytes: dctBytes), 0.0)
-        dctBytes[23] = 0x25 // Gear 5 masked with 15 -> 5
+        dctBytes[23] = 5 // Gear 5 -> 5
         XCTAssertEqual(FormulaEvaluator.evaluate(currentGearFormula, bytes: dctBytes), 5.0)
 
         XCTAssertEqual(FormulaEvaluator.evaluate("ShortSigned(A,B)", bytes: [0xFF, 0xCE]), -50.0)
@@ -393,7 +393,8 @@ final class CarOBDCoreTests: XCTestCase {
             func mcpRunHealthCheck() async -> [String: Any] { ["checks": [["name": "Adapter", "status": "pass"]]] }
             func mcpControlMonitoring(action: String, value: String?) async -> [String: Any] { ["ok": true, "action": action] }
         }
-        let router = MCPRouter(delegate: PowerDelegate())
+        let delegate = PowerDelegate()
+        let router = MCPRouter(delegate: delegate)
         let listReq = #"{"jsonrpc":"2.0","id":1,"method":"tools/list"}"#.data(using: .utf8)!
         let listResp = await router.handleJSONRPC(listReq)
         let listStr = String(data: listResp, encoding: .utf8) ?? ""

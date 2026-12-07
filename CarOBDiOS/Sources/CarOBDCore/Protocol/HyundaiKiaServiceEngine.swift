@@ -88,32 +88,32 @@ public enum HyundaiKiaSeedKey {
 
         for _ in 0..<0x17E {
             let b5 = s[0], b4 = s[1], b6 = s[3], b7 = s[4], b8 = s[5], b9 = s[6], b10 = s[7]
-            var u1 = UInt32(b5) + UInt32(b4)
+            var u1 = UInt32(b5) &+ UInt32(b4)
             var u2 = ((u1 >> 7 & 1) | (u1 &* 2)) ^ UInt32(s[2])
             s[3] = UInt8(truncatingIfNeeded: u2)
 
-            u1 = u2 + UInt32(b4)
+            u1 = u2 &+ UInt32(b4)
             var u3 = ((u1 >> 6 & 3) | (u1 &* 4)) ^ UInt32(b6)
             s[4] = UInt8(truncatingIfNeeded: u3)
 
-            u1 = u3 + u2
+            u1 = u3 &+ u2
             u1 = ((u1 >> 3 & 0x1F) | (u1 &* 0x20)) ^ UInt32(b7)
             s[5] = UInt8(truncatingIfNeeded: u1)
 
-            u2 = ((u1 + u3) >> 1 & 0x7F | ((u1 + u3) &* 0x80)) ^ UInt32(b8)
+            u2 = ((u1 &+ u3) >> 1 & 0x7F | ((u1 &+ u3) &* 0x80)) ^ UInt32(b8)
             s[6] = UInt8(truncatingIfNeeded: u2)
 
-            u1 = ((u2 + u1) >> 5 & 7 | ((u2 + u1) &* 8)) ^ UInt32(b9)
+            u1 = ((u2 &+ u1) >> 5 & 7 | ((u2 &+ u1) &* 8)) ^ UInt32(b9)
             s[7] = UInt8(truncatingIfNeeded: u1)
 
-            u2 = ((u1 + u2) >> 2 & 0x3F | ((u1 + u2) &* 0x40)) ^ UInt32(b10)
+            u2 = ((u1 &+ u2) >> 2 & 0x3F | ((u1 &+ u2) &* 0x40)) ^ UInt32(b10)
             s[0] = UInt8(truncatingIfNeeded: u2)
 
-            u1 = u2 + u1
+            u1 = u2 &+ u1
             u1 = ((u1 >> 4 & 0xF) | (u1 &* 0x10)) ^ UInt32(b5)
             s[1] = UInt8(truncatingIfNeeded: u1)
 
-            u3 = u1 + u3
+            u3 = u1 &+ u3
             s[2] = UInt8(truncatingIfNeeded: ((u3 >> 5 & 7) | (u3 &* 8))) ^ b4
 
             if pickCountdown == 0 {
