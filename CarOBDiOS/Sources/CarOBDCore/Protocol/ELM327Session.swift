@@ -365,13 +365,13 @@ public actor ELM327Session {
 
     /// Reads Mode 09 Vehicle Information (`0902` VIN, `0904` Calibration IDs, `090A` ECU Names).
     public func readMode09VehicleInfo() async -> VehicleInfoMode09 {
-        let vin = parseMode09Strings(cmd: "0902", pidByte: 0x02).first ?? "Unavailable"
-        let calIDs = parseMode09Strings(cmd: "0904", pidByte: 0x04)
-        let ecuNames = parseMode09Strings(cmd: "090A", pidByte: 0x0A)
+        let vin = await parseMode09Strings(cmd: "0902", pidByte: 0x02).first ?? "Unavailable"
+        let calIDs = await parseMode09Strings(cmd: "0904", pidByte: 0x04)
+        let ecuNames = await parseMode09Strings(cmd: "090A", pidByte: 0x0A)
         return VehicleInfoMode09(vin: vin, calibrationIDs: calIDs, ecuNames: ecuNames)
     }
 
-    private func parseMode09Strings(cmd: String, pidByte: UInt8) -> [String] {
+    private func parseMode09Strings(cmd: String, pidByte: UInt8) async -> [String] {
         guard let bytes = try? await queryHexBytes(cmd, expectedHeaderByte: 0x49, header: "7DF"),
               bytes.count > 3, bytes[1] == pidByte else {
             return []

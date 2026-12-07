@@ -12,7 +12,7 @@ enum CarOBDResources {
     }
 }
 
-public struct DiagnosticTroubleCode: Identifiable, Hashable {
+public struct DiagnosticTroubleCode: Identifiable, Hashable, Sendable {
     public let code: String
     public let description: String
     public var id: String { code }
