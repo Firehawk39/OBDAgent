@@ -174,6 +174,10 @@ public struct ServiceRoutine: Codable, Identifiable, Hashable, Sendable {
     public let sig: Bool
     public let rbs: Bool
     public let options: [ServiceOption]
+
+    public var isReadOnly: Bool {
+        writePrefix.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
 }
 
 public struct ServiceExecutionResult: Sendable {

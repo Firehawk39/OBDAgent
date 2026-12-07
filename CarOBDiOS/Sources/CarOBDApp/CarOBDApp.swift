@@ -162,8 +162,7 @@ final class OBDViewModel: ObservableObject, MCPToolDelegate {
         self.session = newSession
         Task {
             do {
-                try await newSession.initialize()
-                adapterInfo = await newSession.adapterVersion
+                adapterInfo = try await newSession.initialize()
                 isConnected = true
                 statusText = "Connected (\(adapterInfo)) — Scanning sensors..."
                 await fetchVIN()
@@ -206,7 +205,7 @@ final class OBDViewModel: ObservableObject, MCPToolDelegate {
         isDashboardPolling = true
         if !activeTrip.isActive { startTrip() }
         dashboardPollingTask = Task {
-            await session.applySpeedProfile(settings.elmSpeedProfile)
+            await session?.applySpeedProfile(settings.elmSpeedProfile)
             var tick = 0
             let fastStdIDs: Set<UInt8> = [0x0C, 0x0D, 0x0B, 0x11, 0x04, 0x49]
             let slowCmds: Set<String> = ["22E001", "22E009", "22B002", "220104"]

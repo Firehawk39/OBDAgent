@@ -456,6 +456,12 @@ public struct ImportedDashboardResult: Sendable {
     public let pagesCount: Int
     public let widgetsCount: Int
     public let pageTitles: [String]
+
+    public init(pagesCount: Int, widgetsCount: Int, pageTitles: [String]) {
+        self.pagesCount = pagesCount
+        self.widgetsCount = widgetsCount
+        self.pageTitles = pageTitles
+    }
 }
 
 public enum DashboardLayoutImporter {

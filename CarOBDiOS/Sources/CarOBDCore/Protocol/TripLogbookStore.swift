@@ -45,6 +45,52 @@ public struct TripRecord: Codable, Identifiable, Sendable, Equatable {
     public let rapidAccelCount: Int
     public let routePoints: [TripRoutePoint]
 
+    public init(
+        id: UUID = UUID(),
+        startTime: Date,
+        endTime: Date,
+        startPlace: String,
+        endPlace: String,
+        distanceKm: Double,
+        maxSpeedKmh: Double,
+        avgSpeedKmh: Double,
+        drivingSeconds: TimeInterval,
+        idleSeconds: TimeInterval,
+        stopsCount: Int,
+        fuelUsedLiters: Double,
+        fuelCost: Double,
+        maxRPM: Double,
+        maxBoostPsi: Double,
+        maxCoolantC: Double,
+        maxOilTempC: Double,
+        elevationGainMeters: Double,
+        harshBrakingCount: Int,
+        rapidAccelCount: Int,
+        routePoints: [TripRoutePoint]
+    ) {
+        self.id = id
+        self.startTime = startTime
+        self.endTime = endTime
+        self.startPlace = startPlace
+        self.endPlace = endPlace
+        self.distanceKm = distanceKm
+        self.maxSpeedKmh = maxSpeedKmh
+        self.avgSpeedKmh = avgSpeedKmh
+        self.drivingSeconds = drivingSeconds
+        self.idleSeconds = idleSeconds
+        self.stopsCount = stopsCount
+        self.fuelUsedLiters = fuelUsedLiters
+        self.fuelCost = fuelCost
+        self.maxRPM = maxRPM
+        self.maxBoostPsi = maxBoostPsi
+        self.maxCoolantC = maxCoolantC
+        self.maxOilTempC = maxOilTempC
+        self.elevationGainMeters = elevationGainMeters
+        self.harshBrakingCount = harshBrakingCount
+        self.rapidAccelCount = rapidAccelCount
+        self.routePoints = routePoints
+    }
+
     public var durationSeconds: TimeInterval {
         max(0, endTime.timeIntervalSince(startTime))
     }
