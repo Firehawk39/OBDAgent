@@ -362,7 +362,8 @@ struct FreeformDashboardCanvas: View {
             return (raw, mapped.unit, String(format: "%.1f %@", raw, mapped.unit).trimmingCharacters(in: .whitespaces))
         }
         if let code = widget.unitCode {
-            return vm.formattedValue(raw, unitCode: code)
+            let r = vm.formattedValue(raw, unitCode: code)
+            return (r.value, r.unit, r.text)
         }
         if widget.isStandardPID, let pidByte = UInt8(widget.pidKey, radix: 16),
            let std = PIDRegistry.standardPIDs.first(where: { $0.id == pidByte }) {

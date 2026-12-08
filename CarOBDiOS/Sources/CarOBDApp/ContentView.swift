@@ -133,6 +133,7 @@ struct ContentView: View {
 
     // MARK: - Velora-Style Floating Top Header (Landscape Nav Pill + Status)
 
+    @ViewBuilder
     private func veloraTopHeader(isWide: Bool, isPad: Bool) -> some View {
         let btnSize: CGFloat = isPad ? 40 : 32
         ZStack {

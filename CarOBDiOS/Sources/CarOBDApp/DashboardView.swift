@@ -160,7 +160,7 @@ struct DashboardView: View {
             if let t100 = vm.accelTimer.time0To100 {
                 return String(format: "%05.2f", t100)
             }
-            let elapsed = vm.activeTrip.isActive ? Date().timeIntervalSince(vm.activeTrip.startedAt ?? Date()) : 0
+            let elapsed = vm.activeTrip.isActive ? Date().timeIntervalSince(vm.activeTrip.startTime ?? Date()) : 0
             let mins = Int(elapsed) / 60
             let secs = elapsed.truncatingRemainder(dividingBy: 60)
             return String(format: "%02d:%05.2f", mins, secs)
