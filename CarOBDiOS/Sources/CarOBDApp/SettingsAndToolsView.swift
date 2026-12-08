@@ -41,7 +41,7 @@ struct SettingsAndToolsView: View {
                     NavigationLink(destination: InterfaceSettingsPage()) {
                         CSSettingsRow(
                             title: "Dashboard & Interface",
-                            subtitle: "HUD mirror, polling rate (\(vm.settings.pollingIntervalMs) ms)",
+                            subtitle: "Theme, polling rate (\(vm.settings.pollingIntervalMs) ms)",
                             systemImage: "gauge",
                             tint: CSTheme.indigoAccent
                         )
@@ -337,12 +337,6 @@ private struct InterfaceSettingsPage: View {
                                 }
                             }
                         }
-
-                        Toggle("HUD Mirror Mode", isOn: Binding(
-                            get: { vm.settings.hudMirrored },
-                            set: { v in vm.updateSettings { $0.hudMirrored = v } }
-                        ))
-                        .foregroundColor(CSTheme.textPrimary)
 
                         Stepper(
                             "Polling Interval: \(vm.settings.pollingIntervalMs) ms",

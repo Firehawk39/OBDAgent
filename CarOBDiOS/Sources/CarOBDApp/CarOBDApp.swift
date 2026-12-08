@@ -120,6 +120,49 @@ final class OBDViewModel: ObservableObject, MCPToolDelegate {
 
     @Published var mcpEnabled = false
     @Published var mcpEndpointText = "Off"
+    private(set) var uiLayoutInfo: [String: Any] = [:]
+    private var lastLoggedLayoutKey: String = ""
+
+    func logEvent(_ message: String, level: LogLevel = .info, category: LogCategory = .app) {
+        AppLogger.shared.log(level, category, message)
+    }
+
+    func updateUILayout(
+        width: Double,
+        height: Double,
+        safeTop: Double,
+        safeBottom: Double,
+        safeLeading: Double,
+        safeTrailing: Double,
+        isWide: Bool,
+        verticalSizeClass: String,
+        activeTab: String
+    ) {
+        var info: [String: Any] = [
+            "viewport_width_pt": Int(width.rounded()),
+            "viewport_height_pt": Int(height.rounded()),
+            "safe_area_top_pt": Int(safeTop.rounded()),
+            "safe_area_bottom_pt": Int(safeBottom.rounded()),
+            "safe_area_leading_pt": Int(safeLeading.rounded()),
+            "safe_area_trailing_pt": Int(safeTrailing.rounded()),
+            "is_wide": isWide,
+            "vertical_size_class": verticalSizeClass,
+            "active_tab": activeTab
+        ]
+        #if canImport(UIKit)
+        let screen = UIScreen.main
+        info["screen_bounds_pt"] = "\(Int(screen.bounds.width))x\(Int(screen.bounds.height))"
+        info["screen_native_px"] = "\(Int(screen.nativeBounds.width))x\(Int(screen.nativeBounds.height))"
+        info["screen_scale"] = screen.scale
+        #endif
+        uiLayoutInfo = info
+
+        let layoutKey = "\(Int(width.rounded()))x\(Int(height.rounded()))|wide=\(isWide)|vsc=\(verticalSizeClass)|tab=\(activeTab)|safeTop=\(Int(safeTop.rounded()))"
+        if layoutKey != lastLoggedLayoutKey {
+            lastLoggedLayoutKey = layoutKey
+            AppLogger.shared.info(.ui, "Layout: \(layoutKey)")
+        }
+    }
 
     let gpsManager = GPSRouteManager()
     let calculatedEngine = CalculatedSensorEngine()
@@ -144,13 +187,17 @@ final class OBDViewModel: ObservableObject, MCPToolDelegate {
         }
         gpsEnabled = settings.gpsTrackingEnabled
         gpsManager.setBackgroundLogging(settings.backgroundLoggingEnabled)
+        AppLogger.shared.info(.app, "OBDViewModel initialized (pack=\(selectedPack), profile=\(settings.elmSpeedProfile.rawValue), batchMode01=\(settings.batchMode01))")
     }
 
     func scanSupportedPIDsAndECUs() {
         guard let session = session else { return }
+        logEvent("scanSupportedPIDsAndECUs started")
         Task {
             supportedStandardPIDs = await session.scanSupportedMode01PIDs()
             ecuProbeResults = await session.probeECUs()
+            let onlineECUs = ecuProbeResults.filter { $0.responded }.map { $0.header }.joined(separator: ",")
+            logEvent("scanSupportedPIDsAndECUs finished: \(supportedStandardPIDs.count) PIDs, ECUs=[\(onlineECUs)]")
         }
     }
 
@@ -266,6 +313,7 @@ final class OBDViewModel: ObservableObject, MCPToolDelegate {
     private func connect(using transport: OBDTransport, label: String) {
         isConnecting = true
         statusText = "Connecting to ELM (\(label))..."
+        logEvent("connect(\(label)) started")
         let newSession = ELM327Session(transport: transport)
         self.session = newSession
         Task {
@@ -279,11 +327,13 @@ final class OBDViewModel: ObservableObject, MCPToolDelegate {
                 let onlineECUs = ecuProbeResults.filter { $0.responded }.count
                 isConnecting = false
                 statusText = "Connected • \(supportedStandardPIDs.count) PIDs • \(onlineECUs) ECUs"
+                logEvent("connect(\(label)) success: \(statusText)")
             } catch {
                 isConnecting = false
                 isConnected = false
                 isDemoMode = false
                 statusText = "Error: \(error.localizedDescription)"
+                logEvent("connect(\(label)) failed: \(error.localizedDescription)")
             }
         }
     }
@@ -314,9 +364,11 @@ final class OBDViewModel: ObservableObject, MCPToolDelegate {
             dashboardPollingTask?.cancel()
             dashboardPollingTask = nil
             isDashboardPolling = false
+            logEvent("Dashboard polling stopped")
             return
         }
         isDashboardPolling = true
+        logEvent("Dashboard polling started")
         if !activeTrip.isActive { startTrip() }
         dashboardPollingTask = Task {
             await session?.applySpeedProfile(settings.elmSpeedProfile)
@@ -354,6 +406,11 @@ final class OBDViewModel: ObservableObject, MCPToolDelegate {
 
                 lastPollCycleMs = Int(Date().timeIntervalSince(cycleStart) * 1000)
                 tick += 1
+                if tick == 1 || tick % 25 == 0 || lastPollCycleMs > 600 || liveValues[0x0C] == nil {
+                    let rpmStr = liveValues[0x0C].map { String(format: "%.0f", $0) } ?? "nil"
+                    let level: LogLevel = (liveValues[0x0C] == nil || lastPollCycleMs > 800) ? .warn : .debug
+                    AppLogger.shared.log(level, .poll, "tick=\(tick) cycle=\(lastPollCycleMs)ms std=\(stdVals.count)/\(stdToPoll.count) cust=\(batch.count)/\(customToPoll.count) rpm=\(rpmStr)")
+                }
 
                 let now = Date()
                 let speedKmh = (liveValues[0x0D] ?? 0) * settings.speedCorrectionFactor
@@ -891,7 +948,9 @@ final class OBDViewModel: ObservableObject, MCPToolDelegate {
         }
         let strictReadOnly = OBDSafetyContext(safeReadOnlyMode: true, vehicleSpeedKmh: safetyContext.vehicleSpeedKmh, batteryVoltage: safetyContext.batteryVoltage)
         try OBDSafetyGuard.validateRawCommand(command, context: strictReadOnly)
-        return try await session.sendRaw(command)
+        let resp = try await session.sendRaw(command)
+        logEvent("MCP query \(command) -> \(resp.replacingOccurrences(of: "\r", with: "\\r"))")
+        return resp
     }
 
     func mcpGetDiagnostics() async -> [String: Any] {
@@ -931,9 +990,13 @@ final class OBDViewModel: ObservableObject, MCPToolDelegate {
                 "duration_sec": Int(log.durationSeconds)
             ]
         }
+        let appTail = AppLogger.shared.recent(limit: limit)
         return [
+            "app_log": appTail,
+            "log_stats": AppLogger.shared.stats(),
             "terminal_log": termTail,
             "service_log": svcTail,
+            "ui_layout": uiLayoutInfo,
             "is_recording_csv": isRecordingCSV,
             "recorded_sample_count": recordedSampleCount,
             "last_csv_file": lastCSVURL?.lastPathComponent ?? "",
@@ -997,6 +1060,7 @@ final class OBDViewModel: ObservableObject, MCPToolDelegate {
         return [
             "checks": checks,
             "recommendations": recs,
+            "ui_layout": uiLayoutInfo,
             "timestamp": ISO8601DateFormatter().string(from: Date())
         ]
     }

@@ -57,7 +57,8 @@ enum DashboardTheme: String, CaseIterable, Identifiable, Codable {
 
     var isDarkCanvas: Bool {
         switch self {
-        case .classicSport, .hyundaiN, .neonCyberpunk, .analogRetro, .greenEco: return true
+        case .classicSport: return !CSTheme.isLight
+        case .hyundaiN, .neonCyberpunk, .analogRetro, .greenEco: return true
         case .minimalDigital: return false
         }
     }
@@ -272,49 +273,53 @@ struct FreeformDashboardCanvas: View {
                     .foregroundColor(.secondary)
             }
 
-            ZStack(alignment: .topLeading) {
-                RoundedRectangle(cornerRadius: 16)
-                    .fill(theme.canvasBackground)
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 16)
-                            .stroke(isEditing ? theme.primaryAccent.opacity(0.5) : Color.secondary.opacity(0.2), style: StrokeStyle(lineWidth: 1, dash: isEditing ? [6, 4] : []))
-                    )
-
-                ForEach(widgets) { widget in
-                    let offset = dragOffsets[widget.id] ?? .zero
-                    canvasCard(for: widget)
-                        .frame(width: widget.size.dimensions.width, height: widget.size.dimensions.height)
+            GeometryReader { canvasGeo in
+                let maxX = max(360.0, Double(canvasGeo.size.width) - 80.0)
+                let maxY = max(360.0, Double(canvasGeo.size.height) - 60.0)
+                ZStack(alignment: .topLeading) {
+                    RoundedRectangle(cornerRadius: 16)
+                        .fill(theme.canvasBackground)
                         .overlay(
-                            RoundedRectangle(cornerRadius: 14)
-                                .stroke(isEditing ? theme.primaryAccent : Color.clear, lineWidth: 1.5)
+                            RoundedRectangle(cornerRadius: 16)
+                                .stroke(isEditing ? theme.primaryAccent.opacity(0.5) : Color.secondary.opacity(0.2), style: StrokeStyle(lineWidth: 1, dash: isEditing ? [6, 4] : []))
                         )
-                        .position(
-                            x: max(80, widget.x + offset.width),
-                            y: max(60, widget.y + offset.height)
-                        )
-                        .gesture(
-                            DragGesture()
-                                .onChanged { value in
-                                    guard isEditing else { return }
-                                    dragOffsets[widget.id] = value.translation
-                                }
-                                .onEnded { value in
-                                    guard isEditing else { return }
-                                    if let idx = widgets.firstIndex(where: { $0.id == widget.id }) {
-                                        let snappedX = ((widgets[idx].x + value.translation.width) / 8.0).rounded() * 8.0
-                                        let snappedY = ((widgets[idx].y + value.translation.height) / 8.0).rounded() * 8.0
-                                        widgets[idx].x = max(80, min(760, snappedX))
-                                        widgets[idx].y = max(60, min(620, snappedY))
-                                        DashboardCanvasStore.saveWidgets(widgets)
+
+                    ForEach(widgets) { widget in
+                        let offset = dragOffsets[widget.id] ?? .zero
+                        canvasCard(for: widget)
+                            .frame(width: widget.size.dimensions.width, height: widget.size.dimensions.height)
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 14)
+                                    .stroke(isEditing ? theme.primaryAccent : Color.clear, lineWidth: 1.5)
+                            )
+                            .position(
+                                x: max(80, widget.x + offset.width),
+                                y: max(60, widget.y + offset.height)
+                            )
+                            .gesture(
+                                DragGesture()
+                                    .onChanged { value in
+                                        guard isEditing else { return }
+                                        dragOffsets[widget.id] = value.translation
                                     }
-                                    dragOffsets[widget.id] = nil
+                                    .onEnded { value in
+                                        guard isEditing else { return }
+                                        if let idx = widgets.firstIndex(where: { $0.id == widget.id }) {
+                                            let snappedX = ((widgets[idx].x + value.translation.width) / 8.0).rounded() * 8.0
+                                            let snappedY = ((widgets[idx].y + value.translation.height) / 8.0).rounded() * 8.0
+                                            widgets[idx].x = max(80, min(maxX, snappedX))
+                                            widgets[idx].y = max(60, min(maxY, snappedY))
+                                            DashboardCanvasStore.saveWidgets(widgets)
+                                        }
+                                        dragOffsets[widget.id] = nil
+                                    }
+                            )
+                            .onTapGesture {
+                                if isEditing {
+                                    selectedWidget = widget
                                 }
-                        )
-                        .onTapGesture {
-                            if isEditing {
-                                selectedWidget = widget
                             }
-                        }
+                    }
                 }
             }
             .frame(minHeight: 540)
@@ -415,6 +420,9 @@ struct FreeformDashboardCanvas: View {
                 Text(f.unit)
                     .font(.caption2)
                     .foregroundColor(theme.isDarkCanvas ? .white.opacity(0.7) : .secondary)
+                Text(String(format: "%.0f – %.0f", widget.minValue, widget.maxValue))
+                    .font(.system(size: 9.5, weight: .medium, design: .monospaced))
+                    .foregroundColor(theme.isDarkCanvas ? .white.opacity(0.5) : .secondary)
                 Spacer(minLength: 2)
 
             case .horizontalBar:
@@ -435,17 +443,31 @@ struct FreeformDashboardCanvas: View {
                 Spacer(minLength: 2)
 
             case .sparkline:
-                Spacer(minLength: 2)
+                let histKey = widget.isStandardPID ? "STD_\(widget.pidKey.uppercased())" : "CUST_\(widget.pidKey)"
+                let pts = vm.sensorHistories[histKey] ?? []
                 Text(f.text)
                     .font(.subheadline.bold())
                     .monospacedDigit()
                     .foregroundColor(theme.primaryAccent)
                 GeometryReader { geo in
-                    Capsule()
-                        .fill(theme.secondaryAccent.opacity(0.35))
-                        .frame(width: max(8, geo.size.width * progress), height: 6)
+                    if pts.count >= 2 {
+                        Path { path in
+                            for (i, v) in pts.enumerated() {
+                                let x = geo.size.width * CGFloat(i) / CGFloat(max(1, pts.count - 1))
+                                let norm = min(1.0, max(0.0, (v - widget.minValue) / span))
+                                let y = geo.size.height * (1.0 - CGFloat(norm))
+                                if i == 0 { path.move(to: CGPoint(x: x, y: y)) }
+                                else { path.addLine(to: CGPoint(x: x, y: y)) }
+                            }
+                        }
+                        .stroke(theme.primaryAccent, style: StrokeStyle(lineWidth: 2, lineCap: .round, lineJoin: .round))
+                    } else {
+                        Capsule()
+                            .fill(theme.secondaryAccent.opacity(0.35))
+                            .frame(width: max(8, geo.size.width * progress), height: 6)
+                    }
                 }
-                .frame(height: 10)
+                .frame(height: 28)
                 Spacer(minLength: 2)
             }
         }

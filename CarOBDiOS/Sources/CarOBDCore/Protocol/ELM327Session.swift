@@ -88,6 +88,7 @@ public actor ELM327Session {
         await transport.disconnect()
         currentHeader = "7DF"
         currentFlowControlHeader = ""
+        AppLogger.shared.info(.obd, "Session disconnected")
     }
 
     /// Initializes the ELM327 / STN adapter with Chinese clone resilience (`ATAL`, `ATCAF1`, `ATSP6` -> `ATSP0` fallback).
@@ -102,9 +103,11 @@ public actor ELM327Session {
         let sp6 = (try? await sendRaw("ATSP6", timeout: 2.0)) ?? ""
         if sp6.uppercased().contains("?") || sp6.uppercased().contains("ERROR") {
             _ = try? await sendRaw("ATSP0", timeout: 2.0)
+            AppLogger.shared.warn(.obd, "ATSP6 rejected (\(sp6)); fell back to ATSP0")
         }
         currentHeader = "7DF"
         currentFlowControlHeader = ""
+        AppLogger.shared.info(.obd, "ELM initialized: \(z)")
         return z
     }
 
@@ -384,16 +387,38 @@ public actor ELM327Session {
     }
 
     /// Queries Mode 01 supported PID bitmasks (`0100`, `0120`, `0140`).
+    /// Targets `7E0` (ECM) first so multi-ECU responses from `7E1` (TCM) don't shadow the ECM bitmask,
+    /// then merges `7E1` and falls back to `7DF` broadcast if needed.
     public func scanSupportedMode01PIDs() async -> Set<UInt8> {
         var supported = Set<UInt8>()
-        for (cmd, base) in [("0100", UInt8(0x00)), ("0120", UInt8(0x20)), ("0140", UInt8(0x40))] {
-            guard let bytes = try? await queryHexBytes(cmd, expectedHeaderByte: 0x41, header: "7DF"),
-                  bytes.count >= 6 else {
-                continue
+        for hdr in ["7E0", "7E1"] {
+            var ecuPIDs = Set<UInt8>()
+            for (cmd, base) in [("0100", UInt8(0x00)), ("0120", UInt8(0x20)), ("0140", UInt8(0x40))] {
+                guard let bytes = try? await queryHexBytes(cmd, expectedHeaderByte: 0x41, header: hdr),
+                      bytes.count >= 6 else {
+                    AppLogger.shared.debug(.scan, "\(hdr) \(cmd) -> no bitmask")
+                    continue
+                }
+                let maskBytes = Array(bytes[2..<6])
+                let found = PIDRegistry.parseSupportedBitmask(basePID: base, dataBytes: maskBytes)
+                ecuPIDs.formUnion(found)
             }
-            let maskBytes = Array(bytes[2..<6])
-            supported.formUnion(PIDRegistry.parseSupportedBitmask(basePID: base, dataBytes: maskBytes))
+            supported.formUnion(ecuPIDs)
+            let hexList = ecuPIDs.sorted().map { String(format: "%02X", $0) }.joined(separator: ",")
+            AppLogger.shared.info(.scan, "\(hdr) Mode 01 scan: \(ecuPIDs.count) PIDs [\(hexList)]")
         }
+        if supported.isEmpty {
+            AppLogger.shared.warn(.scan, "7E0/7E1 scan empty; falling back to 7DF broadcast")
+            for (cmd, base) in [("0100", UInt8(0x00)), ("0120", UInt8(0x20)), ("0140", UInt8(0x40))] {
+                guard let bytes = try? await queryHexBytes(cmd, expectedHeaderByte: 0x41, header: "7DF"),
+                      bytes.count >= 6 else {
+                    continue
+                }
+                let maskBytes = Array(bytes[2..<6])
+                supported.formUnion(PIDRegistry.parseSupportedBitmask(basePID: base, dataBytes: maskBytes))
+            }
+        }
+        try? await setTargetECU(header: "7DF")
         return supported
     }
 
@@ -420,6 +445,7 @@ public actor ELM327Session {
                 if !ascii.isEmpty { detail = "Part: \(ascii)" }
             }
             results.append(ECUProbeResult(header: hdr, ecuName: name, responded: ok, summary: detail))
+            AppLogger.shared.info(.scan, "ECU probe \(hdr) (\(name)): \(detail)")
         }
         try? await setTargetECU(header: "7DF")
         return results
@@ -432,11 +458,13 @@ public actor ELM327Session {
     }
 
     /// Queries multiple Mode 01 PIDs in batches of up to 6 PIDs per CAN frame (`01 0C 0D 05 ...`),
+    /// targeting `7E0` (ECM) by default so `7E9` (TCM) cannot shadow or abort engine PIDs,
     /// with automatic fallback to single-frame hinted (`01xx1`) or standard (`01xx`) queries.
     public func queryMode01Batch(
         _ pids: [OBDPIDDefinition],
         useBatch: Bool = true,
-        singleFrameHint: Bool = true
+        singleFrameHint: Bool = true,
+        header: String = "7E0"
     ) async -> [UInt8: Double] {
         guard !pids.isEmpty else { return [:] }
         var out: [UInt8: Double] = [:]
@@ -448,7 +476,7 @@ public actor ELM327Session {
                 if Task.isCancelled { break }
                 let chunk = Array(pids[idx..<min(idx + chunkSize, pids.count)])
                 let cmd = "01" + chunk.map { String(format: "%02X", $0.id) }.joined()
-                if let bytes = try? await queryHexBytes(cmd, expectedHeaderByte: 0x41, header: "7DF"),
+                if let bytes = try? await queryHexBytes(cmd, expectedHeaderByte: 0x41, header: header),
                    bytes.count > 2 {
                     let parsed = Self.decodeBatchMode01Response(bytes: bytes, expectedPIDs: chunk)
                     if !parsed.isEmpty {
@@ -460,7 +488,7 @@ public actor ELM327Session {
                 // Fallback for clones/ECUs that reject multi-PID Mode 01
                 for pid in chunk {
                     if Task.isCancelled { break }
-                    if let val = await querySingleMode01(pid, singleFrameHint: singleFrameHint) {
+                    if let val = await querySingleMode01(pid, singleFrameHint: singleFrameHint, header: header) {
                         out[pid.id] = val
                     }
                 }
@@ -471,23 +499,23 @@ public actor ELM327Session {
 
         for pid in pids {
             if Task.isCancelled { break }
-            if let val = await querySingleMode01(pid, singleFrameHint: singleFrameHint) {
+            if let val = await querySingleMode01(pid, singleFrameHint: singleFrameHint, header: header) {
                 out[pid.id] = val
             }
         }
         return out
     }
 
-    private func querySingleMode01(_ pid: OBDPIDDefinition, singleFrameHint: Bool) async -> Double? {
+    private func querySingleMode01(_ pid: OBDPIDDefinition, singleFrameHint: Bool, header: String = "7E0") async -> Double? {
         if singleFrameHint {
             let hintedCmd = pid.command + "1"
-            if let bytes = try? await queryHexBytes(hintedCmd, expectedHeaderByte: 0x41, header: "7DF"),
+            if let bytes = try? await queryHexBytes(hintedCmd, expectedHeaderByte: 0x41, header: header),
                bytes.count >= 2 + pid.byteLength,
                let val = pid.decode(Array(bytes.dropFirst(2))) {
                 return val
             }
         }
-        if let bytes = try? await queryHexBytes(pid.command, expectedHeaderByte: 0x41, header: "7DF"),
+        if let bytes = try? await queryHexBytes(pid.command, expectedHeaderByte: 0x41, header: header),
            bytes.count >= 2 + pid.byteLength {
             return pid.decode(Array(bytes.dropFirst(2)))
         }

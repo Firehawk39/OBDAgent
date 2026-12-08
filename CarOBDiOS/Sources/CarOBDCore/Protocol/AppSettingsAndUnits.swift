@@ -59,7 +59,6 @@ public struct AppSettings: Codable, Equatable, Sendable {
     public var batchMode01: Bool = true
     public var singleFrameHint: Bool = true
     public var fastSlowTiering: Bool = true
-    public var hudMirrored: Bool = false
     public var autoConnectLastDevice: Bool = false
     public var selectedCatalogTitle: String = "i20 (BC3) 1.0 T-GDI (2021-n.d.)"
     public var safeReadOnlyMode: Bool = true
@@ -80,7 +79,6 @@ public struct AppSettings: Codable, Equatable, Sendable {
         batchMode01 = try c.decodeIfPresent(Bool.self, forKey: .batchMode01) ?? true
         singleFrameHint = try c.decodeIfPresent(Bool.self, forKey: .singleFrameHint) ?? true
         fastSlowTiering = try c.decodeIfPresent(Bool.self, forKey: .fastSlowTiering) ?? true
-        hudMirrored = try c.decodeIfPresent(Bool.self, forKey: .hudMirrored) ?? false
         autoConnectLastDevice = try c.decodeIfPresent(Bool.self, forKey: .autoConnectLastDevice) ?? false
         selectedCatalogTitle = try c.decodeIfPresent(String.self, forKey: .selectedCatalogTitle) ?? "i20 (BC3) 1.0 T-GDI (2021-n.d.)"
         safeReadOnlyMode = try c.decodeIfPresent(Bool.self, forKey: .safeReadOnlyMode) ?? true

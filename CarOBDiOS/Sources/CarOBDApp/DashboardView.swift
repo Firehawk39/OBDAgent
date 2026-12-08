@@ -15,45 +15,46 @@ struct DashboardView: View {
     private var isLandscape: Bool { verticalSizeClass == .compact }
 
     var body: some View {
-        ZStack {
-            (vm.settings.hudMirrored ? Color.black : CSTheme.background)
-                .ignoresSafeArea()
+        GeometryReader { rootGeo in
+            let isWide = isLandscape || rootGeo.size.width > rootGeo.size.height
 
-            VStack(spacing: 0) {
-                if showSubTabs && !isLandscape {
-                    pageSwitcherBar
-                }
+            ZStack {
+                CSTheme.background
+                    .ignoresSafeArea()
 
-                TabView(selection: $selectedPage) {
-                    GeometryReader { geo in
-                        infotainmentGaugeGrid(size: geo.size)
-                            .padding(isLandscape ? 8 : 10)
+                VStack(spacing: 0) {
+                    if showSubTabs {
+                        pageSwitcherBar
                     }
-                    .tag(0)
 
-                    GeometryReader { geo in
-                        primaryOnePlusFourPage(size: geo.size)
-                            .padding(8)
-                    }
-                    .tag(1)
+                    TabView(selection: $selectedPage) {
+                        GeometryReader { geo in
+                            infotainmentGaugeGrid(size: geo.size)
+                                .padding(isWide ? 8 : 10)
+                        }
+                        .tag(0)
 
-                    GeometryReader { geo in
-                        chartsAndTripPage(size: geo.size)
-                            .padding(8)
-                    }
-                    .tag(2)
+                        GeometryReader { geo in
+                            primaryOnePlusFourPage(size: geo.size)
+                                .padding(8)
+                        }
+                        .tag(1)
 
-                    ScrollView {
-                        FreeformDashboardCanvas(widgets: $canvasWidgets, theme: $theme)
-                            .padding(10)
+                        GeometryReader { geo in
+                            chartsAndTripPage(size: geo.size)
+                                .padding(8)
+                        }
+                        .tag(2)
+
+                        ScrollView {
+                            FreeformDashboardCanvas(widgets: $canvasWidgets, theme: $theme)
+                                .padding(10)
+                        }
+                        .tag(3)
                     }
-                    .tag(3)
-                }
-                .tabViewStyle(.page(indexDisplayMode: .never))
-                .scaleEffect(x: 1, y: vm.settings.hudMirrored ? -1 : 1)
-                .onTapGesture(count: 2) {
-                    onToggleFullscreen?()
-                    if !isLandscape {
+                    .tabViewStyle(.page(indexDisplayMode: .never))
+                    .onTapGesture(count: 2) {
+                        onToggleFullscreen?()
                         withAnimation(.easeInOut(duration: 0.2)) {
                             showSubTabs.toggle()
                         }
@@ -110,29 +111,28 @@ struct DashboardView: View {
         let econKmL = vm.calculatedSnapshot.valuesByName["Calculated instant economy (km/L)"] ?? 0
 
         let wide = isLandscape || size.width > size.height
-        let hud = vm.settings.hudMirrored
 
-        let tSpeed = WRRadialGaugeTile(title: "Speed", value: speedConv.value, minValue: 0, maxValue: vm.settings.speedUnit == .kmh ? 220 : 140, unit: speedConv.unit, format: "%.0f", iconName: "speedometer", hudMirrored: hud)
-        let tRPM = WRRadialGaugeTile(title: "RPM", value: rpm, minValue: 0, maxValue: 7000, unit: "rpm", format: "%.0f", iconName: "flame.fill", hudMirrored: hud)
-        let tLoad = WRRadialGaugeTile(title: "Load", value: load, minValue: 0, maxValue: 100, unit: "%", format: "%.0f", iconName: "gauge", hudMirrored: hud)
-        let tThrottle = WRRadialGaugeTile(title: "Throttle", value: throttle, minValue: 0, maxValue: 100, unit: "%", format: "%.0f", iconName: "slider.horizontal.3", hudMirrored: hud)
-        let tCoolant = WRAreaSparkTile(title: "Coolant", valueText: String(format: "%.0f", coolantConv.value), unit: coolantConv.unit, iconName: "thermometer", history: vm.coolantHistory, hudMirrored: hud)
-        let tVoltage = WRRadialGaugeTile(title: "Voltage", value: voltage, minValue: 9, maxValue: 16, unit: "V", format: "%.1f", iconName: "bolt.fill", hudMirrored: hud)
+        let tSpeed = WRRadialGaugeTile(title: "Speed", value: speedConv.value, minValue: 0, maxValue: vm.settings.speedUnit == .kmh ? 220 : 140, unit: speedConv.unit, format: "%.0f", iconName: "speedometer")
+        let tRPM = WRRadialGaugeTile(title: "RPM", value: rpm, minValue: 0, maxValue: 7000, unit: "rpm", format: "%.0f", iconName: "flame.fill")
+        let tLoad = WRRadialGaugeTile(title: "Load", value: load, minValue: 0, maxValue: 100, unit: "%", format: "%.0f", iconName: "gauge")
+        let tThrottle = WRRadialGaugeTile(title: "Throttle", value: throttle, minValue: 0, maxValue: 100, unit: "%", format: "%.0f", iconName: "slider.horizontal.3")
+        let tCoolant = WRAreaSparkTile(title: "Coolant", valueText: String(format: "%.0f", coolantConv.value), unit: coolantConv.unit, iconName: "thermometer", history: vm.coolantHistory)
+        let tVoltage = WRRadialGaugeTile(title: "Voltage", value: voltage, minValue: 9, maxValue: 16, unit: "V", format: "%.1f", iconName: "bolt.fill")
 
-        let tFuelLvl = WRRadialGaugeTile(title: "Fuel Level", value: fuelLevel, minValue: 0, maxValue: 100, unit: "%", format: "%.0f", iconName: "fuelpump", hudMirrored: hud)
-        let tOdo = WROdometerTile(valueText: String(format: "%.0f", odoConv.value), unit: odoConv.unit, hudMirrored: hud)
+        let tFuelLvl = WRRadialGaugeTile(title: "Fuel Level", value: fuelLevel, minValue: 0, maxValue: 100, unit: "%", format: "%.0f", iconName: "fuelpump")
+        let tOdo = WROdometerTile(valueText: String(format: "%.0f", odoConv.value), unit: odoConv.unit)
         let tFuelBars = WRGroupedBarTile(title: "Fuel", headerIcon: "fuelpump.fill", items: [
             WRBarMetricItem(icon: "drop.fill", valueText: String(format: "%.1f", fuelRate), unit: "L/h", ratio: fuelRate / 18.0),
             WRBarMetricItem(icon: "leaf.fill", valueText: String(format: "%.1f", econKmL), unit: "km/L", ratio: econKmL / 28.0),
             WRBarMetricItem(icon: "gauge", valueText: String(format: "%.1f", vm.tripComputer.avgLPer100Km), unit: "L/100", ratio: vm.tripComputer.avgLPer100Km / 20.0)
-        ], hudMirrored: hud)
+        ])
         let tAirBars = WRGroupedBarTile(title: "Air", headerIcon: "wind", items: [
             WRBarMetricItem(icon: "gauge", valueText: String(format: "%.1f", boostConv.value), unit: boostConv.unit, ratio: (boostConv.value + 15) / 40.0),
             WRBarMetricItem(icon: "wind", valueText: String(format: "%.1f", maf), unit: "g/s", ratio: maf / 95.0),
             WRBarMetricItem(icon: "thermometer", valueText: String(format: "%.0f", iatConv.value), unit: iatConv.unit, ratio: (iatConv.value + 10) / 80.0)
-        ], hudMirrored: hud)
-        let tIntake = WRAreaSparkTile(title: "Intake", valueText: String(format: "%.0f", iatConv.value), unit: iatConv.unit, iconName: "thermometer.sun", history: vm.throttleHistory, hudMirrored: hud)
-        let tBoost = WRRadialGaugeTile(title: "Manifold", value: boostConv.value, minValue: vm.settings.pressureUnit == .psi ? -15 : -100, maxValue: vm.settings.pressureUnit == .psi ? 26 : 180, unit: boostConv.unit, format: "%.1f", iconName: "gauge", hudMirrored: hud)
+        ])
+        let tIntake = WRAreaSparkTile(title: "Intake", valueText: String(format: "%.0f", iatConv.value), unit: iatConv.unit, iconName: "thermometer.sun", history: vm.throttleHistory)
+        let tBoost = WRRadialGaugeTile(title: "Manifold", value: boostConv.value, minValue: vm.settings.pressureUnit == .psi ? -15 : -100, maxValue: vm.settings.pressureUnit == .psi ? 26 : 180, unit: boostConv.unit, format: "%.1f", iconName: "gauge")
 
         if wide {
             VStack(spacing: 8) {
@@ -170,17 +170,16 @@ struct DashboardView: View {
         let boostConv = vm.formattedValue(boostRawKpa, unitCode: 5)
         let batt = vm.liveValues[0x42] ?? customVal(matching: "Battery voltage") ?? 0
         let wide = isLandscape || size.width > size.height
-        let hud = vm.settings.hudMirrored
 
-        let rpmGauge = WRRadialGaugeTile(title: "Engine RPM", value: rpm, minValue: 0, maxValue: 7000, unit: "rpm", format: "%.0f", iconName: "flame.fill", hudMirrored: hud)
+        let rpmGauge = WRRadialGaugeTile(title: "Engine RPM", value: rpm, minValue: 0, maxValue: 7000, unit: "rpm", format: "%.0f", iconName: "flame.fill")
         let fourSmall = VStack(spacing: 8) {
             HStack(spacing: 8) {
-                WRRadialGaugeTile(title: "Speed", value: speedConv.value, minValue: 0, maxValue: 220, unit: speedConv.unit, format: "%.0f", iconName: "speedometer", hudMirrored: hud)
-                WRRadialGaugeTile(title: "Boost", value: boostConv.value, minValue: -15, maxValue: 26, unit: boostConv.unit, format: "%.1f", iconName: "gauge", hudMirrored: hud)
+                WRRadialGaugeTile(title: "Speed", value: speedConv.value, minValue: 0, maxValue: 220, unit: speedConv.unit, format: "%.0f", iconName: "speedometer")
+                WRRadialGaugeTile(title: "Boost", value: boostConv.value, minValue: -15, maxValue: 26, unit: boostConv.unit, format: "%.1f", iconName: "gauge")
             }
             HStack(spacing: 8) {
-                WRRadialGaugeTile(title: "Coolant", value: coolantConv.value, minValue: 0, maxValue: 130, unit: coolantConv.unit, format: "%.0f", iconName: "thermometer", hudMirrored: hud)
-                WRRadialGaugeTile(title: "Voltage", value: batt, minValue: 9, maxValue: 16, unit: "V", format: "%.2f", iconName: "bolt.fill", hudMirrored: hud)
+                WRRadialGaugeTile(title: "Coolant", value: coolantConv.value, minValue: 0, maxValue: 130, unit: coolantConv.unit, format: "%.0f", iconName: "thermometer")
+                WRRadialGaugeTile(title: "Voltage", value: batt, minValue: 9, maxValue: 16, unit: "V", format: "%.2f", iconName: "bolt.fill")
             }
         }
 
@@ -218,10 +217,10 @@ struct DashboardView: View {
                     CSLineChartCard(title: "Coolant & Oil Temp", values: vm.coolantHistory, secondaryValues: vm.oilTempHistory, color: CSTheme.connectGreen, secondaryColor: CSTheme.amber, unit: "°C")
                 }
                 HStack(spacing: 8) {
-                    CSDigitalTile(title: "DISTANCE", value: String(format: "%.2f", distConv.value), unit: distConv.unit, accent: CSTheme.textPrimary, hudMirrored: vm.settings.hudMirrored)
-                    CSDigitalTile(title: "AVG SPEED", value: String(format: "%.1f", avgSpdConv.value), unit: avgSpdConv.unit, accent: CSTheme.cyanAccent, hudMirrored: vm.settings.hudMirrored)
-                    CSDigitalTile(title: "MAX SPEED", value: String(format: "%.1f", maxSpdConv.value), unit: maxSpdConv.unit, accent: CSTheme.amber, hudMirrored: vm.settings.hudMirrored)
-                    CSDigitalTile(title: "AVG FUEL", value: String(format: "%.1f", fuelConv.value), unit: fuelConv.unit, accent: CSTheme.connectGreen, hudMirrored: vm.settings.hudMirrored)
+                    CSDigitalTile(title: "DISTANCE", value: String(format: "%.2f", distConv.value), unit: distConv.unit, accent: CSTheme.textPrimary)
+                    CSDigitalTile(title: "AVG SPEED", value: String(format: "%.1f", avgSpdConv.value), unit: avgSpdConv.unit, accent: CSTheme.cyanAccent)
+                    CSDigitalTile(title: "MAX SPEED", value: String(format: "%.1f", maxSpdConv.value), unit: maxSpdConv.unit, accent: CSTheme.amber)
+                    CSDigitalTile(title: "AVG FUEL", value: String(format: "%.1f", fuelConv.value), unit: fuelConv.unit, accent: CSTheme.connectGreen)
                 }
                 .frame(height: 54)
             }

@@ -157,7 +157,15 @@ public final class MCPRouter: @unchecked Sendable {
 
     private func callTool(id: Any, name: String, args: [String: Any]) async -> Data {
         guard let delegate = delegate else {
+            AppLogger.shared.error(.mcp, "Tool call \(name) failed: delegate unavailable")
             return makeToolText(id: id, text: "CarOBD delegate unavailable.", isError: true)
+        }
+        let start = Date()
+        let argKeys = args.keys.sorted().joined(separator: ",")
+        AppLogger.shared.info(.mcp, "-> \(name)(\(argKeys))")
+        defer {
+            let ms = Int(Date().timeIntervalSince(start) * 1000)
+            AppLogger.shared.debug(.mcp, "<- \(name) (\(ms)ms)")
         }
 
         switch name {
@@ -205,8 +213,8 @@ public final class MCPRouter: @unchecked Sendable {
             return makeToolJSON(id: id, object: diag)
 
         case "carobd_get_logs":
-            let limit = (args["limit"] as? Int) ?? 100
-            let logs = await delegate.mcpGetLogs(limit: max(1, min(500, limit)))
+            let limit = (args["limit"] as? Int) ?? 150
+            let logs = await delegate.mcpGetLogs(limit: max(1, min(1500, limit)))
             return makeToolJSON(id: id, object: logs)
 
         case "carobd_run_health_check":

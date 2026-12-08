@@ -30,55 +30,74 @@ struct ContentView: View {
     private var isLandscape: Bool { verticalSizeClass == .compact }
 
     var body: some View {
-        ZStack {
-            CSTheme.background.ignoresSafeArea()
+        GeometryReader { geo in
+            let isWide = isLandscape || geo.size.width > geo.size.height
 
-            VStack(spacing: 0) {
-                if !isLandscape || !hideLandscapeChrome {
-                    veloraTopHeader
-                }
+            ZStack {
+                CSTheme.background.ignoresSafeArea()
 
-                Group {
-                    switch activeTab {
-                    case .live:
-                        DashboardView(onToggleFullscreen: {
-                            if isLandscape {
-                                withAnimation(.easeInOut(duration: 0.2)) {
-                                    hideLandscapeChrome.toggle()
+                VStack(spacing: 0) {
+                    if !isWide || !hideLandscapeChrome {
+                        veloraTopHeader(isWide: isWide)
+                    }
+
+                    Group {
+                        switch activeTab {
+                        case .live:
+                            DashboardView(onToggleFullscreen: {
+                                if isWide {
+                                    withAnimation(.easeInOut(duration: 0.2)) {
+                                        hideLandscapeChrome.toggle()
+                                    }
                                 }
+                            })
+                        case .trip:
+                            NavigationView {
+                                TripsTabView()
+                                    .navigationBarHidden(isWide)
                             }
-                        })
-                    case .trip:
-                        NavigationView {
-                            TripsTabView()
+                            .navigationViewStyle(.stack)
+                        case .fuel:
+                            NavigationView {
+                                FuelTabView()
+                                    .navigationBarHidden(isWide)
+                            }
+                            .navigationViewStyle(.stack)
+                        case .care:
+                            NavigationView {
+                                CareTabView()
+                                    .navigationBarHidden(isWide)
+                            }
+                            .navigationViewStyle(.stack)
+                        case .vehicle:
+                            NavigationView {
+                                VehicleTabView(showConnectionSheet: $showConnectionSheet)
+                                    .navigationBarHidden(isWide)
+                            }
+                            .navigationViewStyle(.stack)
                         }
-                        .navigationViewStyle(.stack)
-                    case .fuel:
-                        NavigationView {
-                            FuelTabView()
-                        }
-                        .navigationViewStyle(.stack)
-                    case .care:
-                        NavigationView {
-                            CareTabView()
-                        }
-                        .navigationViewStyle(.stack)
-                    case .vehicle:
-                        NavigationView {
-                            VehicleTabView(showConnectionSheet: $showConnectionSheet)
-                        }
-                        .navigationViewStyle(.stack)
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+                    if !isWide {
+                        portraitBottomBar
                     }
                 }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-
-                if !isLandscape {
-                    portraitBottomBar
-                }
+            }
+            .accentColor(CSTheme.amber)
+            .preferredColorScheme(vm.useLightTheme ? .light : .dark)
+            .id(vm.useLightTheme)
+            .statusBar(hidden: isWide)
+            .onAppear {
+                syncLayout(geo: geo, isWide: isWide)
+            }
+            .onChange(of: geo.size) { _ in
+                syncLayout(geo: geo, isWide: isWide)
+            }
+            .onChange(of: activeTab) { _ in
+                syncLayout(geo: geo, isWide: isWide)
             }
         }
-        .accentColor(CSTheme.amber)
-        .statusBar(hidden: isLandscape)
         .sheet(isPresented: $showConnectionSheet) {
             AdapterQuickSheet()
         }
@@ -89,9 +108,24 @@ struct ContentView: View {
         }
     }
 
+    private func syncLayout(geo: GeometryProxy, isWide: Bool) {
+        let sizeClassName = verticalSizeClass == .compact ? "compact" : (verticalSizeClass == .regular ? "regular" : "unknown")
+        vm.updateUILayout(
+            width: geo.size.width,
+            height: geo.size.height,
+            safeTop: geo.safeAreaInsets.top,
+            safeBottom: geo.safeAreaInsets.bottom,
+            safeLeading: geo.safeAreaInsets.leading,
+            safeTrailing: geo.safeAreaInsets.trailing,
+            isWide: isWide,
+            verticalSizeClass: sizeClassName,
+            activeTab: activeTab.rawValue
+        )
+    }
+
     // MARK: - Velora-Style Floating Top Header (Landscape Nav Pill + Status)
 
-    private var veloraTopHeader: some View {
+    private func veloraTopHeader(isWide: Bool) -> some View {
         HStack(spacing: 10) {
             // Left: Discreet OBD status + wordmark
             Button {
@@ -109,7 +143,7 @@ struct ContentView: View {
                             value: vm.isConnecting || vm.isDashboardPolling
                         )
                     Text(vm.isDemoMode && vm.isConnected ? "DEMO" : "OBDAgent")
-                        .font(.system(size: isLandscape ? 14 : 16, weight: .bold, design: .rounded))
+                        .font(.system(size: isWide ? 14 : 16, weight: .bold, design: .rounded))
                         .foregroundColor(CSTheme.textPrimary)
                     if vm.isDashboardPolling && vm.lastPollCycleMs > 0 {
                         Text("\(vm.lastPollCycleMs)ms")
@@ -127,7 +161,7 @@ struct ContentView: View {
             Spacer(minLength: 4)
 
             // Center: Floating Glass Pill Tabs in Landscape (Velora style)
-            if isLandscape {
+            if isWide {
                 HStack(spacing: 4) {
                     ForEach(AppTab.allCases, id: \.self) { tab in
                         let selected = activeTab == tab
@@ -162,7 +196,7 @@ struct ContentView: View {
                 Spacer(minLength: 4)
             }
 
-            // Right: Live Play/Pause + HUD + Theme
+            // Right: Live Play/Pause + Theme
             HStack(spacing: 8) {
                 if vm.isConnected {
                     Button {
@@ -190,21 +224,6 @@ struct ContentView: View {
                     }
                 }
 
-                if activeTab == .live {
-                    Button {
-                        vm.updateSettings { $0.hudMirrored.toggle() }
-                    } label: {
-                        Text("HUD")
-                            .font(.system(size: 10.5, weight: .bold))
-                            .foregroundColor(vm.settings.hudMirrored ? .green : CSTheme.textSecondary)
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 6)
-                            .background(CSTheme.surface)
-                            .cornerRadius(16)
-                            .overlay(RoundedRectangle(cornerRadius: 16).stroke(CSTheme.border, lineWidth: 1))
-                    }
-                }
-
                 Button {
                     vm.setLightTheme(!vm.useLightTheme)
                 } label: {
@@ -218,8 +237,8 @@ struct ContentView: View {
                 }
             }
         }
-        .padding(.horizontal, isLandscape ? 16 : 12)
-        .padding(.vertical, isLandscape ? 6 : 8)
+        .padding(.horizontal, isWide ? 14 : 12)
+        .padding(.vertical, isWide ? 4 : 6)
         .background(CSTheme.background)
     }
 
