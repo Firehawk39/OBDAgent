@@ -16,17 +16,13 @@ struct CarOBDApp: App {
         let appearance = UINavigationBarAppearance()
         appearance.configureWithOpaqueBackground()
         let accentUI = (AccentColorPreset(rawValue: accentIndex) ?? .amberGold).uiColor
-        if light {
-            appearance.backgroundColor = UIColor(red: 0.949, green: 0.957, blue: 0.973, alpha: 1.0)
-            appearance.titleTextAttributes = [.foregroundColor: UIColor(red: 0.08, green: 0.10, blue: 0.14, alpha: 1.0)]
-            appearance.largeTitleTextAttributes = [.foregroundColor: UIColor(red: 0.08, green: 0.10, blue: 0.14, alpha: 1.0)]
-            UINavigationBar.appearance().tintColor = accentUI
-        } else {
-            appearance.backgroundColor = UIColor.black
-            appearance.titleTextAttributes = [.foregroundColor: UIColor.white]
-            appearance.largeTitleTextAttributes = [.foregroundColor: UIColor.white]
-            UINavigationBar.appearance().tintColor = accentUI
-        }
+        let titleColor = light ? UIColor(red: 0.08, green: 0.10, blue: 0.14, alpha: 1.0) : UIColor.white
+        let headFont = UIFont(name: "HyundaiSansHeadOffice-Bold", size: 17) ?? UIFont.boldSystemFont(ofSize: 17)
+        let largeHeadFont = UIFont(name: "HyundaiSansHeadOffice-Bold", size: 32) ?? UIFont.boldSystemFont(ofSize: 32)
+        appearance.backgroundColor = light ? UIColor(red: 0.949, green: 0.957, blue: 0.973, alpha: 1.0) : UIColor.black
+        appearance.titleTextAttributes = [.foregroundColor: titleColor, .font: headFont]
+        appearance.largeTitleTextAttributes = [.foregroundColor: titleColor, .font: largeHeadFont]
+        UINavigationBar.appearance().tintColor = accentUI
         UINavigationBar.appearance().standardAppearance = appearance
         UINavigationBar.appearance().scrollEdgeAppearance = appearance
         UINavigationBar.appearance().compactAppearance = appearance
@@ -288,7 +284,7 @@ final class OBDViewModel: ObservableObject, MCPToolDelegate {
 
     func connectMock() {
         isDemoMode = true
-        connect(using: MockTransport(), label: "Demo ELM327")
+        connect(using: MockTransport(dynamicSimulation: true), label: "Demo ELM327")
     }
 
     func connectBLE(deviceID: UUID? = nil, deviceName: String? = nil) {
@@ -328,6 +324,9 @@ final class OBDViewModel: ObservableObject, MCPToolDelegate {
                 isConnecting = false
                 statusText = "Connected • \(supportedStandardPIDs.count) PIDs • \(onlineECUs) ECUs"
                 logEvent("connect(\(label)) success: \(statusText)")
+                if !isDashboardPolling {
+                    toggleDashboardPolling()
+                }
             } catch {
                 isConnecting = false
                 isConnected = false

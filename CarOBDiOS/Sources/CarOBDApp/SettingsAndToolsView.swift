@@ -106,7 +106,7 @@ private struct ConnectionSettingsPage: View {
                 VStack(spacing: 12) {
                     VStack(alignment: .leading, spacing: 8) {
                         Text("ADAPTER TYPE")
-                            .font(.system(size: 11, weight: .bold))
+                            .font(CSTheme.textFont(size: 11, weight: .bold))
                             .foregroundColor(CSTheme.textSecondary)
 
                         Picker("Connection Type", selection: Binding(
@@ -125,11 +125,11 @@ private struct ConnectionSettingsPage: View {
                             } label: {
                                 HStack {
                                     Text(vm.selectedBLEDeviceName.isEmpty ? "Auto (First Matching ELM327)" : vm.selectedBLEDeviceName)
-                                        .font(.system(size: 14, weight: .medium))
+                                        .font(CSTheme.textFont(size: 14, weight: .medium))
                                         .foregroundColor(CSTheme.textPrimary)
                                     Spacer()
                                     Text("Select BLE")
-                                        .font(.system(size: 12, weight: .bold))
+                                        .font(CSTheme.textFont(size: 12, weight: .bold))
                                         .foregroundColor(CSTheme.iconBlue)
                                 }
                                 .padding(10)
@@ -167,7 +167,7 @@ private struct ConnectionSettingsPage: View {
 
                     VStack(alignment: .leading, spacing: 10) {
                         Text("ELM327 SPEED OPTIMIZATION")
-                            .font(.system(size: 11, weight: .bold))
+                            .font(CSTheme.textFont(size: 11, weight: .bold))
                             .foregroundColor(CSTheme.textSecondary)
 
                         Picker("Adapter Timing", selection: Binding(
@@ -251,7 +251,8 @@ private struct UnitsSettingsPage: View {
                                 .foregroundColor(.white)
                             Spacer()
                             Text(String(format: "%.2fx", vm.settings.speedCorrectionFactor))
-                                .font(.system(size: 13, weight: .bold, design: .monospaced))
+                                .font(CSTheme.textFont(size: 13, weight: .bold))
+                                .monospacedDigit()
                                 .foregroundColor(CSTheme.cyanAccent)
                         }
                         Slider(
@@ -279,7 +280,7 @@ private struct UnitsSettingsPage: View {
     ) -> some View where T.RawValue == String, T.AllCases: RandomAccessCollection {
         VStack(alignment: .leading, spacing: 8) {
             Text(title)
-                .font(.system(size: 13, weight: .semibold))
+                .font(CSTheme.textFont(size: 13, weight: .semibold))
                 .foregroundColor(CSTheme.textSecondary)
             Picker(title, selection: selection) {
                 ForEach(T.allCases, id: \.self) { opt in
@@ -312,7 +313,7 @@ private struct InterfaceSettingsPage: View {
 
                         VStack(alignment: .leading, spacing: 8) {
                             Text("Gauge Accent Color")
-                                .font(.system(size: 13, weight: .semibold))
+                                .font(CSTheme.textFont(size: 13, weight: .semibold))
                                 .foregroundColor(CSTheme.textSecondary)
                             ScrollView(.horizontal, showsIndicators: false) {
                                 HStack(spacing: 10) {
@@ -329,7 +330,7 @@ private struct InterfaceSettingsPage: View {
                                                             .stroke(vm.accentIndex == preset.rawValue ? CSTheme.textPrimary : Color.clear, lineWidth: 2)
                                                     )
                                                 Text(preset.name)
-                                                    .font(.system(size: 10, weight: vm.accentIndex == preset.rawValue ? .bold : .regular))
+                                                    .font(CSTheme.textFont(size: 10, weight: vm.accentIndex == preset.rawValue ? .bold : .regular))
                                                     .foregroundColor(CSTheme.textSecondary)
                                             }
                                         }
@@ -337,6 +338,18 @@ private struct InterfaceSettingsPage: View {
                                 }
                             }
                         }
+
+                        Toggle("Demo Mode (Live Simulation)", isOn: Binding(
+                            get: { vm.isDemoMode && vm.isConnected },
+                            set: { on in
+                                if on {
+                                    vm.connectMock()
+                                } else if vm.isDemoMode {
+                                    vm.disconnect()
+                                }
+                            }
+                        ))
+                        .foregroundColor(CSTheme.textPrimary)
 
                         Stepper(
                             "Polling Interval: \(vm.settings.pollingIntervalMs) ms",
@@ -385,7 +398,7 @@ private struct FuelAndGPSSettingsPage: View {
                         .disabled(!vm.gpsEnabled)
 
                         Text("Engine displacement is configured to 0.998 L (Hyundai i20 N Line 1.0 T-GDI) for Speed-Density fuel calculation.")
-                            .font(.system(size: 12))
+                            .font(CSTheme.textFont(size: 12, weight: .regular))
                             .foregroundColor(CSTheme.textSecondary)
                     }
                     .padding(12)
@@ -419,7 +432,7 @@ private struct SafetyGuardSettingsPage: View {
                         Text(vm.settings.safeReadOnlyMode
                              ? "Active: All ECU writes, coding, actuators, and DTC clears are blocked. Read-only monitoring is 100% safe."
                              : "Unlocked (Writes Armed): Motion (>1 km/h), low voltage (<11.8V), and flash/reset/EEPROM blocks remain enforced.")
-                            .font(.system(size: 13))
+                            .font(CSTheme.textFont(size: 13, weight: .regular))
                             .foregroundColor(vm.settings.safeReadOnlyMode ? CSTheme.connectGreen : CSTheme.warningAmber)
                     }
                     .padding(12)
@@ -442,10 +455,10 @@ private struct AboutAppPage: View {
             VStack(spacing: 12) {
                 VStack(alignment: .leading, spacing: 8) {
                     Text("OBDAgent")
-                        .font(.system(size: 17, weight: .bold))
+                        .font(CSTheme.textFont(size: 17, weight: .bold))
                         .foregroundColor(.white)
                     Text("Native SwiftUI iOS 15.0+ OBD-II telemetry, diagnostics, and coding client tailored for the 2022 Hyundai i20 N Line 1.0 T-GDI iMT (BC3).")
-                        .font(.system(size: 13))
+                        .font(CSTheme.textFont(size: 13, weight: .regular))
                         .foregroundColor(CSTheme.textSecondary)
                 }
                 .padding(14)

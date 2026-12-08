@@ -8,6 +8,9 @@ enum AccentColorPreset: Int, CaseIterable, Identifiable {
     case emeraldGreen = 4
     case violet = 5
     case pureWhite = 6
+    case sunsetCoral = 7
+    case limeVolt = 8
+    case magenta = 9
 
     var id: Int { rawValue }
 
@@ -20,6 +23,9 @@ enum AccentColorPreset: Int, CaseIterable, Identifiable {
         case .emeraldGreen: return "Emerald"
         case .violet: return "Violet"
         case .pureWhite: return "White"
+        case .sunsetCoral: return "Coral"
+        case .limeVolt: return "Volt Lime"
+        case .magenta: return "Magenta"
         }
     }
 
@@ -32,6 +38,9 @@ enum AccentColorPreset: Int, CaseIterable, Identifiable {
         case .emeraldGreen: return Color(red: 0.20, green: 0.80, blue: 0.45)
         case .violet: return Color(red: 0.66, green: 0.36, blue: 0.96)
         case .pureWhite: return Color(red: 0.92, green: 0.94, blue: 0.97)
+        case .sunsetCoral: return Color(red: 1.0, green: 0.42, blue: 0.29)
+        case .limeVolt: return Color(red: 0.64, green: 0.90, blue: 0.21)
+        case .magenta: return Color(red: 0.93, green: 0.28, blue: 0.60)
         }
     }
     var uiColor: UIColor {
@@ -43,6 +52,9 @@ enum AccentColorPreset: Int, CaseIterable, Identifiable {
         case .emeraldGreen: return UIColor(red: 0.20, green: 0.80, blue: 0.45, alpha: 1.0)
         case .violet: return UIColor(red: 0.66, green: 0.36, blue: 0.96, alpha: 1.0)
         case .pureWhite: return UIColor(red: 0.35, green: 0.40, blue: 0.48, alpha: 1.0)
+        case .sunsetCoral: return UIColor(red: 1.0, green: 0.42, blue: 0.29, alpha: 1.0)
+        case .limeVolt: return UIColor(red: 0.64, green: 0.90, blue: 0.21, alpha: 1.0)
+        case .magenta: return UIColor(red: 0.93, green: 0.28, blue: 0.60, alpha: 1.0)
         }
     }
 }
@@ -68,7 +80,7 @@ enum CSTheme {
         isLight ? Color(red: 0.949, green: 0.957, blue: 0.973) : Color.black
     }
     static var surface: Color {
-        isLight ? Color.white : Color(red: 0.078, green: 0.078, blue: 0.086) // #141416
+        isLight ? Color.white : Color(red: 0.090, green: 0.094, blue: 0.114) // #17181D
     }
     static var surfaceElevated: Color {
         isLight ? Color(red: 0.91, green: 0.93, blue: 0.96) : Color(red: 0.118, green: 0.118, blue: 0.133) // #1E1E22
@@ -88,21 +100,80 @@ enum CSTheme {
     static let warningAmber = amber
     static let cyanAccent = Color(red: 0.12, green: 0.68, blue: 0.98)
     static let indigoAccent = Color(red: 0.35, green: 0.45, blue: 1.0)
+
+    static func headFont(size: CGFloat, weight: Font.Weight = .medium) -> Font {
+        let name: String
+        switch weight {
+        case .bold, .semibold, .heavy, .black:
+            name = "HyundaiSansHeadOffice-Bold"
+        case .medium:
+            name = "HyundaiSansHeadOffice-Medium"
+        default:
+            name = "HyundaiSansHeadOffice-Regular"
+        }
+        if UIFont(name: name, size: size) != nil {
+            return .custom(name, size: size)
+        }
+        return .system(size: size, weight: weight, design: .rounded)
+    }
+
+    static func textFont(size: CGFloat, weight: Font.Weight = .regular) -> Font {
+        let name: String
+        switch weight {
+        case .bold, .semibold, .heavy, .black:
+            name = "HyundaiSansTextOffice-Bold"
+        case .medium:
+            name = "HyundaiSansTextOffice-Medium"
+        default:
+            name = "HyundaiSansTextOffice-Regular"
+        }
+        if UIFont(name: name, size: size) != nil {
+            return .custom(name, size: size)
+        }
+        return .system(size: size, weight: weight)
+    }
+}
+
+enum CSHaptics {
+    static func tap() {
+        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+    }
+    static func medium() {
+        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+    }
 }
 
 struct CSCardModifier: ViewModifier {
-    var cornerRadius: CGFloat = 14
+    var cornerRadius: CGFloat = 15
     var borderColor: Color = CSTheme.border
     var backgroundColor: Color = CSTheme.surface
 
     func body(content: Content) -> some View {
         content
-            .background(backgroundColor)
-            .cornerRadius(cornerRadius)
+            .background(
+                ZStack {
+                    backgroundColor
+                    LinearGradient(
+                        colors: [
+                            Color.clear,
+                            CSTheme.amber.opacity(CSTheme.isLight ? 0.08 : 0.13)
+                        ],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    )
+                }
+            )
+            .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
             .overlay(
-                RoundedRectangle(cornerRadius: cornerRadius)
+                RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                    .inset(by: 1)
+                    .stroke(Color.white.opacity(CSTheme.isLight ? 0.75 : 0.045), lineWidth: 0.75)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
                     .stroke(borderColor, lineWidth: 1)
             )
+            .shadow(color: Color.black.opacity(CSTheme.isLight ? 0.065 : 0.42), radius: CSTheme.isLight ? 8 : 10, x: 0, y: 4)
     }
 }
 
@@ -144,81 +215,94 @@ struct WRRadialGaugeTile: View {
         let activeColor = hudMirrored ? Color.green : CSTheme.amber
 
         GeometryReader { geo in
-            let dialSize = min(max(64, geo.size.width - 14), max(64, geo.size.height - 24))
-            let strokeW = max(7, dialSize * 0.115)
+            let dialSize = min(max(68, geo.size.width - 2), max(68, geo.size.height - 2))
+            let strokeW = max(11, dialSize * 0.21)
+            let ringInset = strokeW * 0.5 + 3
 
             ZStack(alignment: .topLeading) {
                 Image(systemName: iconName)
-                    .font(.system(size: 11, weight: .medium))
+                    .font(CSTheme.textFont(size: 11, weight: .medium))
                     .foregroundColor(CSTheme.textSecondary.opacity(0.65))
                     .padding(7)
 
-                VStack(spacing: 2) {
-                    Spacer(minLength: 2)
+                VStack(spacing: 0) {
+                    Spacer(minLength: 0)
                     ZStack {
+                        // Outer bezel ring
                         Circle()
-                            .trim(from: startTrim, to: startTrim + sweepSpan)
-                            .stroke(CSTheme.textPrimary.opacity(0.10), style: StrokeStyle(lineWidth: strokeW, lineCap: .butt))
-                            .rotationEffect(.degrees(90))
+                            .stroke(CSTheme.textPrimary.opacity(0.22), lineWidth: 1)
 
-                        Circle()
-                            .trim(from: startTrim, to: startTrim + sweepSpan * progress)
-                            .stroke(
-                                AngularGradient(
-                                    gradient: Gradient(colors: [activeColor.opacity(0.35), activeColor]),
-                                    center: .center,
-                                    startAngle: .degrees(140),
-                                    endAngle: .degrees(140 + 260 * progress)
-                                ),
-                                style: StrokeStyle(lineWidth: strokeW, lineCap: .butt)
-                            )
-                            .rotationEffect(.degrees(90))
-                            .animation(.easeOut(duration: 0.15), value: progress)
-
-                        ForEach(0..<13, id: \.self) { idx in
-                            let frac = Double(idx) / 12.0
+                        // Fine perimeter tick marks
+                        ForEach(0..<25, id: \.self) { idx in
+                            let frac = Double(idx) / 24.0
                             let deg = -130.0 + frac * 260.0
                             Rectangle()
-                                .fill(CSTheme.textPrimary.opacity(idx % 3 == 0 ? 0.5 : 0.2))
-                                .frame(width: 1, height: idx % 3 == 0 ? 5 : 3)
+                                .fill(CSTheme.textPrimary.opacity(idx % 4 == 0 ? 0.55 : 0.22))
+                                .frame(width: 1, height: idx % 4 == 0 ? 5 : 3)
                                 .offset(y: -(dialSize / 2) + 3)
                                 .rotationEffect(.degrees(deg))
                         }
 
+                        // Subtle track arc
+                        Circle()
+                            .inset(by: ringInset)
+                            .trim(from: startTrim, to: startTrim + sweepSpan)
+                            .stroke(CSTheme.textPrimary.opacity(0.07), style: StrokeStyle(lineWidth: strokeW, lineCap: .butt))
+                            .rotationEffect(.degrees(90))
+
+                        // Sweeping conical amber wedge
+                        if progress > 0.005 {
+                            let endTrim = startTrim + sweepSpan * progress
+                            Circle()
+                                .inset(by: ringInset)
+                                .trim(from: startTrim, to: endTrim)
+                                .stroke(
+                                    AngularGradient(
+                                        gradient: Gradient(stops: [
+                                            .init(color: activeColor.opacity(0.05), location: 0.0),
+                                            .init(color: activeColor.opacity(0.45), location: 0.55),
+                                            .init(color: activeColor, location: 1.0)
+                                        ]),
+                                        center: .center,
+                                        startAngle: .degrees(Double(startTrim) * 360.0),
+                                        endAngle: .degrees(Double(endTrim) * 360.0)
+                                    ),
+                                    style: StrokeStyle(lineWidth: strokeW, lineCap: .butt)
+                                )
+                                .rotationEffect(.degrees(90))
+                                .animation(.easeOut(duration: 0.15), value: progress)
+                        }
+
                         VStack(spacing: 0) {
                             Text(String(format: format, value))
-                                .font(.system(size: max(15, dialSize * 0.22), weight: .semibold, design: .rounded))
+                                .font(CSTheme.headFont(size: max(16, dialSize * 0.24), weight: .medium))
                                 .monospacedDigit()
+                                .animation(.easeOut(duration: 0.14), value: value)
                                 .foregroundColor(hudMirrored ? .green : CSTheme.textPrimary)
                                 .lineLimit(1)
-                                .minimumScaleFactor(0.65)
+                                .minimumScaleFactor(0.6)
                             Text(unit)
-                                .font(.system(size: max(8.5, dialSize * 0.095), weight: .medium))
+                                .font(CSTheme.textFont(size: max(9, dialSize * 0.10), weight: .medium))
                                 .foregroundColor(hudMirrored ? .green.opacity(0.8) : CSTheme.textSecondary)
-                            Text(title)
-                                .font(.system(size: max(8, dialSize * 0.085)))
-                                .foregroundColor(CSTheme.textSecondary.opacity(0.8))
-                                .lineLimit(1)
                         }
-                        .padding(.top, 4)
+                        .padding(.bottom, dialSize * 0.06)
+
+                        VStack {
+                            Spacer()
+                            Text(title)
+                                .font(CSTheme.textFont(size: max(8.5, dialSize * 0.095), weight: .medium))
+                                .foregroundColor(CSTheme.textSecondary.opacity(0.9))
+                                .lineLimit(1)
+                                .padding(.bottom, max(4, dialSize * 0.07))
+                        }
                     }
                     .frame(width: dialSize, height: dialSize)
-
-                    Text(title)
-                        .font(.system(size: 11, weight: .medium))
-                        .foregroundColor(CSTheme.textSecondary)
-                        .lineLimit(1)
-                    Spacer(minLength: 2)
+                    Spacer(minLength: 0)
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
-        .background(hudMirrored ? Color.black : CSTheme.surface)
-        .cornerRadius(14)
-        .overlay(
-            RoundedRectangle(cornerRadius: 14)
-                .stroke(hudMirrored ? Color.green.opacity(0.35) : CSTheme.border, lineWidth: 1)
-        )
+        .csCard(cornerRadius: 14, borderColor: hudMirrored ? Color.green.opacity(0.35) : CSTheme.border, backgroundColor: hudMirrored ? Color.black : CSTheme.surface)
     }
 }
 
@@ -240,20 +324,20 @@ struct WRAreaSparkTile: View {
                 VStack(alignment: .leading, spacing: 1) {
                     HStack(alignment: .firstTextBaseline, spacing: 2) {
                         Text(valueText)
-                            .font(.system(size: 20, weight: .semibold, design: .rounded))
+                            .font(CSTheme.headFont(size: 20, weight: .semibold))
                             .monospacedDigit()
                             .foregroundColor(hudMirrored ? .green : CSTheme.textPrimary)
                         Text(unit)
-                            .font(.system(size: 11, weight: .medium))
+                            .font(CSTheme.textFont(size: 11, weight: .medium))
                             .foregroundColor(CSTheme.textSecondary)
                     }
                     Text(title)
-                        .font(.system(size: 10.5, weight: .medium))
+                        .font(CSTheme.textFont(size: 10.5, weight: .medium))
                         .foregroundColor(CSTheme.textSecondary)
                 }
                 Spacer()
                 Image(systemName: iconName)
-                    .font(.system(size: 12))
+                    .font(CSTheme.textFont(size: 12, weight: .regular))
                     .foregroundColor(CSTheme.textSecondary.opacity(0.75))
             }
             .padding(.horizontal, 10)
@@ -298,17 +382,12 @@ struct WRAreaSparkTile: View {
             .clipped()
 
             Text(title)
-                .font(.system(size: 11, weight: .medium))
+                .font(CSTheme.textFont(size: 11, weight: .medium))
                 .foregroundColor(CSTheme.textSecondary)
                 .frame(maxWidth: .infinity)
                 .padding(.bottom, 6)
         }
-        .background(hudMirrored ? Color.black : CSTheme.surface)
-        .cornerRadius(14)
-        .overlay(
-            RoundedRectangle(cornerRadius: 14)
-                .stroke(hudMirrored ? Color.green.opacity(0.35) : CSTheme.border, lineWidth: 1)
-        )
+        .csCard(cornerRadius: 14, borderColor: hudMirrored ? Color.green.opacity(0.35) : CSTheme.border, backgroundColor: hudMirrored ? Color.black : CSTheme.surface)
     }
 }
 
@@ -323,7 +402,7 @@ struct WROdometerTile: View {
         VStack(spacing: 6) {
             HStack {
                 Image(systemName: "speedometer")
-                    .font(.system(size: 11))
+                    .font(CSTheme.textFont(size: 11, weight: .regular))
                     .foregroundColor(CSTheme.textSecondary.opacity(0.7))
                 Spacer()
             }
@@ -332,41 +411,29 @@ struct WROdometerTile: View {
 
             Spacer(minLength: 0)
 
-            VStack(spacing: 1) {
+            VStack(spacing: 2) {
                 Text(valueText)
-                    .font(.system(size: 18, weight: .semibold, design: .rounded))
+                    .font(CSTheme.headFont(size: 22, weight: .bold))
                     .monospacedDigit()
+                    .animation(.easeOut(duration: 0.14), value: valueText)
                     .foregroundColor(hudMirrored ? .green : CSTheme.textPrimary)
                     .lineLimit(1)
                     .minimumScaleFactor(0.7)
                 Text(unit)
-                    .font(.system(size: 10))
+                    .font(CSTheme.textFont(size: 10.5, weight: .regular))
                     .foregroundColor(CSTheme.textSecondary)
             }
             .frame(maxWidth: .infinity)
-            .padding(.vertical, 10)
-            .padding(.horizontal, 6)
-            .background(CSTheme.background.opacity(0.75))
-            .cornerRadius(10)
-            .overlay(
-                RoundedRectangle(cornerRadius: 10)
-                    .stroke(CSTheme.border, lineWidth: 1)
-            )
             .padding(.horizontal, 8)
 
             Spacer(minLength: 0)
 
             Text("Odometer")
-                .font(.system(size: 11, weight: .medium))
+                .font(CSTheme.textFont(size: 11, weight: .medium))
                 .foregroundColor(CSTheme.textSecondary)
                 .padding(.bottom, 6)
         }
-        .background(hudMirrored ? Color.black : CSTheme.surface)
-        .cornerRadius(14)
-        .overlay(
-            RoundedRectangle(cornerRadius: 14)
-                .stroke(hudMirrored ? Color.green.opacity(0.35) : CSTheme.border, lineWidth: 1)
-        )
+        .csCard(cornerRadius: 14, borderColor: hudMirrored ? Color.green.opacity(0.35) : CSTheme.border, backgroundColor: hudMirrored ? Color.black : CSTheme.surface)
     }
 }
 
@@ -387,71 +454,62 @@ struct WRGroupedBarTile: View {
 
     var body: some View {
         let activeColor = hudMirrored ? Color.green : CSTheme.amber
-        VStack(spacing: 5) {
+        VStack(spacing: 6) {
             HStack {
                 Image(systemName: headerIcon)
-                    .font(.system(size: 11))
+                    .font(CSTheme.textFont(size: 11, weight: .regular))
                     .foregroundColor(CSTheme.textSecondary.opacity(0.7))
                 Spacer()
                 Text(title)
-                    .font(.system(size: 11, weight: .semibold))
+                    .font(CSTheme.textFont(size: 11, weight: .semibold))
                     .foregroundColor(CSTheme.textSecondary)
             }
-            .padding(.horizontal, 8)
-            .padding(.top, 6)
+            .padding(.horizontal, 9)
+            .padding(.top, 7)
 
-            VStack(spacing: 6) {
+            Spacer(minLength: 2)
+
+            VStack(spacing: 8) {
                 ForEach(0..<items.count, id: \.self) { idx in
                     let item = items[idx]
-                    VStack(spacing: 2) {
+                    VStack(spacing: 3) {
                         HStack(spacing: 4) {
                             Image(systemName: item.icon)
-                                .font(.system(size: 9.5))
+                                .font(CSTheme.textFont(size: 10, weight: .regular))
                                 .foregroundColor(CSTheme.textSecondary)
                             Spacer()
                             Text(item.valueText)
-                                .font(.system(size: 11.5, weight: .semibold, design: .rounded))
+                                .font(CSTheme.headFont(size: 12.5, weight: .semibold))
                                 .monospacedDigit()
                                 .foregroundColor(hudMirrored ? .green : CSTheme.textPrimary)
                             Text(item.unit)
-                                .font(.system(size: 9))
+                                .font(CSTheme.textFont(size: 9.5, weight: .regular))
                                 .foregroundColor(CSTheme.textSecondary)
                         }
                         GeometryReader { geo in
                             ZStack(alignment: .leading) {
-                                Capsule()
-                                    .fill(CSTheme.textPrimary.opacity(0.08))
-                                Capsule()
+                                RoundedRectangle(cornerRadius: 3)
+                                    .fill(CSTheme.textPrimary.opacity(0.09))
+                                RoundedRectangle(cornerRadius: 3)
                                     .fill(
                                         LinearGradient(
-                                            colors: [activeColor.opacity(0.4), activeColor],
+                                            colors: [activeColor.opacity(0.22), activeColor.opacity(0.75), activeColor],
                                             startPoint: .leading,
                                             endPoint: .trailing
                                         )
                                     )
-                                    .frame(width: max(4, geo.size.width * min(1.0, max(0.0, item.ratio))))
+                                    .frame(width: max(5, geo.size.width * min(1.0, max(0.0, item.ratio))))
                                     .animation(.easeOut(duration: 0.22), value: item.ratio)
                             }
                         }
-                        .frame(height: 4)
+                        .frame(height: 6)
                     }
                 }
             }
-            .padding(.horizontal, 8)
-
-            Spacer(minLength: 2)
-
-            Text(title)
-                .font(.system(size: 11, weight: .medium))
-                .foregroundColor(CSTheme.textSecondary)
-                .padding(.bottom, 6)
+            .padding(.horizontal, 9)
+            .padding(.bottom, 8)
         }
-        .background(hudMirrored ? Color.black : CSTheme.surface)
-        .cornerRadius(14)
-        .overlay(
-            RoundedRectangle(cornerRadius: 14)
-                .stroke(hudMirrored ? Color.green.opacity(0.35) : CSTheme.border, lineWidth: 1)
-        )
+        .csCard(cornerRadius: 14, borderColor: hudMirrored ? Color.green.opacity(0.35) : CSTheme.border, backgroundColor: hudMirrored ? Color.black : CSTheme.surface)
     }
 }
 
@@ -468,13 +526,13 @@ struct CSHomeTile: View {
         VStack(spacing: compact ? 5 : 8) {
             ZStack(alignment: .topTrailing) {
                 Image(systemName: systemImage)
-                    .font(.system(size: compact ? 22 : 26, weight: .regular))
+                    .font(CSTheme.textFont(size: compact ? 22 : 26, weight: .regular))
                     .foregroundColor(tint)
                     .frame(width: 40, height: compact ? 28 : 34)
 
                 if let badge = badge, !badge.isEmpty {
                     Text(badge)
-                        .font(.system(size: 9, weight: .bold))
+                        .font(CSTheme.textFont(size: 9, weight: .bold))
                         .padding(.horizontal, 5)
                         .padding(.vertical, 2)
                         .background(tint.opacity(0.22))
@@ -485,7 +543,7 @@ struct CSHomeTile: View {
             }
 
             Text(title)
-                .font(.system(size: compact ? 11.5 : 13, weight: .medium))
+                .font(CSTheme.textFont(size: compact ? 11.5 : 13, weight: .medium))
                 .foregroundColor(CSTheme.textPrimary)
                 .multilineTextAlignment(.center)
                 .lineLimit(2)
@@ -534,13 +592,13 @@ struct CSDigitalTile: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
             Text(title)
-                .font(.system(size: 10.5, weight: .semibold))
+                .font(CSTheme.textFont(size: 10.5, weight: .semibold))
                 .foregroundColor(hudMirrored ? .green.opacity(0.8) : CSTheme.textSecondary)
                 .lineLimit(1)
 
             HStack(alignment: .firstTextBaseline, spacing: 4) {
                 Text(value)
-                    .font(.system(size: 22, weight: .bold, design: .rounded))
+                    .font(CSTheme.headFont(size: 22, weight: .bold))
                     .monospacedDigit()
                     .foregroundColor(hudMirrored ? .green : accent)
                     .lineLimit(1)
@@ -548,7 +606,7 @@ struct CSDigitalTile: View {
                 Spacer(minLength: 2)
                 if !unit.isEmpty {
                     Text(unit)
-                        .font(.system(size: 10.5, weight: .medium))
+                        .font(CSTheme.textFont(size: 10.5, weight: .medium))
                         .foregroundColor(hudMirrored ? .green.opacity(0.75) : CSTheme.textSecondary)
                 }
             }
@@ -575,7 +633,7 @@ struct CSSettingsRow: View {
     var body: some View {
         HStack(spacing: 12) {
             Image(systemName: systemImage)
-                .font(.system(size: 17, weight: .medium))
+                .font(CSTheme.textFont(size: 17, weight: .medium))
                 .foregroundColor(tint)
                 .frame(width: 32, height: 32)
                 .background(tint.opacity(0.15))
@@ -583,11 +641,11 @@ struct CSSettingsRow: View {
 
             VStack(alignment: .leading, spacing: 2) {
                 Text(title)
-                    .font(.system(size: 15, weight: .medium))
+                    .font(CSTheme.textFont(size: 15, weight: .medium))
                     .foregroundColor(CSTheme.textPrimary)
                 if let subtitle = subtitle, !subtitle.isEmpty {
                     Text(subtitle)
-                        .font(.system(size: 12))
+                        .font(CSTheme.textFont(size: 12, weight: .regular))
                         .foregroundColor(CSTheme.textSecondary)
                         .lineLimit(2)
                 }
@@ -597,12 +655,12 @@ struct CSSettingsRow: View {
 
             if let trailing = trailingText, !trailing.isEmpty {
                 Text(trailing)
-                    .font(.system(size: 12, weight: .medium))
+                    .font(CSTheme.textFont(size: 12, weight: .medium))
                     .foregroundColor(CSTheme.textSecondary)
             }
 
             Image(systemName: "chevron.right")
-                .font(.system(size: 12, weight: .semibold))
+                .font(CSTheme.textFont(size: 12, weight: .semibold))
                 .foregroundColor(CSTheme.textSecondary.opacity(0.6))
         }
         .padding(.horizontal, 14)

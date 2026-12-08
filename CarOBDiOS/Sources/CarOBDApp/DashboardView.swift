@@ -4,14 +4,15 @@ import CarOBDCore
 struct DashboardView: View {
     @EnvironmentObject var vm: OBDViewModel
     @Environment(\.verticalSizeClass) private var verticalSizeClass
+    @Binding var selectedPage: Int
     var onToggleFullscreen: (() -> Void)? = nil
 
-    @State private var selectedPage = 0
-    @State private var showSubTabs = true
     @State private var canvasWidgets: [DashboardCanvasWidget] = DashboardCanvasStore.loadWidgets()
     @State private var theme: DashboardTheme = DashboardCanvasStore.loadTheme()
+    @State private var chartSlots: [ChartMetricOption] = ChartMetricOption.loadSlots()
+    @State private var editingChartSlot: Int? = nil
+    @State private var showChartPicker = false
 
-    private let pageTitles = ["10.25\" Grid", "Primary (1+4)", "Charts", "Custom"]
     private var isLandscape: Bool { verticalSizeClass == .compact }
 
     var body: some View {
@@ -21,28 +22,34 @@ struct DashboardView: View {
             ZStack {
                 CSTheme.background
                     .ignoresSafeArea()
+                RadialGradient(
+                    colors: [
+                        CSTheme.amber.opacity(CSTheme.isLight ? 0.05 : 0.09),
+                        Color.clear
+                    ],
+                    center: .top,
+                    startRadius: 20,
+                    endRadius: 520
+                )
+                .ignoresSafeArea()
 
                 VStack(spacing: 0) {
-                    if showSubTabs {
-                        pageSwitcherBar
-                    }
-
                     TabView(selection: $selectedPage) {
                         GeometryReader { geo in
                             infotainmentGaugeGrid(size: geo.size)
-                                .padding(isWide ? 8 : 10)
+                                .padding(geo.size.height <= 420 ? 5 : (isWide ? 8 : 10))
                         }
                         .tag(0)
 
                         GeometryReader { geo in
                             primaryOnePlusFourPage(size: geo.size)
-                                .padding(8)
+                                .padding(geo.size.height <= 420 ? 5 : 8)
                         }
                         .tag(1)
 
                         GeometryReader { geo in
                             chartsAndTripPage(size: geo.size)
-                                .padding(8)
+                                .padding(geo.size.height <= 420 ? 5 : 8)
                         }
                         .tag(2)
 
@@ -53,42 +60,13 @@ struct DashboardView: View {
                         .tag(3)
                     }
                     .tabViewStyle(.page(indexDisplayMode: .never))
+                    .animation(.easeInOut(duration: 0.22), value: selectedPage)
                     .onTapGesture(count: 2) {
                         onToggleFullscreen?()
-                        withAnimation(.easeInOut(duration: 0.2)) {
-                            showSubTabs.toggle()
-                        }
                     }
                 }
             }
         }
-    }
-
-    private var pageSwitcherBar: some View {
-        HStack(spacing: 6) {
-            ForEach(0..<pageTitles.count, id: \.self) { idx in
-                Button {
-                    withAnimation(.easeInOut(duration: 0.2)) {
-                        selectedPage = idx
-                    }
-                } label: {
-                    Text(pageTitles[idx])
-                        .font(.system(size: 11.5, weight: selectedPage == idx ? .bold : .medium))
-                        .foregroundColor(selectedPage == idx ? .black : CSTheme.textSecondary)
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 5)
-                        .background(selectedPage == idx ? CSTheme.amber : CSTheme.surface)
-                        .cornerRadius(8)
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 8)
-                                .stroke(selectedPage == idx ? CSTheme.amber : CSTheme.border, lineWidth: 1)
-                        )
-                }
-            }
-            Spacer()
-        }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 6)
     }
 
     // MARK: - Page 0: 6x2 Landscape / 2x6 Portrait Infotainment Grid
@@ -101,12 +79,13 @@ struct DashboardView: View {
         let throttle = vm.liveValues[0x11] ?? 0
         let coolantConv = vm.formattedValue(vm.liveValues[0x05] ?? 0, unitCode: 15)
         let voltage = vm.liveValues[0x42] ?? customVal(matching: "Battery voltage") ?? 0
-        let fuelLevel = customVal(matching: "Fuel Level") ?? vm.liveValues[0x2F] ?? 0
+        let oilTempConv = vm.formattedValue(customVal(matching: "Engine oil temperature") ?? vm.liveValues[0x5C] ?? 0, unitCode: 15)
         let odoConv = vm.formattedValue(vm.effectiveOdometerKm, unitCode: 3)
         let iatConv = vm.formattedValue(vm.liveValues[0x0F] ?? 0, unitCode: 15)
-        let boostRawKpa = (vm.liveValues[0x0B] ?? 101.325) - (vm.liveValues[0x33] ?? 101.325)
+        let baroRawKpa = vm.liveValues[0x33] ?? 101.325
+        let baroConv = vm.formattedValue(baroRawKpa, unitCode: 5)
+        let boostRawKpa = (vm.liveValues[0x0B] ?? 101.325) - baroRawKpa
         let boostConv = vm.formattedValue(boostRawKpa, unitCode: 5)
-        let maf = vm.liveValues[0x10] ?? 0
         let fuelRate = vm.calculatedSnapshot.valuesByName["Calculated instant fuel rate (L/h)"] ?? 0
         let econKmL = vm.calculatedSnapshot.valuesByName["Calculated instant economy (km/L)"] ?? 0
 
@@ -119,7 +98,7 @@ struct DashboardView: View {
         let tCoolant = WRAreaSparkTile(title: "Coolant", valueText: String(format: "%.0f", coolantConv.value), unit: coolantConv.unit, iconName: "thermometer", history: vm.coolantHistory)
         let tVoltage = WRRadialGaugeTile(title: "Voltage", value: voltage, minValue: 9, maxValue: 16, unit: "V", format: "%.1f", iconName: "bolt.fill")
 
-        let tFuelLvl = WRRadialGaugeTile(title: "Fuel Level", value: fuelLevel, minValue: 0, maxValue: 100, unit: "%", format: "%.0f", iconName: "fuelpump")
+        let tOilTemp = WRRadialGaugeTile(title: "Oil Temp", value: oilTempConv.value, minValue: 0, maxValue: vm.settings.temperatureUnit == .celsius ? 150 : 300, unit: oilTempConv.unit, format: "%.0f", iconName: "drop.fill")
         let tOdo = WROdometerTile(valueText: String(format: "%.0f", odoConv.value), unit: odoConv.unit)
         let tFuelBars = WRGroupedBarTile(title: "Fuel", headerIcon: "fuelpump.fill", items: [
             WRBarMetricItem(icon: "drop.fill", valueText: String(format: "%.1f", fuelRate), unit: "L/h", ratio: fuelRate / 18.0),
@@ -128,16 +107,17 @@ struct DashboardView: View {
         ])
         let tAirBars = WRGroupedBarTile(title: "Air", headerIcon: "wind", items: [
             WRBarMetricItem(icon: "gauge", valueText: String(format: "%.1f", boostConv.value), unit: boostConv.unit, ratio: (boostConv.value + 15) / 40.0),
-            WRBarMetricItem(icon: "wind", valueText: String(format: "%.1f", maf), unit: "g/s", ratio: maf / 95.0),
+            WRBarMetricItem(icon: "barometer", valueText: String(format: "%.0f", baroConv.value), unit: baroConv.unit, ratio: baroRawKpa / 120.0),
             WRBarMetricItem(icon: "thermometer", valueText: String(format: "%.0f", iatConv.value), unit: iatConv.unit, ratio: (iatConv.value + 10) / 80.0)
         ])
-        let tIntake = WRAreaSparkTile(title: "Intake", valueText: String(format: "%.0f", iatConv.value), unit: iatConv.unit, iconName: "thermometer.sun", history: vm.throttleHistory)
+        let tIntake = WRAreaSparkTile(title: "Intake", valueText: String(format: "%.0f", iatConv.value), unit: iatConv.unit, iconName: "thermometer.sun", history: vm.sensorHistories["STD_0F"] ?? vm.coolantHistory)
         let tBoost = WRRadialGaugeTile(title: "Manifold", value: boostConv.value, minValue: vm.settings.pressureUnit == .psi ? -15 : -100, maxValue: vm.settings.pressureUnit == .psi ? 26 : 180, unit: boostConv.unit, format: "%.1f", iconName: "gauge")
 
         if wide {
-            VStack(spacing: 8) {
-                HStack(spacing: 8) { tSpeed; tRPM; tLoad; tThrottle; tCoolant; tVoltage }
-                HStack(spacing: 8) { tFuelLvl; tOdo; tFuelBars; tAirBars; tIntake; tBoost }
+            let gap: CGFloat = size.height <= 360 ? 5 : 8
+            VStack(spacing: gap) {
+                HStack(spacing: gap) { tSpeed; tRPM; tLoad; tThrottle; tCoolant; tVoltage }
+                HStack(spacing: gap) { tOilTemp; tOdo; tFuelBars; tAirBars; tIntake; tBoost }
             }
         } else {
             ScrollView {
@@ -148,7 +128,7 @@ struct DashboardView: View {
                     tThrottle.frame(height: 155)
                     tCoolant.frame(height: 155)
                     tVoltage.frame(height: 155)
-                    tFuelLvl.frame(height: 155)
+                    tOilTemp.frame(height: 155)
                     tOdo.frame(height: 155)
                     tFuelBars.frame(height: 155)
                     tAirBars.frame(height: 155)
@@ -159,41 +139,304 @@ struct DashboardView: View {
         }
     }
 
-    // MARK: - Page 1: Primary 1+4
+    // MARK: - Page 1: Hyundai N Mode Track Layout
 
     @ViewBuilder
     private func primaryOnePlusFourPage(size: CGSize) -> some View {
         let rpm = vm.liveValues[0x0C] ?? 0
         let speedConv = vm.formattedValue(vm.liveValues[0x0D] ?? 0, unitCode: 1)
+        let throttle = vm.liveValues[0x11] ?? 0
+        let oilTempConv = vm.formattedValue(customVal(matching: "Engine oil temperature") ?? vm.liveValues[0x5C] ?? 0, unitCode: 15)
         let coolantConv = vm.formattedValue(vm.liveValues[0x05] ?? 0, unitCode: 15)
-        let boostRawKpa = (vm.liveValues[0x0B] ?? 101.325) - (vm.liveValues[0x33] ?? 101.325)
+        let load = vm.liveValues[0x04] ?? 0
+        let baroRawKpa = vm.liveValues[0x33] ?? 101.325
+        let boostRawKpa = (vm.liveValues[0x0B] ?? 101.325) - baroRawKpa
         let boostConv = vm.formattedValue(boostRawKpa, unitCode: 5)
-        let batt = vm.liveValues[0x42] ?? customVal(matching: "Battery voltage") ?? 0
+        let gearNum = Int((customVal(matching: "Current Gear") ?? 0).rounded())
+        let gearLabel = gearNum <= 0 ? "N" : "\(gearNum)"
         let wide = isLandscape || size.width > size.height
 
-        let rpmGauge = WRRadialGaugeTile(title: "Engine RPM", value: rpm, minValue: 0, maxValue: 7000, unit: "rpm", format: "%.0f", iconName: "flame.fill")
-        let fourSmall = VStack(spacing: 8) {
-            HStack(spacing: 8) {
-                WRRadialGaugeTile(title: "Speed", value: speedConv.value, minValue: 0, maxValue: 220, unit: speedConv.unit, format: "%.0f", iconName: "speedometer")
-                WRRadialGaugeTile(title: "Boost", value: boostConv.value, minValue: -15, maxValue: 26, unit: boostConv.unit, format: "%.1f", iconName: "gauge")
+        let timerText: String = {
+            if let t100 = vm.accelTimer.bestZeroTo100Sec {
+                return String(format: "%05.2f", t100)
             }
-            HStack(spacing: 8) {
-                WRRadialGaugeTile(title: "Coolant", value: coolantConv.value, minValue: 0, maxValue: 130, unit: coolantConv.unit, format: "%.0f", iconName: "thermometer")
-                WRRadialGaugeTile(title: "Voltage", value: batt, minValue: 9, maxValue: 16, unit: "V", format: "%.2f", iconName: "bolt.fill")
-            }
+            let elapsed = vm.activeTrip.isActive ? Date().timeIntervalSince(vm.activeTrip.startedAt ?? Date()) : 0
+            let mins = Int(elapsed) / 60
+            let secs = elapsed.truncatingRemainder(dividingBy: 60)
+            return String(format: "%02d:%05.2f", mins, secs)
+        }()
+
+        let leftCol = VStack(spacing: 8) {
+            nTrackCard(title: "Throttle", value: String(format: "%.0f", throttle), unit: "%", ratio: throttle / 100.0)
+            nTrackCard(title: "Oil Temp.", value: String(format: "%.0f", oilTempConv.value), unit: oilTempConv.unit, ratio: oilTempConv.value / 150.0)
+            nTrackCard(title: "Engine Temp.", value: String(format: "%.0f", coolantConv.value), unit: coolantConv.unit, ratio: coolantConv.value / 130.0)
         }
+
+        let centerTop = nTrackRPMCard(
+            rpm: rpm,
+            speedText: String(format: "%.0f", speedConv.value),
+            speedUnit: speedConv.unit,
+            gearLabel: gearLabel,
+            gearNum: gearNum
+        )
+
+        let centerBottom = nTrackCard(
+            title: vm.accelTimer.bestZeroTo100Sec != nil ? "0–100 Best" : "Drive timer",
+            value: timerText,
+            unit: "s"
+        )
+
+        let rightTop = nTrackNShowcaseCard()
+
+        let rightBottom = nTrackCard(
+            title: "Boost",
+            value: String(format: "%.1f", boostConv.value),
+            unit: boostConv.unit,
+            ratio: (boostRawKpa + 50.0) / 170.0
+        )
 
         if wide {
             HStack(spacing: 8) {
-                rpmGauge.frame(width: max(180, (size.width - 24) * 0.42))
-                fourSmall
+                leftCol
+                    .frame(width: max(140, (size.width - 16) * 0.24))
+                VStack(spacing: 8) {
+                    centerTop
+                    centerBottom.frame(height: max(78, (size.height - 8) * 0.30))
+                }
+                .frame(maxWidth: .infinity)
+                VStack(spacing: 8) {
+                    rightTop
+                    rightBottom.frame(height: max(78, (size.height - 8) * 0.30))
+                }
+                .frame(width: max(160, (size.width - 16) * 0.31))
             }
         } else {
-            VStack(spacing: 8) {
-                rpmGauge.frame(height: max(180, (size.height - 24) * 0.45))
-                fourSmall
+            ScrollView {
+                VStack(spacing: 8) {
+                    centerTop.frame(height: 190)
+                    HStack(spacing: 8) {
+                        nTrackCard(title: "Throttle", value: String(format: "%.0f", throttle), unit: "%").frame(height: 92)
+                        nTrackCard(title: "Engine load", value: String(format: "%.0f", load), unit: "%").frame(height: 92)
+                    }
+                    HStack(spacing: 8) {
+                        nTrackCard(title: "Oil Temp.", value: String(format: "%.0f", oilTempConv.value), unit: oilTempConv.unit).frame(height: 92)
+                        nTrackCard(title: "Engine Temp.", value: String(format: "%.0f", coolantConv.value), unit: coolantConv.unit).frame(height: 92)
+                    }
+                    HStack(spacing: 8) {
+                        rightTop.frame(height: 96)
+                        centerBottom.frame(height: 96)
+                    }
+                }
             }
         }
+    }
+
+    private func nTrackBackground() -> some View {
+        ZStack {
+            CSTheme.isLight ? CSTheme.surface : Color(red: 0.03, green: 0.035, blue: 0.05)
+            RadialGradient(
+                colors: [
+                    CSTheme.amber.opacity(CSTheme.isLight ? 0.16 : 0.34),
+                    Color.clear
+                ],
+                center: .bottom,
+                startRadius: 4,
+                endRadius: 160
+            )
+        }
+    }
+
+    private func nTrackCard(title: String, value: String, unit: String, ratio: Double? = nil) -> some View {
+        let accent = CSTheme.amber
+        let titleColor = CSTheme.isLight ? CSTheme.textPrimary : Color.white
+        return VStack(alignment: .leading, spacing: 2) {
+            Text(title)
+                .font(CSTheme.headFont(size: 12.5, weight: .bold))
+                .italic()
+                .foregroundColor(titleColor)
+            Spacer(minLength: 2)
+            HStack(alignment: .lastTextBaseline, spacing: 3) {
+                Spacer()
+                Text(value)
+                    .font(CSTheme.headFont(size: 32, weight: .bold))
+                    .italic()
+                    .monospacedDigit()
+                    .animation(.easeOut(duration: 0.14), value: value)
+                    .foregroundColor(titleColor)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.6)
+                Text(unit)
+                    .font(CSTheme.textFont(size: 13, weight: .bold))
+                    .italic()
+                    .foregroundColor(titleColor.opacity(0.82))
+            }
+            if let r = ratio {
+                GeometryReader { geo in
+                    ZStack(alignment: .leading) {
+                        RoundedRectangle(cornerRadius: 1.5).fill(titleColor.opacity(0.10))
+                        RoundedRectangle(cornerRadius: 1.5)
+                            .fill(LinearGradient(colors: [accent.opacity(0.4), accent], startPoint: .leading, endPoint: .trailing))
+                            .frame(width: max(3, geo.size.width * min(1.0, max(0.0, r))))
+                            .animation(.easeOut(duration: 0.16), value: r)
+                    }
+                }
+                .frame(height: 3)
+                .padding(.top, 2)
+            }
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 9)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(nTrackBackground())
+        .cornerRadius(8)
+        .overlay(
+            RoundedRectangle(cornerRadius: 8)
+                .stroke(
+                    LinearGradient(
+                        colors: [Color.white.opacity(CSTheme.isLight ? 0.65 : 0.18), accent.opacity(0.38)],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    ),
+                    lineWidth: 1
+                )
+        )
+        .shadow(color: Color.black.opacity(CSTheme.isLight ? 0.06 : 0.40), radius: 8, x: 0, y: 4)
+    }
+
+    private func nTrackRPMCard(rpm: Double, speedText: String, speedUnit: String, gearLabel: String, gearNum: Int) -> some View {
+        let maxRpm = 8000.0
+        let rpmRatio = min(1.0, max(0.0, rpm / maxRpm))
+        let accent = CSTheme.amber
+        let nRed = Color(red: 0.95, green: 0.24, blue: 0.22)
+        let titleColor = CSTheme.isLight ? CSTheme.textPrimary : Color.white
+
+        return HStack(spacing: 10) {
+            VStack(alignment: .leading, spacing: 6) {
+                // Tick-marked RPM Scale 0..8 with redline
+                VStack(spacing: 2) {
+                    HStack {
+                        ForEach([0, 2, 4, 6, 8], id: \.self) { mark in
+                            Text("\(mark)")
+                                .font(CSTheme.headFont(size: 11, weight: .bold))
+                                .italic()
+                                .foregroundColor(mark >= 7 ? nRed : titleColor)
+                            if mark < 8 { Spacer() }
+                        }
+                    }
+                    HStack(spacing: 0) {
+                        ForEach(0...16, id: \.self) { i in
+                            Rectangle()
+                                .fill(i >= 13 ? nRed : titleColor.opacity(0.75))
+                                .frame(width: i % 2 == 0 ? 1.5 : 1, height: i % 4 == 0 ? 7 : 4)
+                            if i < 16 { Spacer(minLength: 0) }
+                        }
+                    }
+                    GeometryReader { geo in
+                        ZStack(alignment: .leading) {
+                            RoundedRectangle(cornerRadius: 2)
+                                .fill(titleColor.opacity(0.10))
+                            RoundedRectangle(cornerRadius: 2)
+                                .fill(
+                                    LinearGradient(
+                                        colors: [accent.opacity(0.85), rpm > 6400 ? nRed : titleColor],
+                                        startPoint: .leading,
+                                        endPoint: .trailing
+                                    )
+                                )
+                                .frame(width: max(4, geo.size.width * rpmRatio))
+                                .shadow(color: accent.opacity(0.45), radius: 4, x: 0, y: 0)
+                                .animation(.easeOut(duration: 0.12), value: rpmRatio)
+                        }
+                    }
+                    .frame(height: 14)
+                }
+
+                Spacer(minLength: 4)
+
+                HStack(alignment: .lastTextBaseline, spacing: 16) {
+                    Spacer()
+                    HStack(alignment: .lastTextBaseline, spacing: 3) {
+                        Text(speedText)
+                            .font(CSTheme.headFont(size: 40, weight: .bold))
+                            .italic()
+                            .monospacedDigit()
+                            .animation(.easeOut(duration: 0.14), value: speedText)
+                            .foregroundColor(titleColor)
+                        Text(speedUnit)
+                            .font(CSTheme.textFont(size: 13, weight: .semibold))
+                            .italic()
+                            .foregroundColor(titleColor.opacity(0.8))
+                    }
+                    Text(gearLabel)
+                        .font(CSTheme.headFont(size: 48, weight: .bold))
+                        .italic()
+                        .animation(.easeOut(duration: 0.14), value: gearLabel)
+                        .foregroundColor(gearNum > 0 ? accent : titleColor)
+                    Spacer()
+                }
+            }
+
+            // Vertical 6..1 shift/gear dots
+            VStack(spacing: 5) {
+                ForEach((1...6).reversed(), id: \.self) { g in
+                    HStack(spacing: 3) {
+                        if g == 6 || g == 1 {
+                            Text("\(g)")
+                                .font(CSTheme.headFont(size: 8.5, weight: .bold))
+                                .foregroundColor(titleColor.opacity(0.75))
+                        }
+                        Circle()
+                            .stroke(titleColor.opacity(0.65), lineWidth: 1)
+                            .background(Circle().fill(g <= gearNum ? accent : Color.clear))
+                            .frame(width: 7, height: 7)
+                    }
+                }
+            }
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(nTrackBackground())
+        .cornerRadius(8)
+        .overlay(
+            RoundedRectangle(cornerRadius: 8)
+                .stroke(
+                    LinearGradient(
+                        colors: [Color.white.opacity(CSTheme.isLight ? 0.65 : 0.18), accent.opacity(0.38)],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    ),
+                    lineWidth: 1
+                )
+        )
+        .shadow(color: Color.black.opacity(CSTheme.isLight ? 0.06 : 0.40), radius: 8, x: 0, y: 4)
+    }
+
+    private func nTrackNShowcaseCard() -> some View {
+        let accent = CSTheme.amber
+        return HStack {
+            Spacer()
+            Image("HyundaiNLogo")
+                .resizable()
+                .scaledToFit()
+                .frame(maxWidth: 190, maxHeight: 108)
+            Spacer()
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(nTrackBackground())
+        .cornerRadius(8)
+        .overlay(
+            RoundedRectangle(cornerRadius: 8)
+                .stroke(
+                    LinearGradient(
+                        colors: [Color.white.opacity(CSTheme.isLight ? 0.65 : 0.18), accent.opacity(0.38)],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    ),
+                    lineWidth: 1
+                )
+        )
+        .shadow(color: Color.black.opacity(CSTheme.isLight ? 0.06 : 0.40), radius: 8, x: 0, y: 4)
     }
 
     // MARK: - Page 2: Live Charts & Trip
@@ -206,33 +449,67 @@ struct DashboardView: View {
         let fuelConv = vm.formattedValue(vm.tripComputer.avgLPer100Km, unitCode: 22)
         let wide = isLandscape || size.width > size.height
 
-        if wide {
-            VStack(spacing: 8) {
-                HStack(spacing: 8) {
-                    CSLineChartCard(title: "Engine RPM", values: vm.rpmHistory, color: CSTheme.amber, unit: "rpm")
-                    CSLineChartCard(title: "Vehicle Speed", values: vm.speedHistory, color: CSTheme.cyanAccent, unit: vm.settings.speedUnit.rawValue)
+        Group {
+            if wide {
+                let gap: CGFloat = size.height <= 360 ? 5 : 8
+                let bottomH: CGFloat = size.height <= 340 ? 44 : 54
+                VStack(spacing: gap) {
+                    HStack(spacing: gap) {
+                        chartSlotCard(0)
+                        chartSlotCard(1)
+                    }
+                    HStack(spacing: gap) {
+                        chartSlotCard(2)
+                        chartSlotCard(3)
+                    }
+                    HStack(spacing: gap) {
+                        CSDigitalTile(title: "DISTANCE", value: String(format: "%.2f", distConv.value), unit: distConv.unit, accent: CSTheme.textPrimary)
+                        CSDigitalTile(title: "AVG SPEED", value: String(format: "%.1f", avgSpdConv.value), unit: avgSpdConv.unit, accent: CSTheme.cyanAccent)
+                        CSDigitalTile(title: "MAX SPEED", value: String(format: "%.1f", maxSpdConv.value), unit: maxSpdConv.unit, accent: CSTheme.amber)
+                        CSDigitalTile(title: "AVG FUEL", value: String(format: "%.1f", fuelConv.value), unit: fuelConv.unit, accent: CSTheme.connectGreen)
+                    }
+                    .frame(height: bottomH)
                 }
-                HStack(spacing: 8) {
-                    CSLineChartCard(title: "Calculated Boost", values: vm.boostHistory, color: CSTheme.amber, unit: "psi")
-                    CSLineChartCard(title: "Coolant & Oil Temp", values: vm.coolantHistory, secondaryValues: vm.oilTempHistory, color: CSTheme.connectGreen, secondaryColor: CSTheme.amber, unit: "°C")
+            } else {
+                ScrollView {
+                    VStack(spacing: 10) {
+                        chartSlotCard(0)
+                        chartSlotCard(1)
+                        chartSlotCard(2)
+                        chartSlotCard(3)
+                    }
                 }
-                HStack(spacing: 8) {
-                    CSDigitalTile(title: "DISTANCE", value: String(format: "%.2f", distConv.value), unit: distConv.unit, accent: CSTheme.textPrimary)
-                    CSDigitalTile(title: "AVG SPEED", value: String(format: "%.1f", avgSpdConv.value), unit: avgSpdConv.unit, accent: CSTheme.cyanAccent)
-                    CSDigitalTile(title: "MAX SPEED", value: String(format: "%.1f", maxSpdConv.value), unit: maxSpdConv.unit, accent: CSTheme.amber)
-                    CSDigitalTile(title: "AVG FUEL", value: String(format: "%.1f", fuelConv.value), unit: fuelConv.unit, accent: CSTheme.connectGreen)
-                }
-                .frame(height: 54)
             }
-        } else {
-            ScrollView {
-                VStack(spacing: 10) {
-                    CSLineChartCard(title: "Engine RPM", values: vm.rpmHistory, color: CSTheme.amber, unit: "rpm")
-                    CSLineChartCard(title: "Vehicle Speed", values: vm.speedHistory, color: CSTheme.cyanAccent, unit: vm.settings.speedUnit.rawValue)
-                    CSLineChartCard(title: "Calculated Boost", values: vm.boostHistory, color: CSTheme.amber, unit: "psi")
-                    CSLineChartCard(title: "Coolant & Oil Temperature", values: vm.coolantHistory, secondaryValues: vm.oilTempHistory, color: CSTheme.connectGreen, secondaryColor: CSTheme.amber, unit: "°C")
+        }
+        .confirmationDialog("Replace Chart", isPresented: $showChartPicker, titleVisibility: .visible) {
+            ForEach(ChartMetricOption.allCases.filter { !chartSlots.contains($0) }) { opt in
+                Button(opt.title) {
+                    if let slot = editingChartSlot, chartSlots.indices.contains(slot) {
+                        chartSlots[slot] = opt
+                        ChartMetricOption.saveSlots(chartSlots)
+                    }
                 }
             }
+            Button("Cancel", role: .cancel) {}
+        }
+    }
+
+    @ViewBuilder
+    private func chartSlotCard(_ index: Int) -> some View {
+        let opt = chartSlots.indices.contains(index) ? chartSlots[index] : .rpm
+        CSLineChartCard(
+            title: opt.title,
+            values: opt.values(vm: vm),
+            secondaryValues: opt == .coolant ? vm.oilTempHistory : [],
+            color: CSTheme.amber,
+            secondaryColor: CSTheme.amber.opacity(0.45),
+            unit: opt.unit(vm: vm)
+        )
+        .contentShape(Rectangle())
+        .onLongPressGesture(minimumDuration: 0.45) {
+            CSHaptics.medium()
+            editingChartSlot = index
+            showChartPicker = true
         }
     }
 
@@ -241,6 +518,64 @@ struct DashboardView: View {
             return nil
         }
         return vm.customValues[pid.id]
+    }
+}
+
+private enum ChartMetricOption: String, CaseIterable, Identifiable {
+    case rpm, speed, boost, coolant, oilTemp, throttle, load, intake, voltage
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .rpm: return "Engine RPM"
+        case .speed: return "Vehicle Speed"
+        case .boost: return "Calculated Boost"
+        case .coolant: return "Coolant Temp"
+        case .oilTemp: return "Oil Temp"
+        case .throttle: return "Throttle Position"
+        case .load: return "Engine Load"
+        case .intake: return "Intake Air Temp"
+        case .voltage: return "Battery Voltage"
+        }
+    }
+
+    func unit(vm: OBDViewModel) -> String {
+        switch self {
+        case .rpm: return "rpm"
+        case .speed: return vm.settings.speedUnit.rawValue
+        case .boost: return "psi"
+        case .coolant, .oilTemp, .intake: return vm.settings.tempUnit.rawValue
+        case .throttle, .load: return "%"
+        case .voltage: return "V"
+        }
+    }
+
+    func values(vm: OBDViewModel) -> [Double] {
+        switch self {
+        case .rpm: return vm.rpmHistory
+        case .speed: return vm.speedHistory
+        case .boost: return vm.boostHistory
+        case .coolant: return vm.coolantHistory
+        case .oilTemp: return vm.oilTempHistory
+        case .throttle: return vm.throttleHistory
+        case .load: return vm.sensorHistories["STD_04"] ?? []
+        case .intake: return vm.sensorHistories["STD_0F"] ?? []
+        case .voltage: return vm.sensorHistories["ELM_VOLT"] ?? vm.sensorHistories["STD_42"] ?? []
+        }
+    }
+
+    private static let storageKey = "obd.chartSlots"
+    static let defaults: [ChartMetricOption] = [.rpm, .speed, .boost, .coolant]
+
+    static func loadSlots() -> [ChartMetricOption] {
+        guard let raw = UserDefaults.standard.stringArray(forKey: storageKey) else { return defaults }
+        let parsed = raw.compactMap(ChartMetricOption.init(rawValue:))
+        return parsed.count == 4 ? parsed : defaults
+    }
+
+    static func saveSlots(_ slots: [ChartMetricOption]) {
+        UserDefaults.standard.set(slots.map(\.rawValue), forKey: storageKey)
     }
 }
 
@@ -258,12 +593,13 @@ struct CSLineChartCard: View {
         VStack(alignment: .leading, spacing: 4) {
             HStack {
                 Text(title)
-                    .font(.system(size: 12, weight: .bold))
+                    .font(CSTheme.textFont(size: 12, weight: .bold))
                     .foregroundColor(CSTheme.textPrimary)
                 Spacer()
-                if let minV = values.min(), let maxV = values.max(), let last = values.last {
-                    Text(String(format: "Min %.1f • Max %.1f • %.1f %@", minV, maxV, last, unit))
-                        .font(.system(size: 10.5, weight: .medium, design: .monospaced))
+                if let last = values.last {
+                    Text(String(format: "%.1f %@", last, unit))
+                        .font(CSTheme.textFont(size: 11, weight: .bold))
+                        .monospacedDigit()
                         .foregroundColor(color)
                 }
             }
@@ -280,14 +616,41 @@ struct CSLineChartCard: View {
                             p.addLine(to: CGPoint(x: geo.size.width, y: y))
                         }
                     }
-                    .stroke(CSTheme.textPrimary.opacity(0.06), lineWidth: 1)
+                    .stroke(CSTheme.textPrimary.opacity(0.12), style: StrokeStyle(lineWidth: 1, dash: [3, 3]))
 
                     if values.count >= 2 {
+                        areaPath(values, size: geo.size)
+                            .fill(
+                                LinearGradient(
+                                    colors: [color.opacity(0.32), color.opacity(0.0)],
+                                    startPoint: .top,
+                                    endPoint: .bottom
+                                )
+                            )
                         sparkPath(values, size: geo.size)
-                            .stroke(color, lineWidth: 2)
+                            .stroke(color, style: StrokeStyle(lineWidth: 2.2, lineCap: .round, lineJoin: .round))
+                            .animation(.easeOut(duration: 0.16), value: values)
+
+                        if let pt = lastPoint(values, size: geo.size) {
+                            Path { p in
+                                p.move(to: CGPoint(x: pt.x, y: 4))
+                                p.addLine(to: CGPoint(x: pt.x, y: geo.size.height - 4))
+                            }
+                            .stroke(color.opacity(0.35), style: StrokeStyle(lineWidth: 1, dash: [2, 2]))
+
+                            Circle()
+                                .fill(color.opacity(0.32))
+                                .frame(width: 10, height: 10)
+                                .position(pt)
+                            Circle()
+                                .fill(Color.white)
+                                .frame(width: 5, height: 5)
+                                .overlay(Circle().stroke(color, lineWidth: 1.5))
+                                .position(pt)
+                        }
                     } else {
                         Text("Start live polling to plot samples...")
-                            .font(.system(size: 11))
+                            .font(CSTheme.textFont(size: 11, weight: .regular))
                             .foregroundColor(CSTheme.textSecondary)
                     }
 
@@ -295,24 +658,95 @@ struct CSLineChartCard: View {
                         sparkPath(secondaryValues, size: geo.size)
                             .stroke(secondaryColor, lineWidth: 1.75)
                     }
+
+                    if let minV = values.min(), let maxV = values.max() {
+                        let avgV = values.reduce(0, +) / Double(max(1, values.count))
+                        VStack {
+                            Spacer()
+                            HStack {
+                                Text(String(format: "Min %.1f", minV))
+                                Spacer()
+                                Text(String(format: "Avg %.1f", avgV))
+                                Spacer()
+                                Text(String(format: "Max %.1f", maxV))
+                            }
+                            .font(CSTheme.textFont(size: 10, weight: .semibold))
+                            .monospacedDigit()
+                            .foregroundColor(CSTheme.textSecondary)
+                            .padding(.horizontal, 8)
+                            .padding(.bottom, 5)
+                        }
+                    }
                 }
             }
-            .frame(minHeight: 68)
+            .frame(minHeight: 46)
         }
         .padding(10)
         .csCard()
     }
 
-    private func sparkPath(_ pts: [Double], size: CGSize) -> Path {
-        let minV = pts.min() ?? 0
-        let maxV = pts.max() ?? 1
+    private func smoothedValues(_ pts: [Double]) -> [Double] {
+        guard pts.count >= 4 else { return pts }
+        var cur = pts
+        for _ in 0..<3 {
+            var next = cur
+            for i in 1..<(cur.count - 1) {
+                next[i] = cur[i - 1] * 0.25 + cur[i] * 0.5 + cur[i + 1] * 0.25
+            }
+            cur = next
+        }
+        let targetCount = 10
+        guard cur.count > targetCount else { return cur }
+        return (0..<targetCount).map { idx in
+            let pos = Double(idx) * Double(cur.count - 1) / Double(targetCount - 1)
+            let lo = Int(pos), hi = min(cur.count - 1, lo + 1)
+            let t = pos - Double(lo)
+            return cur[lo] * (1.0 - t) + cur[hi] * t
+        }
+    }
+
+    private func chartPoints(_ pts: [Double], size: CGSize) -> [CGPoint] {
+        let smooth = smoothedValues(pts)
+        let minV = smooth.min() ?? 0
+        let maxV = smooth.max() ?? 1
         let span = max(1e-3, maxV - minV)
+        let padX: CGFloat = 4
+        let usableW = max(1, size.width - padX * 2)
+        return smooth.enumerated().map { idx, val in
+            let x = padX + usableW * CGFloat(idx) / CGFloat(max(1, smooth.count - 1))
+            let y = size.height - ((CGFloat(val - minV) / CGFloat(span)) * (size.height - 16) + 8)
+            return CGPoint(x: x, y: y)
+        }
+    }
+
+    private func lastPoint(_ pts: [Double], size: CGSize) -> CGPoint? {
+        chartPoints(pts, size: size).last
+    }
+
+    private func areaPath(_ pts: [Double], size: CGSize) -> Path {
+        let coords = chartPoints(pts, size: size)
+        var path = sparkPath(pts, size: size)
+        if let last = coords.last, let first = coords.first {
+            path.addLine(to: CGPoint(x: last.x, y: size.height - 4))
+            path.addLine(to: CGPoint(x: first.x, y: size.height - 4))
+            path.closeSubpath()
+        }
+        return path
+    }
+
+    private func sparkPath(_ pts: [Double], size: CGSize) -> Path {
+        let coords = chartPoints(pts, size: size)
         var path = Path()
-        for (idx, val) in pts.enumerated() {
-            let x = size.width * CGFloat(idx) / CGFloat(max(1, pts.count - 1))
-            let y = size.height - ((CGFloat(val - minV) / CGFloat(span)) * (size.height - 12) + 6)
-            if idx == 0 { path.move(to: CGPoint(x: x, y: y)) }
-            else { path.addLine(to: CGPoint(x: x, y: y)) }
+        guard coords.count >= 2 else { return path }
+        path.move(to: coords[0])
+        for i in 0..<(coords.count - 1) {
+            let p0 = i > 0 ? coords[i - 1] : coords[i]
+            let p1 = coords[i]
+            let p2 = coords[i + 1]
+            let p3 = (i + 2 < coords.count) ? coords[i + 2] : p2
+            let c1 = CGPoint(x: p1.x + (p2.x - p0.x) / 6.0, y: p1.y + (p2.y - p0.y) / 6.0)
+            let c2 = CGPoint(x: p2.x - (p3.x - p1.x) / 6.0, y: p2.y - (p3.y - p1.y) / 6.0)
+            path.addCurve(to: p2, control1: c1, control2: c2)
         }
         return path
     }

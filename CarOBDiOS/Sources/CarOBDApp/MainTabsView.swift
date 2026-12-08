@@ -18,12 +18,12 @@ struct TripsTabView: View {
                         HStack {
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(vm.activeTrip.isActive ? "Active Drive Recording" : "Point A → Point B Trips")
-                                    .font(.system(size: 15, weight: .bold))
+                                    .font(CSTheme.textFont(size: 15, weight: .bold))
                                     .foregroundColor(CSTheme.textPrimary)
                                 Text(vm.activeTrip.isActive
                                      ? String(format: "%.2f km • %d stops • %.0f km/h max", vm.activeTrip.distanceKm, vm.activeTrip.stopsCount, vm.activeTrip.maxSpeedKmh)
                                      : "Auto-records GPS routes & OBD telemetry when polling starts.")
-                                    .font(.system(size: 12))
+                                    .font(CSTheme.textFont(size: 12, weight: .regular))
                                     .foregroundColor(vm.activeTrip.isActive ? CSTheme.connectGreen : CSTheme.textSecondary)
                             }
                             Spacer()
@@ -34,7 +34,7 @@ struct TripsTabView: View {
                                     vm.startTrip()
                                 }
                             }
-                            .font(.system(size: 12, weight: .bold))
+                            .font(CSTheme.textFont(size: 12, weight: .bold))
                             .foregroundColor(.black)
                             .padding(.horizontal, 12)
                             .padding(.vertical, 7)
@@ -47,11 +47,11 @@ struct TripsTabView: View {
                                 Image(systemName: "waveform.path.ecg")
                                     .foregroundColor(CSTheme.amber)
                                 Text("Data Recording & CSV Replay (\(vm.importedLogs.count) logs)")
-                                    .font(.system(size: 13, weight: .semibold))
+                                    .font(CSTheme.textFont(size: 13, weight: .semibold))
                                     .foregroundColor(CSTheme.textPrimary)
                                 Spacer()
                                 Image(systemName: "chevron.right")
-                                    .font(.system(size: 11))
+                                    .font(CSTheme.textFont(size: 11, weight: .regular))
                                     .foregroundColor(CSTheme.textSecondary)
                             }
                             .padding(10)
@@ -65,10 +65,10 @@ struct TripsTabView: View {
                     if vm.savedTrips.isEmpty {
                         VStack(spacing: 8) {
                             Image(systemName: "map.fill")
-                                .font(.system(size: 34))
+                                .font(CSTheme.textFont(size: 34, weight: .regular))
                                 .foregroundColor(CSTheme.textSecondary)
                             Text("No saved trips yet. Start live polling or tap Start above to log your first drive.")
-                                .font(.system(size: 13))
+                                .font(CSTheme.textFont(size: 13, weight: .regular))
                                 .foregroundColor(CSTheme.textSecondary)
                                 .multilineTextAlignment(.center)
                         }
@@ -83,12 +83,12 @@ struct TripsTabView: View {
                                 VStack(alignment: .leading, spacing: 6) {
                                     HStack {
                                         Text("\(trip.startPlace) → \(trip.endPlace)")
-                                            .font(.system(size: 15, weight: .semibold))
+                                            .font(CSTheme.textFont(size: 15, weight: .semibold))
                                             .foregroundColor(CSTheme.textPrimary)
                                             .lineLimit(1)
                                         Spacer()
                                         Text(String(format: "%.1f km", trip.distanceKm))
-                                            .font(.system(size: 14, weight: .bold, design: .rounded))
+                                            .font(CSTheme.headFont(size: 14, weight: .bold))
                                             .monospacedDigit()
                                             .foregroundColor(CSTheme.amber)
                                     }
@@ -98,7 +98,7 @@ struct TripsTabView: View {
                                         Label(String(format: "%.0f rpm max", trip.maxRPM), systemImage: "gauge")
                                         Label("\(trip.stopsCount) stops", systemImage: "pause.circle")
                                     }
-                                    .font(.system(size: 11.5))
+                                    .font(CSTheme.textFont(size: 11.5, weight: .regular))
                                     .foregroundColor(CSTheme.textSecondary)
                                 }
                                 .padding(12)
@@ -157,11 +157,11 @@ struct TripDetailView: View {
                         VStack(alignment: .leading, spacing: 8) {
                             HStack {
                                 Label("Consumption", systemImage: "fuelpump.fill")
-                                    .font(.system(size: 14, weight: .bold))
+                                    .font(CSTheme.textFont(size: 14, weight: .bold))
                                     .foregroundColor(CSTheme.textPrimary)
                                 Spacer()
                                 Text("On-Board Reading")
-                                    .font(.system(size: 10.5, weight: .semibold))
+                                    .font(CSTheme.textFont(size: 10.5, weight: .semibold))
                                     .foregroundColor(CSTheme.amber)
                                     .padding(.horizontal, 8)
                                     .padding(.vertical, 4)
@@ -171,10 +171,10 @@ struct TripDetailView: View {
 
                             HStack(spacing: 6) {
                                 Text("Fuel Efficiency")
-                                    .font(.system(size: 12))
+                                    .font(CSTheme.textFont(size: 12, weight: .regular))
                                     .foregroundColor(CSTheme.textSecondary)
                                 Text("On-Board")
-                                    .font(.system(size: 10, weight: .semibold))
+                                    .font(CSTheme.textFont(size: 10, weight: .semibold))
                                     .foregroundColor(CSTheme.amber)
                                     .padding(.horizontal, 6)
                                     .padding(.vertical, 2)
@@ -183,27 +183,27 @@ struct TripDetailView: View {
                             }
 
                             Text(String(format: "%.1f km/L", trip.avgKmPerLiter))
-                                .font(.system(size: 30, weight: .bold, design: .rounded))
+                                .font(CSTheme.headFont(size: 30, weight: .bold))
                                 .monospacedDigit()
                                 .foregroundColor(CSTheme.textPrimary)
 
                             HStack(spacing: 28) {
                                 VStack(alignment: .leading, spacing: 1) {
                                     Text(String(format: "%.2f L", trip.fuelUsedLiters))
-                                        .font(.system(size: 14, weight: .semibold))
+                                        .font(CSTheme.textFont(size: 14, weight: .semibold))
                                         .monospacedDigit()
                                         .foregroundColor(CSTheme.textPrimary)
                                     Text("Fuel Used")
-                                        .font(.system(size: 11))
+                                        .font(CSTheme.textFont(size: 11, weight: .regular))
                                         .foregroundColor(CSTheme.textSecondary)
                                 }
                                 VStack(alignment: .leading, spacing: 1) {
                                     Text(String(format: "₹%.0f", trip.fuelCost))
-                                        .font(.system(size: 14, weight: .semibold))
+                                        .font(CSTheme.textFont(size: 14, weight: .semibold))
                                         .monospacedDigit()
                                         .foregroundColor(CSTheme.textPrimary)
                                     Text("Cost")
-                                        .font(.system(size: 11))
+                                        .font(CSTheme.textFont(size: 11, weight: .regular))
                                         .foregroundColor(CSTheme.textSecondary)
                                 }
                             }
@@ -231,14 +231,14 @@ struct TripDetailView: View {
         VStack(spacing: 2) {
             HStack(spacing: 4) {
                 Image(systemName: icon)
-                    .font(.system(size: 11))
+                    .font(CSTheme.textFont(size: 11, weight: .regular))
                     .foregroundColor(CSTheme.textSecondary)
                 Text(value)
-                    .font(.system(size: 13, weight: .bold, design: .rounded))
+                    .font(CSTheme.headFont(size: 13, weight: .bold))
                     .foregroundColor(CSTheme.textPrimary)
             }
             Text(label)
-                .font(.system(size: 10.5))
+                .font(CSTheme.textFont(size: 10.5, weight: .regular))
                 .foregroundColor(CSTheme.textSecondary)
         }
         .frame(maxWidth: .infinity)
@@ -255,11 +255,11 @@ struct TripDetailView: View {
         return VStack(alignment: .leading, spacing: 10) {
             HStack {
                 Label("OBD Data", systemImage: "waveform.path.ecg")
-                    .font(.system(size: 14, weight: .bold))
+                    .font(CSTheme.textFont(size: 14, weight: .bold))
                     .foregroundColor(CSTheme.textPrimary)
                 Spacer()
                 Text(trip.telemetryPoints.isEmpty ? "Summary" : "Time Series")
-                    .font(.system(size: 10.5, weight: .bold))
+                    .font(CSTheme.textFont(size: 10.5, weight: .bold))
                     .foregroundColor(.black)
                     .padding(.horizontal, 8)
                     .padding(.vertical, 4)
@@ -275,7 +275,7 @@ struct TripDetailView: View {
                             selectedChannel = idx
                         } label: {
                             Text(channels[idx])
-                                .font(.system(size: 12, weight: .semibold))
+                                .font(CSTheme.textFont(size: 12, weight: .semibold))
                                 .foregroundColor(active ? .black : CSTheme.textSecondary)
                                 .padding(.horizontal, 12)
                                 .padding(.vertical, 6)
@@ -288,10 +288,10 @@ struct TripDetailView: View {
 
             VStack(alignment: .leading, spacing: 2) {
                 Text("\(channels[selectedChannel]) Peak")
-                    .font(.system(size: 11.5))
+                    .font(CSTheme.textFont(size: 11.5, weight: .regular))
                     .foregroundColor(CSTheme.textSecondary)
                 Text(String(format: "%.0f %@", maxV, unit))
-                    .font(.system(size: 26, weight: .bold, design: .rounded))
+                    .font(CSTheme.headFont(size: 26, weight: .bold))
                     .monospacedDigit()
                     .foregroundColor(CSTheme.textPrimary)
             }
@@ -307,7 +307,7 @@ struct TripDetailView: View {
                         }
                     } else {
                         Text("Detailed time-series will appear on newly recorded drives.")
-                            .font(.system(size: 11))
+                            .font(CSTheme.textFont(size: 11, weight: .regular))
                             .foregroundColor(CSTheme.textSecondary)
                             .multilineTextAlignment(.center)
                             .padding()
@@ -319,28 +319,28 @@ struct TripDetailView: View {
             HStack {
                 VStack(alignment: .leading) {
                     Text(String(format: "%.0f %@", minV, unit))
-                        .font(.system(size: 13, weight: .bold, design: .rounded))
+                        .font(CSTheme.headFont(size: 13, weight: .bold))
                         .foregroundColor(CSTheme.textPrimary)
                     Text("Minimum")
-                        .font(.system(size: 10.5))
+                        .font(CSTheme.textFont(size: 10.5, weight: .regular))
                         .foregroundColor(CSTheme.textSecondary)
                 }
                 Spacer()
                 VStack(alignment: .center) {
                     Text(String(format: "%.0f %@", avgV, unit))
-                        .font(.system(size: 13, weight: .bold, design: .rounded))
+                        .font(CSTheme.headFont(size: 13, weight: .bold))
                         .foregroundColor(CSTheme.textPrimary)
                     Text("Average")
-                        .font(.system(size: 10.5))
+                        .font(CSTheme.textFont(size: 10.5, weight: .regular))
                         .foregroundColor(CSTheme.textSecondary)
                 }
                 Spacer()
                 VStack(alignment: .trailing) {
                     Text(String(format: "%.0f %@", maxV, unit))
-                        .font(.system(size: 13, weight: .bold, design: .rounded))
+                        .font(CSTheme.headFont(size: 13, weight: .bold))
                         .foregroundColor(CSTheme.textPrimary)
                     Text("Maximum")
-                        .font(.system(size: 10.5))
+                        .font(CSTheme.textFont(size: 10.5, weight: .regular))
                         .foregroundColor(CSTheme.textSecondary)
                 }
             }
@@ -443,10 +443,10 @@ struct FuelTabView: View {
                     if vm.fuelLogs.isEmpty {
                         VStack(spacing: 8) {
                             Image(systemName: "fuelpump.fill")
-                                .font(.system(size: 32))
+                                .font(CSTheme.textFont(size: 32, weight: .regular))
                                 .foregroundColor(CSTheme.amber)
                             Text("Log your tank fill-ups to track real pump km/L and running cost alongside OBD estimates.")
-                                .font(.system(size: 13))
+                                .font(CSTheme.textFont(size: 13, weight: .regular))
                                 .foregroundColor(CSTheme.textSecondary)
                                 .multilineTextAlignment(.center)
                         }
@@ -459,11 +459,11 @@ struct FuelTabView: View {
                                 VStack(alignment: .leading, spacing: 3) {
                                     HStack(spacing: 6) {
                                         Text(String(format: "%.2f L", entry.liters))
-                                            .font(.system(size: 15, weight: .bold))
+                                            .font(CSTheme.textFont(size: 15, weight: .bold))
                                             .foregroundColor(CSTheme.textPrimary)
                                         if entry.isFullTank {
                                             Text("FULL")
-                                                .font(.system(size: 9, weight: .bold))
+                                                .font(CSTheme.textFont(size: 9, weight: .bold))
                                                 .padding(.horizontal, 5)
                                                 .padding(.vertical, 2)
                                                 .background(CSTheme.amberSoft)
@@ -472,16 +472,16 @@ struct FuelTabView: View {
                                         }
                                     }
                                     Text(String(format: "%.0f km • ₹%.2f/L", entry.odometerKm, entry.pricePerLiter))
-                                        .font(.system(size: 12))
+                                        .font(CSTheme.textFont(size: 12, weight: .regular))
                                         .foregroundColor(CSTheme.textSecondary)
                                 }
                                 Spacer()
                                 VStack(alignment: .trailing, spacing: 3) {
                                     Text(String(format: "₹%.0f", entry.totalCost))
-                                        .font(.system(size: 15, weight: .bold, design: .rounded))
+                                        .font(CSTheme.headFont(size: 15, weight: .bold))
                                         .foregroundColor(CSTheme.amber)
                                     Text(entry.date, style: .date)
-                                        .font(.system(size: 10.5))
+                                        .font(CSTheme.textFont(size: 10.5, weight: .regular))
                                         .foregroundColor(CSTheme.textSecondary)
                                 }
                             }
@@ -554,7 +554,7 @@ private struct AddFuelSheet: View {
                             dismiss()
                         }
                     }
-                    .font(.system(size: 16, weight: .bold))
+                    .font(CSTheme.textFont(size: 16, weight: .bold))
                     .foregroundColor(.black)
                     .frame(maxWidth: .infinity, minHeight: 48)
                     .background(CSTheme.amber)
@@ -578,7 +578,7 @@ private struct AddFuelSheet: View {
     private func fieldRow(_ label: String, text: Binding<String>, keyboard: UIKeyboardType) -> some View {
         VStack(alignment: .leading, spacing: 4) {
             Text(label)
-                .font(.system(size: 11, weight: .semibold))
+                .font(CSTheme.textFont(size: 11, weight: .semibold))
                 .foregroundColor(CSTheme.textSecondary)
             TextField(label, text: text)
                 .keyboardType(keyboard)
@@ -648,7 +648,7 @@ struct CareTabView: View {
 
                         if filteredItems.isEmpty {
                             Text(mode == 0 ? "No scheduled services." : "No completed services logged yet.")
-                                .font(.system(size: 13))
+                                .font(CSTheme.textFont(size: 13, weight: .regular))
                                 .foregroundColor(CSTheme.textSecondary)
                                 .padding(24)
                                 .frame(maxWidth: .infinity)
@@ -685,24 +685,24 @@ struct CareTabView: View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 8) {
                 Image(systemName: icon)
-                    .font(.system(size: 14, weight: .semibold))
+                    .font(CSTheme.textFont(size: 14, weight: .semibold))
                     .foregroundColor(CSTheme.amber)
                     .frame(width: 28, height: 28)
                     .background(CSTheme.amberSoft)
                     .clipShape(Circle())
                 VStack(alignment: .leading, spacing: 0) {
                     Text(title)
-                        .font(.system(size: 11.5))
+                        .font(CSTheme.textFont(size: 11.5, weight: .regular))
                         .foregroundColor(CSTheme.textSecondary)
                         .lineLimit(1)
                     Text("\(count)")
-                        .font(.system(size: 18, weight: .bold, design: .rounded))
+                        .font(CSTheme.headFont(size: 18, weight: .bold))
                         .foregroundColor(CSTheme.textPrimary)
                 }
                 Spacer()
             }
             Text(sub)
-                .font(.system(size: 10.5))
+                .font(CSTheme.textFont(size: 10.5, weight: .regular))
                 .foregroundColor(CSTheme.textSecondary)
                 .lineLimit(1)
         }
@@ -718,7 +718,7 @@ struct CareTabView: View {
         return VStack(alignment: .leading, spacing: 8) {
             HStack(alignment: .top, spacing: 10) {
                 Image(systemName: "wrench.and.screwdriver.fill")
-                    .font(.system(size: 14))
+                    .font(CSTheme.textFont(size: 14, weight: .regular))
                     .foregroundColor(CSTheme.amber)
                     .frame(width: 32, height: 32)
                     .background(CSTheme.amberSoft)
@@ -726,10 +726,10 @@ struct CareTabView: View {
 
                 VStack(alignment: .leading, spacing: 2) {
                     Text(item.title)
-                        .font(.system(size: 15, weight: .bold))
+                        .font(CSTheme.textFont(size: 15, weight: .bold))
                         .foregroundColor(CSTheme.textPrimary)
                     Text(item.vehicleName)
-                        .font(.system(size: 11.5))
+                        .font(CSTheme.textFont(size: 11.5, weight: .regular))
                         .foregroundColor(CSTheme.textSecondary)
                 }
 
@@ -738,14 +738,14 @@ struct CareTabView: View {
                 VStack(alignment: .trailing, spacing: 2) {
                     if item.isCompleted {
                         Text("DONE")
-                            .font(.system(size: 11, weight: .bold))
+                            .font(CSTheme.textFont(size: 11, weight: .bold))
                             .foregroundColor(CSTheme.connectGreen)
                     } else {
                         Text(String(format: "%.0f km", remKm))
-                            .font(.system(size: 14, weight: .bold, design: .rounded))
+                            .font(CSTheme.headFont(size: 14, weight: .bold))
                             .foregroundColor(overdue ? CSTheme.disconnectRed : CSTheme.textPrimary)
                         Text(String(format: "%.0f km due", item.nextDueOdometerKm))
-                            .font(.system(size: 10.5))
+                            .font(CSTheme.textFont(size: 10.5, weight: .regular))
                             .foregroundColor(CSTheme.textSecondary)
                     }
                 }
@@ -756,7 +756,7 @@ struct CareTabView: View {
                     HStack(spacing: 6) {
                         ForEach(item.subTasks, id: \.self) { task in
                             Text(task)
-                                .font(.system(size: 10.5, weight: .medium))
+                                .font(CSTheme.textFont(size: 10.5, weight: .medium))
                                 .foregroundColor(CSTheme.textSecondary)
                                 .padding(.horizontal, 8)
                                 .padding(.vertical, 4)
@@ -783,7 +783,7 @@ struct CareTabView: View {
                     Button("Mark Completed") {
                         vm.completeMaintenanceItem(id: item.id, odometerKm: currentOdo)
                     }
-                    .font(.system(size: 11.5, weight: .bold))
+                    .font(CSTheme.textFont(size: 11.5, weight: .bold))
                     .foregroundColor(CSTheme.amber)
                 }
             }
@@ -824,7 +824,7 @@ private struct SelectServiceKitSheet: View {
                         VStack(alignment: .leading, spacing: 10) {
                             if mode == 0 {
                                 Text("Suggested (\(ServiceKitTemplate.i20NLineTemplates.count))")
-                                    .font(.system(size: 12, weight: .semibold))
+                                    .font(CSTheme.textFont(size: 12, weight: .semibold))
                                     .foregroundColor(CSTheme.textSecondary)
 
                                 ForEach(ServiceKitTemplate.i20NLineTemplates) { kit in
@@ -844,29 +844,29 @@ private struct SelectServiceKitSheet: View {
                                                     .foregroundColor(CSTheme.amber)
                                                 VStack(alignment: .leading, spacing: 1) {
                                                     Text(kit.title)
-                                                        .font(.system(size: 15, weight: .bold))
+                                                        .font(CSTheme.textFont(size: 15, weight: .bold))
                                                         .foregroundColor(CSTheme.textPrimary)
                                                     Text("Every \(kit.intervalMonths) months or \(Int(kit.intervalKm)) km")
-                                                        .font(.system(size: 11))
+                                                        .font(CSTheme.textFont(size: 11, weight: .regular))
                                                         .foregroundColor(CSTheme.textSecondary)
                                                 }
                                                 Spacer()
                                                 Text(kit.badge)
-                                                    .font(.system(size: 11, weight: .semibold))
+                                                    .font(CSTheme.textFont(size: 11, weight: .semibold))
                                                     .foregroundColor(CSTheme.amber)
                                             }
                                             Text(kit.description)
-                                                .font(.system(size: 12.5))
+                                                .font(CSTheme.textFont(size: 12.5, weight: .regular))
                                                 .foregroundColor(CSTheme.textSecondary)
                                                 .multilineTextAlignment(.leading)
 
                                             ForEach(kit.subTasks, id: \.self) { sub in
                                                 HStack(spacing: 6) {
                                                     Image(systemName: "checkmark.circle.fill")
-                                                        .font(.system(size: 10))
+                                                        .font(CSTheme.textFont(size: 10, weight: .regular))
                                                         .foregroundColor(CSTheme.amber)
                                                     Text(sub)
-                                                        .font(.system(size: 11.5))
+                                                        .font(CSTheme.textFont(size: 11.5, weight: .regular))
                                                         .foregroundColor(CSTheme.textSecondary)
                                                 }
                                             }
@@ -878,7 +878,7 @@ private struct SelectServiceKitSheet: View {
                             } else {
                                 VStack(alignment: .leading, spacing: 10) {
                                     Text("Custom Maintenance Task")
-                                        .font(.system(size: 14, weight: .bold))
+                                        .font(CSTheme.textFont(size: 14, weight: .bold))
                                         .foregroundColor(CSTheme.textPrimary)
                                     TextField("Task name (e.g. Wiper Blades)", text: $customTitle)
                                         .padding(10)
@@ -900,7 +900,7 @@ private struct SelectServiceKitSheet: View {
                                         ))
                                         dismiss()
                                     }
-                                    .font(.system(size: 15, weight: .bold))
+                                    .font(CSTheme.textFont(size: 15, weight: .bold))
                                     .foregroundColor(.black)
                                     .frame(maxWidth: .infinity, minHeight: 44)
                                     .background(CSTheme.amber)
@@ -950,14 +950,14 @@ struct VehicleTabView: View {
                     VStack(alignment: .leading, spacing: 10) {
                         HStack {
                             Image(systemName: "car.fill")
-                                .font(.system(size: 24))
+                                .font(CSTheme.textFont(size: 24, weight: .regular))
                                 .foregroundColor(CSTheme.amber)
                             VStack(alignment: .leading, spacing: 2) {
                                 Text("2022 Hyundai i20 N Line")
-                                    .font(.system(size: 16, weight: .bold))
+                                    .font(CSTheme.textFont(size: 16, weight: .bold))
                                     .foregroundColor(CSTheme.textPrimary)
                                 Text("1.0 T-GDI • BC3 / iMT • \(Int(vm.effectiveOdometerKm)) km")
-                                    .font(.system(size: 12))
+                                    .font(CSTheme.textFont(size: 12, weight: .regular))
                                     .foregroundColor(CSTheme.textSecondary)
                             }
                             Spacer()
@@ -968,7 +968,7 @@ struct VehicleTabView: View {
                                     showConnectionSheet = true
                                 }
                             }
-                            .font(.system(size: 12, weight: .bold))
+                            .font(CSTheme.textFont(size: 12, weight: .bold))
                             .foregroundColor(vm.isConnected ? .white : .black)
                             .padding(.horizontal, 12)
                             .padding(.vertical, 7)
@@ -983,12 +983,17 @@ struct VehicleTabView: View {
                                 Label(String(format: "%.2f V", b), systemImage: "bolt.fill")
                                     .foregroundColor(CSTheme.amber)
                             }
+                            if vm.isDashboardPolling && vm.lastPollCycleMs > 0 {
+                                Label("\(vm.lastPollCycleMs) ms", systemImage: "timer")
+                                    .monospacedDigit()
+                                    .foregroundColor(CSTheme.amber)
+                            }
                             if vm.vin != "-" && !vm.vin.isEmpty {
                                 Text("VIN: \(vm.vin)")
                                     .foregroundColor(CSTheme.textSecondary)
                             }
                         }
-                        .font(.system(size: 11.5, weight: .medium))
+                        .font(CSTheme.textFont(size: 11.5, weight: .medium))
                     }
                     .padding(14)
                     .csCard()

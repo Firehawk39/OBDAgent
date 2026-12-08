@@ -414,14 +414,15 @@ struct FreeformDashboardCanvas: View {
             case .digitalCard:
                 Spacer(minLength: 2)
                 Text(String(format: "%.1f", f.value))
-                    .font(.system(size: 26, weight: .bold, design: .rounded))
+                    .font(CSTheme.headFont(size: 26, weight: .bold))
                     .monospacedDigit()
                     .foregroundColor(theme.primaryAccent)
                 Text(f.unit)
                     .font(.caption2)
                     .foregroundColor(theme.isDarkCanvas ? .white.opacity(0.7) : .secondary)
                 Text(String(format: "%.0f – %.0f", widget.minValue, widget.maxValue))
-                    .font(.system(size: 9.5, weight: .medium, design: .monospaced))
+                    .font(CSTheme.textFont(size: 9.5, weight: .medium))
+                    .monospacedDigit()
                     .foregroundColor(theme.isDarkCanvas ? .white.opacity(0.5) : .secondary)
                 Spacer(minLength: 2)
 

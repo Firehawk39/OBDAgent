@@ -26,3 +26,6 @@ CarOBD-unsigned.ipa
 OBDAgent-unsigned.ipa
 *.xcuserdata
 .DS_Store
+# Font source files and raw assets
+font/
+hyundai-n-1.png

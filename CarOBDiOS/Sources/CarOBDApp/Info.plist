@@ -39,6 +39,15 @@
         <key>NSAllowsLocalNetworking</key>
         <true/>
     </dict>
+    <key>UIAppFonts</key>
+    <array>
+        <string>HyundaiSansHeadOffice-Regular.ttf</string>
+        <string>HyundaiSansHeadOffice-Medium.ttf</string>
+        <string>HyundaiSansHeadOffice-Bold.ttf</string>
+        <string>HyundaiSansTextOffice-Regular.ttf</string>
+        <string>HyundaiSansTextOffice-Medium.ttf</string>
+        <string>HyundaiSansTextOffice-Bold.ttf</string>
+    </array>
     <key>UIBackgroundModes</key>
     <array>
         <string>bluetooth-central</string>
