@@ -255,15 +255,6 @@ struct ContentView: View {
                 )
             }
 
-            NavigationLink(destination: FreezeFrameView()) {
-                CSHomeTile(
-                    title: "Freeze frame",
-                    systemImage: "snowflake",
-                    tint: CSTheme.iconBlue,
-                    compact: isLandscape
-                )
-            }
-
             NavigationLink(destination: StatisticsView()) {
                 CSHomeTile(
                     title: "Statistics",

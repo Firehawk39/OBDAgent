@@ -407,64 +407,7 @@ struct DTCView: View {
     }
 }
 
-// MARK: - 4. Freeze Frame
-
-struct FreezeFrameView: View {
-    @EnvironmentObject var vm: OBDViewModel
-
-    var body: some View {
-        ZStack {
-            CSTheme.background.ignoresSafeArea()
-            VStack(spacing: 12) {
-                Button {
-                    vm.readFreezeFrame()
-                } label: {
-                    Label("Read Freeze Frame (Mode 02)", systemImage: "snowflake")
-                        .font(.system(size: 14, weight: .bold))
-                        .foregroundColor(.white)
-                        .frame(maxWidth: .infinity, minHeight: 42)
-                        .background(vm.isConnected ? CSTheme.brandBlue : CSTheme.surfaceElevated)
-                        .cornerRadius(8)
-                }
-                .disabled(!vm.isConnected)
-                .padding(.horizontal, 12)
-                .padding(.top, 10)
-
-                ScrollView {
-                    VStack(spacing: 8) {
-                        if vm.freezeFrameValues.isEmpty {
-                            Text("No freeze frame snapshot loaded.")
-                                .font(.system(size: 13))
-                                .foregroundColor(CSTheme.textSecondary)
-                                .padding(24)
-                                .frame(maxWidth: .infinity)
-                                .csCard()
-                        } else {
-                            ForEach(vm.freezeFrameValues, id: \.pid.id) { item in
-                                HStack {
-                                    Text(item.pid.name)
-                                        .font(.system(size: 14))
-                                        .foregroundColor(.white)
-                                    Spacer()
-                                    Text(String(format: "%.2f %@", item.value, item.pid.unit))
-                                        .font(.system(size: 14, weight: .bold, design: .monospaced))
-                                        .foregroundColor(CSTheme.cyanAccent)
-                                }
-                                .padding(12)
-                                .csCard(cornerRadius: 8)
-                            }
-                        }
-                    }
-                    .padding(.horizontal, 12)
-                }
-            }
-        }
-        .navigationTitle("Freeze frame")
-        .navigationBarTitleDisplayMode(.inline)
-    }
-}
-
-// MARK: - 5. Statistics & Trips
+// MARK: - 4. Statistics & Trips
 
 struct StatisticsView: View {
     @EnvironmentObject var vm: OBDViewModel
