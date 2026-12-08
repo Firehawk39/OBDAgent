@@ -1,7 +1,7 @@
 import SwiftUI
 import CarOBDCore
 
-// MARK: - Car Scanner Settings Root Page (setv3-style Menu)
+// MARK: - Settings Root Page
 
 struct SettingsAndToolsView: View {
     @EnvironmentObject var vm: OBDViewModel
@@ -304,7 +304,7 @@ private struct InterfaceSettingsPage: View {
             ScrollView {
                 VStack(spacing: 12) {
                     VStack(alignment: .leading, spacing: 10) {
-                        Toggle("Car Scanner Light Theme", isOn: Binding(
+                        Toggle("Light Theme", isOn: Binding(
                             get: { vm.useLightTheme },
                             set: { v in vm.setLightTheme(v) }
                         ))
@@ -419,7 +419,7 @@ private struct AboutAppPage: View {
             CSTheme.background.ignoresSafeArea()
             VStack(spacing: 12) {
                 VStack(alignment: .leading, spacing: 8) {
-                    Text("Car Scanner Clone (OBDAgent)")
+                    Text("OBDAgent")
                         .font(.system(size: 17, weight: .bold))
                         .foregroundColor(.white)
                     Text("Native SwiftUI iOS 15.0+ OBD-II telemetry, diagnostics, and coding client tailored for the 2022 Hyundai i20 N Line 1.0 T-GDI iMT (BC3).")

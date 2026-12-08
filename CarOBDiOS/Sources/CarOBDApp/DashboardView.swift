@@ -392,7 +392,7 @@ struct DashboardView: View {
     }
 }
 
-// MARK: - Car Scanner Line Chart Card
+// MARK: - Line Chart Card
 
 struct CSLineChartCard: View {
     let title: String

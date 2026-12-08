@@ -3,7 +3,7 @@ import SwiftUI
 enum CSTheme {
     static var isLight: Bool = UserDefaults.standard.bool(forKey: "CarOBD.LightTheme")
 
-    // Signature Car Scanner palette extracted from CarScannerMaui
+    // OBDAgent automotive palette
     static let brandBlue = Color(red: 0.0, green: 0.447, blue: 0.737)       // #0072BC
     static var iconBlue: Color {
         isLight ? brandBlue : Color(red: 0.16, green: 0.62, blue: 0.96)
@@ -58,7 +58,7 @@ extension View {
     }
 }
 
-// MARK: - Car Scanner Home Grid Tile (Uniform Car Scanner Outline Look)
+// MARK: - Home Grid Tile
 
 struct CSHomeTile: View {
     let title: String
@@ -101,7 +101,7 @@ struct CSHomeTile: View {
     }
 }
 
-// MARK: - Responsive Car Scanner Analog/Digital Arc Gauge (Portrait & Landscape)
+// MARK: - Responsive Analog/Digital Arc Gauge (Portrait & Landscape)
 
 struct CSCircularGauge: View {
     let title: String
@@ -215,7 +215,7 @@ struct CSCircularGauge: View {
     }
 }
 
-// MARK: - Car Scanner Digital Readout Tile
+// MARK: - Digital Readout Tile
 
 struct CSDigitalTile: View {
     let title: String
@@ -257,7 +257,7 @@ struct CSDigitalTile: View {
     }
 }
 
-// MARK: - Car Scanner Settings Row
+// MARK: - Settings Row
 
 struct CSSettingsRow: View {
     let title: String

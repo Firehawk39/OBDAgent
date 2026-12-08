@@ -29,7 +29,7 @@ struct ContentView: View {
 
                 bottomConnectBar
             }
-            .navigationTitle("Car Scanner")
+            .navigationTitle("OBDAgent")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .navigationBarLeading) {
@@ -71,7 +71,7 @@ struct ContentView: View {
         .navigationViewStyle(.stack)
     }
 
-    // MARK: - Top Car Scanner ELM / ECU Status Panel
+    // MARK: - Top ELM / ECU Status Panel
 
     private var connectionStatusPanel: some View {
         let battVal = vm.liveValues[0x42] ?? vm.customPIDs.first(where: { $0.name == "[ECM] Battery voltage" }).flatMap { vm.customValues[$0.id] }
@@ -212,7 +212,7 @@ struct ContentView: View {
         }
     }
 
-    // MARK: - 16-Tile Car Scanner Home Grid (Uniform Car Scanner Blue Icons)
+    // MARK: - Feature Home Grid
 
     private var menuTileGrid: some View {
         LazyVGrid(columns: gridColumns, spacing: isLandscape ? 8 : 10) {
