@@ -279,6 +279,15 @@ struct ContentView: View {
 
     // MARK: - Floating Bottom Tab Bar (iPhone Portrait — Image 3 Style)
 
+    private func livePageIcon(_ idx: Int) -> String {
+        switch idx {
+        case 0: return "dial.high.fill"
+        case 1: return "flag.checkered"
+        case 2: return "chart.xyaxis.line"
+        default: return "square.grid.2x2"
+        }
+    }
+
     private var portraitBottomBar: some View {
         HStack(spacing: 4) {
             ForEach(AppTab.allCases, id: \.self) { tab in
@@ -494,14 +503,6 @@ struct AdapterQuickSheet: View {
         }
     }
 
-    private func livePageIcon(_ idx: Int) -> String {
-        switch idx {
-        case 0: return "dial.high.fill"
-        case 1: return "flag.checkered"
-        case 2: return "chart.xyaxis.line"
-        default: return "square.grid.2x2"
-        }
-    }
 }
 
 struct BLEDeviceSelectorSheet: View {

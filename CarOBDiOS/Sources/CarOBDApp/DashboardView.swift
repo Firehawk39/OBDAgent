@@ -157,7 +157,7 @@ struct DashboardView: View {
         let wide = isLandscape || size.width > size.height
 
         let timerText: String = {
-            if let t100 = vm.accelTimer.bestZeroTo100Sec {
+            if let t100 = vm.accelTimer.time0To100 {
                 return String(format: "%05.2f", t100)
             }
             let elapsed = vm.activeTrip.isActive ? Date().timeIntervalSince(vm.activeTrip.startedAt ?? Date()) : 0
@@ -181,7 +181,7 @@ struct DashboardView: View {
         )
 
         let centerBottom = nTrackCard(
-            title: vm.accelTimer.bestZeroTo100Sec != nil ? "0–100 Best" : "Drive timer",
+            title: vm.accelTimer.time0To100 != nil ? "0–100 Best" : "Drive timer",
             value: timerText,
             unit: "s"
         )
@@ -540,17 +540,19 @@ private enum ChartMetricOption: String, CaseIterable, Identifiable {
         }
     }
 
+    @MainActor
     func unit(vm: OBDViewModel) -> String {
         switch self {
         case .rpm: return "rpm"
         case .speed: return vm.settings.speedUnit.rawValue
         case .boost: return "psi"
-        case .coolant, .oilTemp, .intake: return vm.settings.tempUnit.rawValue
+        case .coolant, .oilTemp, .intake: return vm.settings.temperatureUnit.rawValue
         case .throttle, .load: return "%"
         case .voltage: return "V"
         }
     }
 
+    @MainActor
     func values(vm: OBDViewModel) -> [Double] {
         switch self {
         case .rpm: return vm.rpmHistory
