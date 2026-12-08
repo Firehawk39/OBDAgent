@@ -7,22 +7,33 @@ struct CarOBDApp: App {
     @StateObject private var store = OBDViewModel()
 
     init() {
+        Self.applyNavBarAppearance(light: UserDefaults.standard.bool(forKey: "CarOBD.LightTheme"))
+    }
+
+    static func applyNavBarAppearance(light: Bool) {
         let appearance = UINavigationBarAppearance()
         appearance.configureWithOpaqueBackground()
-        appearance.backgroundColor = UIColor(red: 0.067, green: 0.086, blue: 0.122, alpha: 1.0)
-        appearance.titleTextAttributes = [.foregroundColor: UIColor.white]
-        appearance.largeTitleTextAttributes = [.foregroundColor: UIColor.white]
+        if light {
+            appearance.backgroundColor = UIColor(red: 0.0, green: 0.447, blue: 0.737, alpha: 1.0)
+            appearance.titleTextAttributes = [.foregroundColor: UIColor.white]
+            appearance.largeTitleTextAttributes = [.foregroundColor: UIColor.white]
+            UINavigationBar.appearance().tintColor = UIColor.white
+        } else {
+            appearance.backgroundColor = UIColor(red: 0.067, green: 0.086, blue: 0.122, alpha: 1.0)
+            appearance.titleTextAttributes = [.foregroundColor: UIColor.white]
+            appearance.largeTitleTextAttributes = [.foregroundColor: UIColor.white]
+            UINavigationBar.appearance().tintColor = UIColor(red: 0.0, green: 0.447, blue: 0.737, alpha: 1.0)
+        }
         UINavigationBar.appearance().standardAppearance = appearance
         UINavigationBar.appearance().scrollEdgeAppearance = appearance
         UINavigationBar.appearance().compactAppearance = appearance
-        UINavigationBar.appearance().tintColor = UIColor(red: 0.0, green: 0.447, blue: 0.737, alpha: 1.0)
     }
 
     var body: some Scene {
         WindowGroup {
             ContentView()
                 .environmentObject(store)
-                .preferredColorScheme(.dark)
+                .preferredColorScheme(store.useLightTheme ? .light : .dark)
         }
     }
 }
@@ -42,6 +53,13 @@ final class OBDViewModel: ObservableObject, MCPToolDelegate {
     @Published var connectionType: AdapterConnectionType = AdapterConnectionType(rawValue: UserDefaults.standard.string(forKey: "CarOBD.ConnType") ?? "") ?? .ble
     @Published var wifiHost: String = UserDefaults.standard.string(forKey: "CarOBD.WifiHost") ?? "192.168.0.10"
     @Published var wifiPort: String = UserDefaults.standard.string(forKey: "CarOBD.WifiPort") ?? "35000"
+    @Published var selectedBLEDeviceID: UUID? = UserDefaults.standard.string(forKey: "CarOBD.BLEDeviceID").flatMap(UUID.init(uuidString:))
+    @Published var selectedBLEDeviceName: String = UserDefaults.standard.string(forKey: "CarOBD.BLEDeviceName") ?? ""
+    @Published var useLightTheme: Bool = UserDefaults.standard.bool(forKey: "CarOBD.LightTheme") {
+        didSet {
+            CSTheme.isLight = useLightTheme
+        }
+    }
     @Published var liveValues: [UInt8: Double] = [:]
     @Published var customValues: [String: Double] = [:]
     @Published var dtcs: [DiagnosticTroubleCode] = []
@@ -105,6 +123,7 @@ final class OBDViewModel: ObservableObject, MCPToolDelegate {
     #endif
 
     init() {
+        CSTheme.isLight = useLightTheme
         availablePacks = CustomPIDLoader.availablePacks()
         serviceRoutines = HyundaiKiaServiceEngine.loadRoutines()
         actuators = VehicleCatalogLoader.loadActuators()
@@ -166,6 +185,20 @@ final class OBDViewModel: ObservableObject, MCPToolDelegate {
         #endif
     }
 
+    func setLightTheme(_ light: Bool) {
+        useLightTheme = light
+        CSTheme.isLight = light
+        UserDefaults.standard.set(light, forKey: "CarOBD.LightTheme")
+        CarOBDApp.applyNavBarAppearance(light: light)
+    }
+
+    func selectBLEDevice(id: UUID?, name: String) {
+        selectedBLEDeviceID = id
+        selectedBLEDeviceName = name
+        UserDefaults.standard.set(id?.uuidString, forKey: "CarOBD.BLEDeviceID")
+        UserDefaults.standard.set(name, forKey: "CarOBD.BLEDeviceName")
+    }
+
     func setConnectionType(_ type: AdapterConnectionType) {
         connectionType = type
         UserDefaults.standard.set(type.rawValue, forKey: "CarOBD.ConnType")
@@ -181,7 +214,7 @@ final class OBDViewModel: ObservableObject, MCPToolDelegate {
     func connectSelectedAdapter() {
         switch connectionType {
         case .ble:
-            connectBLE()
+            connectBLE(deviceID: selectedBLEDeviceID, deviceName: selectedBLEDeviceName)
         case .wifi:
             connectWiFi(host: wifiHost, port: UInt16(wifiPort) ?? 35000)
         }
@@ -192,10 +225,12 @@ final class OBDViewModel: ObservableObject, MCPToolDelegate {
         connect(using: MockTransport(), label: "Demo ELM327")
     }
 
-    func connectBLE() {
+    func connectBLE(deviceID: UUID? = nil, deviceName: String? = nil) {
         isDemoMode = false
+        let targetID = deviceID ?? selectedBLEDeviceID
+        let label = (deviceName?.isEmpty == false ? deviceName! : (selectedBLEDeviceName.isEmpty ? "BLE Adapter" : selectedBLEDeviceName))
         #if canImport(CoreBluetooth)
-        connect(using: BLETransport(), label: "BLE Adapter")
+        connect(using: BLETransport(targetPeripheralUUID: targetID), label: label)
         #endif
     }
 

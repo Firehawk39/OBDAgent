@@ -171,7 +171,7 @@ struct ContentView: View {
                             .foregroundColor(CSTheme.textSecondary)
                         Text("Hyundai i20 N Line 1.0 T-GDI (BC3 / iMT)")
                             .font(.system(size: 12, weight: .semibold))
-                            .foregroundColor(.white)
+                            .foregroundColor(CSTheme.textPrimary)
                             .lineLimit(1)
                         Spacer()
                         if vm.vin != "-" && !vm.vin.isEmpty {
@@ -386,7 +386,7 @@ struct ContentView: View {
                             Text(vm.connectionType == .ble ? "BLE" : "Wi-Fi")
                                 .font(.system(size: 11, weight: .bold))
                         }
-                        .foregroundColor(.white)
+                        .foregroundColor(CSTheme.textPrimary)
                         .frame(width: 68, height: btnH)
                         .background(CSTheme.surfaceElevated)
                         .cornerRadius(8)
@@ -482,18 +482,19 @@ struct ContentView: View {
             }
             .padding(.horizontal, 12)
             .padding(.vertical, isLandscape ? 6 : 10)
-            .background(Color(red: 0.08, green: 0.10, blue: 0.15).opacity(0.98))
+            .background(CSTheme.surface.opacity(0.96))
         }
     }
 }
 
-// MARK: - Quick Adapter Sheet (BLE / Wi-Fi)
+// MARK: - Quick Adapter Sheet (BLE Device Selector / Wi-Fi)
 
 private struct AdapterQuickSheet: View {
     @EnvironmentObject var vm: OBDViewModel
     @Environment(\.dismiss) private var dismiss
     @State private var hostInput: String = ""
     @State private var portInput: String = ""
+    @State private var showBLEScanner = false
 
     var body: some View {
         NavigationView {
@@ -513,7 +514,7 @@ private struct AdapterQuickSheet: View {
                                     Image(systemName: type == .ble ? "wave.3.right" : "wifi")
                                         .foregroundColor(CSTheme.iconBlue)
                                     Text(type.rawValue)
-                                        .foregroundColor(.white)
+                                        .foregroundColor(CSTheme.textPrimary)
                                         .font(.system(size: 15, weight: .medium))
                                     Spacer()
                                     if vm.connectionType == type {
@@ -523,6 +524,46 @@ private struct AdapterQuickSheet: View {
                                 }
                                 .padding(12)
                                 .csCard(borderColor: vm.connectionType == type ? CSTheme.brandBlue : CSTheme.border)
+                            }
+                        }
+                    }
+
+                    if vm.connectionType == .ble {
+                        VStack(alignment: .leading, spacing: 8) {
+                            Text("BLUETOOTH LE ADAPTER")
+                                .font(.system(size: 11, weight: .bold))
+                                .foregroundColor(CSTheme.textSecondary)
+
+                            Button {
+                                showBLEScanner = true
+                            } label: {
+                                HStack {
+                                    Image(systemName: "dot.radiowaves.left.and.right")
+                                        .foregroundColor(CSTheme.iconBlue)
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text(vm.selectedBLEDeviceName.isEmpty ? "Auto (First Matching ELM327)" : vm.selectedBLEDeviceName)
+                                            .font(.system(size: 14, weight: .semibold))
+                                            .foregroundColor(CSTheme.textPrimary)
+                                        Text(vm.selectedBLEDeviceID?.uuidString ?? "Tap to scan nearby BLE devices")
+                                            .font(.system(size: 10, design: .monospaced))
+                                            .foregroundColor(CSTheme.textSecondary)
+                                            .lineLimit(1)
+                                    }
+                                    Spacer()
+                                    Text("Scan")
+                                        .font(.system(size: 12, weight: .bold))
+                                        .foregroundColor(CSTheme.iconBlue)
+                                }
+                                .padding(12)
+                                .csCard()
+                            }
+
+                            if vm.selectedBLEDeviceID != nil {
+                                Button("Clear Selected Device (Use Auto)") {
+                                    vm.selectBLEDevice(id: nil, name: "")
+                                }
+                                .font(.system(size: 12))
+                                .foregroundColor(CSTheme.textSecondary)
                             }
                         }
                     }
@@ -538,14 +579,14 @@ private struct AdapterQuickSheet: View {
                                     .padding(10)
                                     .background(CSTheme.surface)
                                     .cornerRadius(8)
-                                    .foregroundColor(.white)
+                                    .foregroundColor(CSTheme.textPrimary)
                                     .keyboardType(.decimalPad)
                                 TextField("35000", text: $portInput)
                                     .frame(width: 84)
                                     .padding(10)
                                     .background(CSTheme.surface)
                                     .cornerRadius(8)
-                                    .foregroundColor(.white)
+                                    .foregroundColor(CSTheme.textPrimary)
                                     .keyboardType(.numberPad)
                             }
                         }
@@ -578,6 +619,125 @@ private struct AdapterQuickSheet: View {
             .onAppear {
                 hostInput = vm.wifiHost
                 portInput = vm.wifiPort
+            }
+            .sheet(isPresented: $showBLEScanner) {
+                BLEDeviceSelectorSheet { device in
+                    vm.selectBLEDevice(id: device.id, name: device.name)
+                }
+            }
+        }
+    }
+}
+
+struct BLEDeviceSelectorSheet: View {
+    @Environment(\.dismiss) private var dismiss
+    @StateObject private var scanner = BLEDiscoveryScanner()
+    @State private var includeAll = false
+    let onSelect: (BLEDiscoveredDevice) -> Void
+
+    var body: some View {
+        NavigationView {
+            ZStack {
+                CSTheme.background.ignoresSafeArea()
+                VStack(spacing: 10) {
+                    HStack {
+                        Text(scanner.bluetoothStateText)
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundColor(CSTheme.textSecondary)
+                        Spacer()
+                        Toggle("Show All BLE", isOn: $includeAll)
+                            .labelsHidden()
+                        Text("All BLE")
+                            .font(.system(size: 12))
+                            .foregroundColor(CSTheme.textSecondary)
+                    }
+                    .padding(.horizontal, 14)
+                    .padding(.top, 8)
+                    .onChange(of: includeAll) { newVal in
+                        scanner.startScanning(includeAll: newVal)
+                    }
+
+                    ScrollView {
+                        LazyVStack(spacing: 8) {
+                            if scanner.devices.isEmpty {
+                                VStack(spacing: 10) {
+                                    if scanner.isScanning {
+                                        ProgressView()
+                                    }
+                                    Text("Scanning for ELM327 Bluetooth LE adapters...\nMake sure your adapter is plugged into the OBD-II port.")
+                                        .font(.system(size: 13))
+                                        .foregroundColor(CSTheme.textSecondary)
+                                        .multilineTextAlignment(.center)
+                                }
+                                .padding(28)
+                                .frame(maxWidth: .infinity)
+                                .csCard()
+                            } else {
+                                ForEach(scanner.devices) { dev in
+                                    Button {
+                                        scanner.stopScanning()
+                                        onSelect(dev)
+                                        dismiss()
+                                    } label: {
+                                        HStack {
+                                            Image(systemName: "wave.3.right")
+                                                .foregroundColor(CSTheme.iconBlue)
+                                            VStack(alignment: .leading, spacing: 2) {
+                                                Text(dev.name)
+                                                    .font(.system(size: 15, weight: .semibold))
+                                                    .foregroundColor(CSTheme.textPrimary)
+                                                Text(dev.id.uuidString)
+                                                    .font(.system(size: 10, design: .monospaced))
+                                                    .foregroundColor(CSTheme.textSecondary)
+                                                    .lineLimit(1)
+                                            }
+                                            Spacer()
+                                            Text("\(dev.rssi) dBm")
+                                                .font(.system(size: 12, weight: .medium, design: .monospaced))
+                                                .foregroundColor(dev.rssi > -70 ? CSTheme.connectGreen : CSTheme.warningAmber)
+                                        }
+                                        .padding(12)
+                                        .csCard()
+                                    }
+                                }
+                            }
+                        }
+                        .padding(.horizontal, 12)
+                    }
+
+                    Button {
+                        if scanner.isScanning {
+                            scanner.stopScanning()
+                        } else {
+                            scanner.startScanning(includeAll: includeAll)
+                        }
+                    } label: {
+                        Text(scanner.isScanning ? "Stop Scan" : "Rescan")
+                            .font(.system(size: 15, weight: .bold))
+                            .foregroundColor(.white)
+                            .frame(maxWidth: .infinity, minHeight: 44)
+                            .background(CSTheme.brandBlue)
+                            .cornerRadius(8)
+                    }
+                    .padding(.horizontal, 12)
+                    .padding(.bottom, 10)
+                }
+            }
+            .navigationTitle("Select BLE Adapter")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Cancel") {
+                        scanner.stopScanning()
+                        dismiss()
+                    }
+                }
+            }
+            .onAppear {
+                scanner.startScanning(includeAll: includeAll)
+            }
+            .onDisappear {
+                scanner.stopScanning()
             }
         }
     }

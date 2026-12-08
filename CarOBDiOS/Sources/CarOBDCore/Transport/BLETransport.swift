@@ -36,6 +36,91 @@ public struct BLEAdapterProfile {
     ]
 }
 
+public struct BLEDiscoveredDevice: Identifiable, Equatable, Sendable {
+    public let id: UUID
+    public let name: String
+    public let rssi: Int
+
+    public init(id: UUID, name: String, rssi: Int) {
+        self.id = id
+        self.name = name
+        self.rssi = rssi
+    }
+}
+
+public final class BLEDiscoveryScanner: NSObject, ObservableObject, CBCentralManagerDelegate {
+    @Published public private(set) var devices: [BLEDiscoveredDevice] = []
+    @Published public private(set) var isScanning: Bool = false
+    @Published public private(set) var bluetoothStateText: String = "Idle"
+
+    private var central: CBCentralManager?
+    private var includeAllDevices: Bool = false
+
+    public override init() {
+        super.init()
+    }
+
+    public func startScanning(includeAll: Bool = false) {
+        includeAllDevices = includeAll
+        devices = []
+        isScanning = true
+        bluetoothStateText = "Scanning..."
+        if central == nil {
+            central = CBCentralManager(delegate: self, queue: .main)
+        } else if central?.state == .poweredOn {
+            beginScan()
+        }
+    }
+
+    public func stopScanning() {
+        central?.stopScan()
+        isScanning = false
+        if bluetoothStateText == "Scanning..." {
+            bluetoothStateText = "Stopped"
+        }
+    }
+
+    private func beginScan() {
+        guard let central = central, central.state == .poweredOn else { return }
+        let services: [CBUUID]? = includeAllDevices ? nil : BLEAdapterProfile.knownProfiles.map(\.serviceUUID)
+        central.scanForPeripherals(withServices: services, options: [CBCentralManagerScanOptionAllowDuplicatesKey: false])
+    }
+
+    public func centralManagerDidUpdateState(_ central: CBCentralManager) {
+        switch central.state {
+        case .poweredOn:
+            bluetoothStateText = isScanning ? "Scanning..." : "Bluetooth Ready"
+            if isScanning { beginScan() }
+        case .poweredOff:
+            bluetoothStateText = "Bluetooth is Off"
+            isScanning = false
+        case .unauthorized:
+            bluetoothStateText = "Bluetooth Permission Denied"
+            isScanning = false
+        case .unsupported:
+            bluetoothStateText = "Bluetooth Unsupported"
+            isScanning = false
+        default:
+            bluetoothStateText = "Initializing Bluetooth..."
+        }
+    }
+
+    public func centralManager(_ central: CBCentralManager, didDiscover peripheral: CBPeripheral, advertisementData: [String: Any], rssi RSSI: NSNumber) {
+        let advertisedName = (advertisementData[CBAdvertisementDataLocalNameKey] as? String) ?? peripheral.name
+        let cleanName = (advertisedName ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let displayName = cleanName.isEmpty ? "Unknown BLE Device" : cleanName
+        if includeAllDevices && cleanName.isEmpty { return }
+        let rssiVal = RSSI.intValue == 127 ? -99 : RSSI.intValue
+        let item = BLEDiscoveredDevice(id: peripheral.identifier, name: displayName, rssi: rssiVal)
+        if let idx = devices.firstIndex(where: { $0.id == item.id }) {
+            devices[idx] = item
+        } else {
+            devices.append(item)
+            devices.sort { $0.rssi > $1.rssi }
+        }
+    }
+}
+
 public final class BLETransport: NSObject, OBDTransport {
     private let bleQueue = DispatchQueue(label: "com.carobd.ble")
     private var central: CBCentralManager!
@@ -44,6 +129,7 @@ public final class BLETransport: NSObject, OBDTransport {
     private var writeChar: CBCharacteristic?
 
     private let targetNameSubstring: String?
+    private let targetPeripheralUUID: UUID?
     private var connectContinuation: CheckedContinuation<Void, Error>?
     private var responseContinuation: CheckedContinuation<String, Error>?
     private var timeoutWorkItem: DispatchWorkItem?
@@ -51,8 +137,9 @@ public final class BLETransport: NSObject, OBDTransport {
 
     public private(set) var isConnected: Bool = false
 
-    public init(targetNameSubstring: String? = nil) {
+    public init(targetNameSubstring: String? = nil, targetPeripheralUUID: UUID? = nil) {
         self.targetNameSubstring = targetNameSubstring
+        self.targetPeripheralUUID = targetPeripheralUUID
         super.init()
         self.central = CBCentralManager(delegate: self, queue: bleQueue)
     }
@@ -156,6 +243,9 @@ extension BLETransport: CBCentralManagerDelegate, CBPeripheralDelegate {
     }
 
     public func centralManager(_ central: CBCentralManager, didDiscover peripheral: CBPeripheral, advertisementData: [String: Any], rssi RSSI: NSNumber) {
+        if let targetUUID = targetPeripheralUUID, peripheral.identifier != targetUUID {
+            return
+        }
         if let filter = targetNameSubstring, !(peripheral.name ?? "").localizedCaseInsensitiveContains(filter) {
             return
         }

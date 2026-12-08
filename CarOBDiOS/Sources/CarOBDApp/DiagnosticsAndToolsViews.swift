@@ -959,18 +959,28 @@ struct DataRecordingView: View {
                         }
 
                         ForEach(vm.importedLogs) { log in
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(log.filename)
-                                    .font(.system(size: 13, weight: .semibold))
-                                    .foregroundColor(.white)
-                                Text("\(log.samples.count) rows • \(log.columns.count) sensors • \(Int(log.durationSeconds))s")
-                                    .font(.system(size: 11))
-                                    .foregroundColor(CSTheme.textSecondary)
+                            NavigationLink(destination: CSVReplayView(log: log)) {
+                                HStack {
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text(log.filename)
+                                            .font(.system(size: 13, weight: .semibold))
+                                            .foregroundColor(CSTheme.textPrimary)
+                                        Text("\(log.samples.count) rows • \(log.columns.count) sensors • \(Int(log.durationSeconds))s")
+                                            .font(.system(size: 11))
+                                            .foregroundColor(CSTheme.textSecondary)
+                                    }
+                                    Spacer()
+                                    Text("Replay")
+                                        .font(.system(size: 11, weight: .bold))
+                                        .foregroundColor(CSTheme.iconBlue)
+                                    Image(systemName: "chevron.right")
+                                        .font(.system(size: 11))
+                                        .foregroundColor(CSTheme.textSecondary)
+                                }
+                                .padding(10)
+                                .background(CSTheme.surfaceElevated)
+                                .cornerRadius(6)
                             }
-                            .padding(8)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .background(Color.black.opacity(0.25))
-                            .cornerRadius(6)
                         }
                     }
                     .padding(12)
@@ -1016,6 +1026,258 @@ struct DataRecordingView: View {
                 }
             }
         }
+    }
+}
+
+// MARK: - Interactive CSV Replay Viewer
+
+struct CSVReplayView: View {
+    let log: ImportedTelemetryLog
+    @State private var selectedColumn: String = ""
+    @State private var currentIndex: Int = 0
+    @State private var isPlaying: Bool = false
+    @State private var playbackSpeed: Int = 1
+    @State private var playbackTask: Task<Void, Never>?
+
+    private static let timeFormatter: DateFormatter = {
+        let f = DateFormatter()
+        f.dateFormat = "HH:mm:ss.SSS"
+        return f
+    }()
+
+    private var activeColumn: String {
+        if !selectedColumn.isEmpty && log.columns.contains(selectedColumn) {
+            return selectedColumn
+        }
+        return log.columns.first ?? ""
+    }
+
+    private var seriesValues: [Double] {
+        log.samples.map { $0.values[activeColumn] ?? 0 }
+    }
+
+    var body: some View {
+        ZStack {
+            CSTheme.background.ignoresSafeArea()
+            VStack(spacing: 10) {
+                HStack {
+                    Menu {
+                        ForEach(log.columns, id: \.self) { col in
+                            Button(col) { selectedColumn = col }
+                        }
+                    } label: {
+                        HStack(spacing: 6) {
+                            Image(systemName: "chart.xyaxis.line")
+                                .foregroundColor(CSTheme.iconBlue)
+                            Text(activeColumn.isEmpty ? "No Columns" : activeColumn)
+                                .font(.system(size: 13, weight: .semibold))
+                                .foregroundColor(CSTheme.textPrimary)
+                                .lineLimit(1)
+                            Image(systemName: "chevron.down")
+                                .font(.system(size: 10))
+                                .foregroundColor(CSTheme.textSecondary)
+                        }
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 7)
+                        .csCard(cornerRadius: 8)
+                    }
+
+                    Spacer()
+
+                    if currentIndex < log.samples.count {
+                        Text(Self.timeFormatter.string(from: log.samples[currentIndex].timestamp))
+                            .font(.system(size: 12, weight: .bold, design: .monospaced))
+                            .foregroundColor(CSTheme.cyanAccent)
+                    }
+                }
+                .padding(.horizontal, 12)
+                .padding(.top, 8)
+
+                // Interactive Chart with Scrubber Cursor
+                replayChartCard
+                    .padding(.horizontal, 12)
+
+                // Timeline Scrubber & Playback Controls
+                VStack(spacing: 8) {
+                    Slider(
+                        value: Binding(
+                            get: { Double(currentIndex) },
+                            set: { newVal in
+                                stopPlayback()
+                                currentIndex = max(0, min(max(0, log.samples.count - 1), Int(newVal.rounded())))
+                            }
+                        ),
+                        in: 0...Double(max(1, log.samples.count - 1)),
+                        step: 1
+                    )
+                    .accentColor(CSTheme.brandBlue)
+
+                    HStack(spacing: 12) {
+                        Button {
+                            stopPlayback()
+                            currentIndex = max(0, currentIndex - 1)
+                        } label: {
+                            Image(systemName: "backward.frame.fill")
+                                .font(.system(size: 16))
+                                .foregroundColor(CSTheme.textPrimary)
+                                .frame(width: 40, height: 34)
+                                .csCard(cornerRadius: 6)
+                        }
+
+                        Button {
+                            if isPlaying {
+                                stopPlayback()
+                            } else {
+                                startPlayback()
+                            }
+                        } label: {
+                            HStack(spacing: 6) {
+                                Image(systemName: isPlaying ? "pause.fill" : "play.fill")
+                                Text(isPlaying ? "Pause" : "Play")
+                                    .font(.system(size: 13, weight: .bold))
+                            }
+                            .foregroundColor(.white)
+                            .frame(width: 92, height: 34)
+                            .background(isPlaying ? CSTheme.warningAmber : CSTheme.brandBlue)
+                            .cornerRadius(6)
+                        }
+
+                        Button {
+                            stopPlayback()
+                            currentIndex = min(max(0, log.samples.count - 1), currentIndex + 1)
+                        } label: {
+                            Image(systemName: "forward.frame.fill")
+                                .font(.system(size: 16))
+                                .foregroundColor(CSTheme.textPrimary)
+                                .frame(width: 40, height: 34)
+                                .csCard(cornerRadius: 6)
+                        }
+
+                        Spacer()
+
+                        Button("\(playbackSpeed)x") {
+                            playbackSpeed = playbackSpeed == 1 ? 2 : (playbackSpeed == 2 ? 5 : 1)
+                        }
+                        .font(.system(size: 12, weight: .bold, design: .monospaced))
+                        .foregroundColor(CSTheme.iconBlue)
+                        .frame(width: 44, height: 34)
+                        .csCard(cornerRadius: 6)
+
+                        Text("\(currentIndex + 1)/\(max(1, log.samples.count))")
+                            .font(.system(size: 11, design: .monospaced))
+                            .foregroundColor(CSTheme.textSecondary)
+                    }
+                }
+                .padding(10)
+                .csCard()
+                .padding(.horizontal, 12)
+
+                // Scrubbed Sample Sensor Values
+                ScrollView {
+                    LazyVGrid(columns: [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)], spacing: 8) {
+                        if currentIndex < log.samples.count {
+                            let sample = log.samples[currentIndex]
+                            ForEach(log.columns, id: \.self) { col in
+                                let val = sample.values[col]
+                                CSDigitalTile(
+                                    title: col.uppercased(),
+                                    value: val != nil ? String(format: "%.2f", val!) : "--",
+                                    unit: "",
+                                    accent: col == activeColumn ? CSTheme.brandBlue : CSTheme.cyanAccent
+                                )
+                            }
+                        }
+                    }
+                    .padding(.horizontal, 12)
+                    .padding(.bottom, 16)
+                }
+            }
+        }
+        .navigationTitle(log.filename)
+        .navigationBarTitleDisplayMode(.inline)
+        .onAppear {
+            if selectedColumn.isEmpty, let first = log.columns.first {
+                selectedColumn = first
+            }
+        }
+        .onDisappear {
+            stopPlayback()
+        }
+    }
+
+    private var replayChartCard: some View {
+        let pts = seriesValues
+        let curVal = (currentIndex < pts.count) ? pts[currentIndex] : 0
+        return VStack(alignment: .leading, spacing: 4) {
+            HStack {
+                Text(activeColumn)
+                    .font(.system(size: 12, weight: .bold))
+                    .foregroundColor(CSTheme.textPrimary)
+                    .lineLimit(1)
+                Spacer()
+                Text(String(format: "%.2f", curVal))
+                    .font(.system(size: 13, weight: .bold, design: .monospaced))
+                    .foregroundColor(CSTheme.iconBlue)
+            }
+            GeometryReader { geo in
+                ZStack {
+                    RoundedRectangle(cornerRadius: 6)
+                        .fill(Color(red: 0.05, green: 0.07, blue: 0.10))
+                    if pts.count >= 2 {
+                        let minV = pts.min() ?? 0
+                        let maxV = pts.max() ?? 1
+                        let span = max(1e-3, maxV - minV)
+
+                        Path { p in
+                            for (idx, val) in pts.enumerated() {
+                                let x = geo.size.width * CGFloat(idx) / CGFloat(max(1, pts.count - 1))
+                                let y = geo.size.height - ((CGFloat(val - minV) / CGFloat(span)) * (geo.size.height - 14) + 7)
+                                if idx == 0 { p.move(to: CGPoint(x: x, y: y)) }
+                                else { p.addLine(to: CGPoint(x: x, y: y)) }
+                            }
+                        }
+                        .stroke(CSTheme.iconBlue, lineWidth: 2)
+
+                        let cx = geo.size.width * CGFloat(currentIndex) / CGFloat(max(1, pts.count - 1))
+                        let cy = geo.size.height - ((CGFloat(curVal - minV) / CGFloat(span)) * (geo.size.height - 14) + 7)
+                        Path { p in
+                            p.move(to: CGPoint(x: cx, y: 0))
+                            p.addLine(to: CGPoint(x: cx, y: geo.size.height))
+                        }
+                        .stroke(CSTheme.warningAmber, lineWidth: 1.5)
+
+                        Circle()
+                            .fill(CSTheme.warningAmber)
+                            .frame(width: 8, height: 8)
+                            .position(x: cx, y: cy)
+                    }
+                }
+            }
+            .frame(height: 120)
+        }
+        .padding(10)
+        .csCard()
+    }
+
+    private func startPlayback() {
+        guard log.samples.count > 1 else { return }
+        if currentIndex >= log.samples.count - 1 { currentIndex = 0 }
+        isPlaying = true
+        playbackTask = Task {
+            while !Task.isCancelled, currentIndex < log.samples.count - 1 {
+                let stepNs = UInt64(200_000_000 / max(1, playbackSpeed))
+                try? await Task.sleep(nanoseconds: stepNs)
+                if Task.isCancelled { break }
+                currentIndex += 1
+            }
+            isPlaying = false
+        }
+    }
+
+    private func stopPlayback() {
+        playbackTask?.cancel()
+        playbackTask = nil
+        isPlaying = false
     }
 }
 

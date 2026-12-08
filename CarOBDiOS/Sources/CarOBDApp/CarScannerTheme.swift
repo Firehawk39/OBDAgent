@@ -1,17 +1,33 @@
 import SwiftUI
 
 enum CSTheme {
+    static var isLight: Bool = UserDefaults.standard.bool(forKey: "CarOBD.LightTheme")
+
     // Signature Car Scanner palette extracted from CarScannerMaui
     static let brandBlue = Color(red: 0.0, green: 0.447, blue: 0.737)       // #0072BC
-    static let iconBlue = Color(red: 0.16, green: 0.62, blue: 0.96)         // crisp blue for dark surface
+    static var iconBlue: Color {
+        isLight ? brandBlue : Color(red: 0.16, green: 0.62, blue: 0.96)
+    }
     static let darkNavy = Color(red: 0.027, green: 0.165, blue: 0.447)      // #072A72
     static let headerBlue = Color(red: 0.071, green: 0.290, blue: 0.627)    // #124AA0
-    static let background = Color(red: 0.067, green: 0.086, blue: 0.122)    // #11161F
-    static let surface = Color(red: 0.106, green: 0.133, blue: 0.184)       // #1B222F
-    static let surfaceElevated = Color(red: 0.137, green: 0.173, blue: 0.239)// #232C3D
-    static let border = Color(red: 0.176, green: 0.220, blue: 0.298)        // #2D384C
-    static let textPrimary = Color.white
-    static let textSecondary = Color(red: 0.62, green: 0.68, blue: 0.77)
+    static var background: Color {
+        isLight ? Color(red: 0.945, green: 0.957, blue: 0.976) : Color(red: 0.067, green: 0.086, blue: 0.122)
+    }
+    static var surface: Color {
+        isLight ? Color.white : Color(red: 0.106, green: 0.133, blue: 0.184)
+    }
+    static var surfaceElevated: Color {
+        isLight ? Color(red: 0.90, green: 0.92, blue: 0.95) : Color(red: 0.137, green: 0.173, blue: 0.239)
+    }
+    static var border: Color {
+        isLight ? Color(red: 0.84, green: 0.87, blue: 0.92) : Color(red: 0.176, green: 0.220, blue: 0.298)
+    }
+    static var textPrimary: Color {
+        isLight ? Color(red: 0.09, green: 0.12, blue: 0.18) : Color.white
+    }
+    static var textSecondary: Color {
+        isLight ? Color(red: 0.40, green: 0.46, blue: 0.54) : Color(red: 0.62, green: 0.68, blue: 0.77)
+    }
 
     static let connectGreen = Color(red: 0.263, green: 0.627, blue: 0.278)  // #43A047
     static let disconnectRed = Color(red: 0.898, green: 0.224, blue: 0.208) // #E53935
@@ -121,7 +137,7 @@ struct CSCircularGauge: View {
                 ZStack {
                     Circle()
                         .trim(from: startTrim, to: startTrim + sweepSpan)
-                        .stroke(Color.white.opacity(0.12), style: StrokeStyle(lineWidth: strokeW, lineCap: .butt))
+                        .stroke(CSTheme.textPrimary.opacity(0.12), style: StrokeStyle(lineWidth: strokeW, lineCap: .butt))
                         .rotationEffect(.degrees(90))
 
                     if let redStart = redlineStart, maxValue > minValue {
@@ -142,7 +158,7 @@ struct CSCircularGauge: View {
                         let frac = Double(idx) / 10.0
                         let deg = -130.0 + frac * 260.0
                         Rectangle()
-                            .fill(Color.white.opacity(idx % 2 == 0 ? 0.55 : 0.25))
+                            .fill(CSTheme.textPrimary.opacity(idx % 2 == 0 ? 0.55 : 0.25))
                             .frame(width: idx % 2 == 0 ? 2 : 1, height: max(4, dialSize * (idx % 2 == 0 ? 0.055 : 0.035)))
                             .offset(y: -(dialSize / 2) + strokeW + 4)
                             .rotationEffect(.degrees(deg))
@@ -167,7 +183,7 @@ struct CSCircularGauge: View {
                         Spacer()
                         Text(String(format: format, value))
                             .font(.system(size: max(14, dialSize * 0.16), weight: .bold, design: .monospaced))
-                            .foregroundColor(hudMirrored ? .green : .white)
+                            .foregroundColor(hudMirrored ? .green : CSTheme.textPrimary)
                             .lineLimit(1)
                             .minimumScaleFactor(0.6)
                         Text(unit)
@@ -262,7 +278,7 @@ struct CSSettingsRow: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text(title)
                     .font(.system(size: 15, weight: .medium))
-                    .foregroundColor(.white)
+                    .foregroundColor(CSTheme.textPrimary)
                 if let subtitle = subtitle, !subtitle.isEmpty {
                     Text(subtitle)
                         .font(.system(size: 12))

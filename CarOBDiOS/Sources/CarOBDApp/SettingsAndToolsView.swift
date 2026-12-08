@@ -106,6 +106,7 @@ private struct ConnectionSettingsPage: View {
     @EnvironmentObject var vm: OBDViewModel
     @State private var hostInput = ""
     @State private var portInput = ""
+    @State private var showBLEScanner = false
 
     var body: some View {
         ZStack {
@@ -126,6 +127,25 @@ private struct ConnectionSettingsPage: View {
                             }
                         }
                         .pickerStyle(.segmented)
+
+                        if vm.connectionType == .ble {
+                            Button {
+                                showBLEScanner = true
+                            } label: {
+                                HStack {
+                                    Text(vm.selectedBLEDeviceName.isEmpty ? "Auto (First Matching ELM327)" : vm.selectedBLEDeviceName)
+                                        .font(.system(size: 14, weight: .medium))
+                                        .foregroundColor(CSTheme.textPrimary)
+                                    Spacer()
+                                    Text("Select BLE")
+                                        .font(.system(size: 12, weight: .bold))
+                                        .foregroundColor(CSTheme.iconBlue)
+                                }
+                                .padding(10)
+                                .background(CSTheme.surfaceElevated)
+                                .cornerRadius(8)
+                            }
+                        }
 
                         if vm.connectionType == .wifi {
                             HStack(spacing: 8) {
@@ -198,6 +218,11 @@ private struct ConnectionSettingsPage: View {
         .onAppear {
             hostInput = vm.wifiHost
             portInput = vm.wifiPort
+        }
+        .sheet(isPresented: $showBLEScanner) {
+            BLEDeviceSelectorSheet { device in
+                vm.selectBLEDevice(id: device.id, name: device.name)
+            }
         }
     }
 }
@@ -288,11 +313,17 @@ private struct InterfaceSettingsPage: View {
             ScrollView {
                 VStack(spacing: 12) {
                     VStack(alignment: .leading, spacing: 10) {
+                        Toggle("Car Scanner Light Theme", isOn: Binding(
+                            get: { vm.useLightTheme },
+                            set: { v in vm.setLightTheme(v) }
+                        ))
+                        .foregroundColor(CSTheme.textPrimary)
+
                         Toggle("HUD Mirror Mode", isOn: Binding(
                             get: { vm.settings.hudMirrored },
                             set: { v in vm.updateSettings { $0.hudMirrored = v } }
                         ))
-                        .foregroundColor(.white)
+                        .foregroundColor(CSTheme.textPrimary)
 
                         Stepper(
                             "Polling Interval: \(vm.settings.pollingIntervalMs) ms",
@@ -303,7 +334,7 @@ private struct InterfaceSettingsPage: View {
                             in: 50...1500,
                             step: 50
                         )
-                        .foregroundColor(.white)
+                        .foregroundColor(CSTheme.textPrimary)
                     }
                     .padding(12)
                     .csCard()
