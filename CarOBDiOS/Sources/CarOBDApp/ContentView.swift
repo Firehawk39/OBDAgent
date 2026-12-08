@@ -264,15 +264,6 @@ struct ContentView: View {
                 )
             }
 
-            NavigationLink(destination: Mode06View()) {
-                CSHomeTile(
-                    title: "Mode 06",
-                    systemImage: "checklist",
-                    tint: CSTheme.iconBlue,
-                    compact: isLandscape
-                )
-            }
-
             NavigationLink(destination: StatisticsView()) {
                 CSHomeTile(
                     title: "Statistics",

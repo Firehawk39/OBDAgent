@@ -464,73 +464,7 @@ struct FreezeFrameView: View {
     }
 }
 
-// MARK: - 5. Mode 06
-
-struct Mode06View: View {
-    @EnvironmentObject var vm: OBDViewModel
-
-    var body: some View {
-        ZStack {
-            CSTheme.background.ignoresSafeArea()
-            VStack(spacing: 12) {
-                Button {
-                    vm.readMode06()
-                } label: {
-                    Label("Read Mode 06 Monitors", systemImage: "checklist")
-                        .font(.system(size: 14, weight: .bold))
-                        .foregroundColor(.white)
-                        .frame(maxWidth: .infinity, minHeight: 42)
-                        .background(vm.isConnected ? CSTheme.brandBlue : CSTheme.surfaceElevated)
-                        .cornerRadius(8)
-                }
-                .disabled(!vm.isConnected)
-                .padding(.horizontal, 12)
-                .padding(.top, 10)
-
-                ScrollView {
-                    VStack(spacing: 8) {
-                        if vm.mode06Tests.isEmpty {
-                            Text("No Mode 06 monitor results loaded.")
-                                .font(.system(size: 13))
-                                .foregroundColor(CSTheme.textSecondary)
-                                .padding(24)
-                                .frame(maxWidth: .infinity)
-                                .csCard()
-                        } else {
-                            ForEach(vm.mode06Tests) { item in
-                                HStack {
-                                    VStack(alignment: .leading, spacing: 3) {
-                                        Text(item.label)
-                                            .font(.system(size: 14, weight: .medium))
-                                            .foregroundColor(.white)
-                                        Text(String(format: "Val %.0f  (Min %.0f - Max %.0f)", item.rawValue, item.minLimit, item.maxLimit))
-                                            .font(.system(size: 11, design: .monospaced))
-                                            .foregroundColor(CSTheme.textSecondary)
-                                    }
-                                    Spacer()
-                                    Text(item.passed ? "PASS" : "FAIL")
-                                        .font(.system(size: 12, weight: .bold))
-                                        .padding(.horizontal, 8)
-                                        .padding(.vertical, 4)
-                                        .background((item.passed ? CSTheme.connectGreen : CSTheme.disconnectRed).opacity(0.2))
-                                        .foregroundColor(item.passed ? CSTheme.connectGreen : CSTheme.disconnectRed)
-                                        .cornerRadius(6)
-                                }
-                                .padding(12)
-                                .csCard(cornerRadius: 8)
-                            }
-                        }
-                    }
-                    .padding(.horizontal, 12)
-                }
-            }
-        }
-        .navigationTitle("Mode 06")
-        .navigationBarTitleDisplayMode(.inline)
-    }
-}
-
-// MARK: - 7. Statistics & Trips
+// MARK: - 5. Statistics & Trips
 
 struct StatisticsView: View {
     @EnvironmentObject var vm: OBDViewModel
