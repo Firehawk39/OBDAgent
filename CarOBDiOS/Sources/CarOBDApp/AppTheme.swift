@@ -34,6 +34,17 @@ enum AccentColorPreset: Int, CaseIterable, Identifiable {
         case .pureWhite: return Color(red: 0.92, green: 0.94, blue: 0.97)
         }
     }
+    var uiColor: UIColor {
+        switch self {
+        case .amberGold: return UIColor(red: 0.961, green: 0.651, blue: 0.137, alpha: 1.0)
+        case .hyundaiNBlue: return UIColor(red: 0.25, green: 0.64, blue: 0.98, alpha: 1.0)
+        case .performanceRed: return UIColor(red: 0.96, green: 0.26, blue: 0.24, alpha: 1.0)
+        case .electricCyan: return UIColor(red: 0.0, green: 0.78, blue: 0.88, alpha: 1.0)
+        case .emeraldGreen: return UIColor(red: 0.20, green: 0.80, blue: 0.45, alpha: 1.0)
+        case .violet: return UIColor(red: 0.66, green: 0.36, blue: 0.96, alpha: 1.0)
+        case .pureWhite: return UIColor(red: 0.35, green: 0.40, blue: 0.48, alpha: 1.0)
+        }
+    }
 }
 
 enum CSTheme {
@@ -41,7 +52,7 @@ enum CSTheme {
     static var accentIndex: Int = UserDefaults.standard.integer(forKey: "CarOBD.AccentIndex")
 
     // Core OLED + Customizable Accent Infotainment Palette
-    static let brandBlue = Color(red: 0.0, green: 0.447, blue: 0.737)
+    static var brandBlue: Color { amber }
     static var amber: Color {
         (AccentColorPreset(rawValue: accentIndex) ?? .amberGold).color
     }
@@ -49,9 +60,7 @@ enum CSTheme {
         amber.opacity(0.16)
     }
 
-    static var iconBlue: Color {
-        isLight ? brandBlue : amber
-    }
+    static var iconBlue: Color { amber }
     static let darkNavy = Color(red: 0.027, green: 0.165, blue: 0.447)
     static let headerBlue = Color(red: 0.071, green: 0.290, blue: 0.627)
 

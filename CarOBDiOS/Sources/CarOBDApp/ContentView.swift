@@ -76,6 +76,7 @@ struct ContentView: View {
                 }
             }
         }
+        .accentColor(CSTheme.amber)
         .statusBar(hidden: isLandscape)
         .sheet(isPresented: $showConnectionSheet) {
             AdapterQuickSheet()

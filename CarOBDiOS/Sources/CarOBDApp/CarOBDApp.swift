@@ -7,22 +7,25 @@ struct CarOBDApp: App {
     @StateObject private var store = OBDViewModel()
 
     init() {
-        Self.applyNavBarAppearance(light: UserDefaults.standard.bool(forKey: "CarOBD.LightTheme"))
+        let light = UserDefaults.standard.bool(forKey: "CarOBD.LightTheme")
+        let idx = UserDefaults.standard.integer(forKey: "CarOBD.AccentIndex")
+        Self.applyNavBarAppearance(light: light, accentIndex: idx)
     }
 
-    static func applyNavBarAppearance(light: Bool) {
+    static func applyNavBarAppearance(light: Bool, accentIndex: Int = UserDefaults.standard.integer(forKey: "CarOBD.AccentIndex")) {
         let appearance = UINavigationBarAppearance()
         appearance.configureWithOpaqueBackground()
+        let accentUI = (AccentColorPreset(rawValue: accentIndex) ?? .amberGold).uiColor
         if light {
-            appearance.backgroundColor = UIColor(red: 0.0, green: 0.447, blue: 0.737, alpha: 1.0)
-            appearance.titleTextAttributes = [.foregroundColor: UIColor.white]
-            appearance.largeTitleTextAttributes = [.foregroundColor: UIColor.white]
-            UINavigationBar.appearance().tintColor = UIColor.white
+            appearance.backgroundColor = UIColor(red: 0.949, green: 0.957, blue: 0.973, alpha: 1.0)
+            appearance.titleTextAttributes = [.foregroundColor: UIColor(red: 0.08, green: 0.10, blue: 0.14, alpha: 1.0)]
+            appearance.largeTitleTextAttributes = [.foregroundColor: UIColor(red: 0.08, green: 0.10, blue: 0.14, alpha: 1.0)]
+            UINavigationBar.appearance().tintColor = accentUI
         } else {
-            appearance.backgroundColor = UIColor(red: 0.067, green: 0.086, blue: 0.122, alpha: 1.0)
+            appearance.backgroundColor = UIColor.black
             appearance.titleTextAttributes = [.foregroundColor: UIColor.white]
             appearance.largeTitleTextAttributes = [.foregroundColor: UIColor.white]
-            UINavigationBar.appearance().tintColor = UIColor(red: 0.0, green: 0.447, blue: 0.737, alpha: 1.0)
+            UINavigationBar.appearance().tintColor = accentUI
         }
         UINavigationBar.appearance().standardAppearance = appearance
         UINavigationBar.appearance().scrollEdgeAppearance = appearance
@@ -198,13 +201,14 @@ final class OBDViewModel: ObservableObject, MCPToolDelegate {
         useLightTheme = light
         CSTheme.isLight = light
         UserDefaults.standard.set(light, forKey: "CarOBD.LightTheme")
-        CarOBDApp.applyNavBarAppearance(light: light)
+        CarOBDApp.applyNavBarAppearance(light: light, accentIndex: accentIndex)
     }
 
     func setAccentIndex(_ idx: Int) {
         accentIndex = idx
         CSTheme.accentIndex = idx
         UserDefaults.standard.set(idx, forKey: "CarOBD.AccentIndex")
+        CarOBDApp.applyNavBarAppearance(light: useLightTheme, accentIndex: idx)
     }
 
     func selectBLEDevice(id: UUID?, name: String) {
