@@ -112,6 +112,15 @@ extension View {
     }
 }
 
+struct ScalePressButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .scaleEffect(configuration.isPressed ? 0.965 : 1.0)
+            .opacity(configuration.isPressed ? 0.92 : 1.0)
+            .animation(.spring(response: 0.22, dampingFraction: 0.78), value: configuration.isPressed)
+    }
+}
+
 // MARK: - 1. Radial Amber-Gold Arc Gauge Tile (Image 1 Style)
 
 struct WRRadialGaugeTile: View {
@@ -421,6 +430,7 @@ struct WRGroupedBarTile: View {
                                         )
                                     )
                                     .frame(width: max(4, geo.size.width * min(1.0, max(0.0, item.ratio))))
+                                    .animation(.easeOut(duration: 0.22), value: item.ratio)
                             }
                         }
                         .frame(height: 4)

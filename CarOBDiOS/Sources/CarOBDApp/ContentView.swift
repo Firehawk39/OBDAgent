@@ -25,6 +25,7 @@ struct ContentView: View {
     @State private var activeTab: AppTab = .live
     @State private var hideLandscapeChrome = false
     @State private var showConnectionSheet = false
+    @Namespace private var tabNamespace
 
     private var isLandscape: Bool { verticalSizeClass == .compact }
 
@@ -100,6 +101,13 @@ struct ContentView: View {
                     Circle()
                         .fill(vm.isConnected ? CSTheme.connectGreen : (vm.isConnecting ? CSTheme.amber : CSTheme.disconnectRed))
                         .frame(width: 8, height: 8)
+                        .scaleEffect((vm.isConnecting || vm.isDashboardPolling) ? 1.25 : 1.0)
+                        .animation(
+                            (vm.isConnecting || vm.isDashboardPolling)
+                                ? .easeInOut(duration: 0.85).repeatForever(autoreverses: true)
+                                : .default,
+                            value: vm.isConnecting || vm.isDashboardPolling
+                        )
                     Text(vm.isDemoMode && vm.isConnected ? "DEMO" : "OBDAgent")
                         .font(.system(size: isLandscape ? 14 : 16, weight: .bold, design: .rounded))
                         .foregroundColor(CSTheme.textPrimary)
@@ -122,19 +130,28 @@ struct ContentView: View {
             if isLandscape {
                 HStack(spacing: 4) {
                     ForEach(AppTab.allCases, id: \.self) { tab in
+                        let selected = activeTab == tab
                         Button {
-                            withAnimation(.easeInOut(duration: 0.18)) {
+                            withAnimation(.spring(response: 0.32, dampingFraction: 0.82)) {
                                 activeTab = tab
                             }
                         } label: {
                             Text(tab.rawValue)
-                                .font(.system(size: 13, weight: activeTab == tab ? .semibold : .medium))
-                                .foregroundColor(activeTab == tab ? .white : CSTheme.textSecondary)
+                                .font(.system(size: 13, weight: selected ? .semibold : .medium))
+                                .foregroundColor(selected ? CSTheme.textPrimary : CSTheme.textSecondary)
                                 .padding(.horizontal, 13)
                                 .padding(.vertical, 6)
-                                .background(activeTab == tab ? CSTheme.surfaceElevated : Color.clear)
-                                .cornerRadius(16)
+                                .background(
+                                    ZStack {
+                                        if selected {
+                                            RoundedRectangle(cornerRadius: 16)
+                                                .fill(CSTheme.surfaceElevated)
+                                                .matchedGeometryEffect(id: "landscapeTabPill", in: tabNamespace)
+                                        }
+                                    }
+                                )
                         }
+                        .buttonStyle(ScalePressButtonStyle())
                     }
                 }
                 .padding(3)
@@ -213,7 +230,7 @@ struct ContentView: View {
             ForEach(AppTab.allCases, id: \.self) { tab in
                 let selected = activeTab == tab
                 Button {
-                    withAnimation(.easeInOut(duration: 0.16)) {
+                    withAnimation(.spring(response: 0.32, dampingFraction: 0.82)) {
                         activeTab = tab
                     }
                 } label: {
@@ -227,9 +244,17 @@ struct ContentView: View {
                     }
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 7)
-                    .background(selected ? CSTheme.surfaceElevated : Color.clear)
-                    .cornerRadius(18)
+                    .background(
+                        ZStack {
+                            if selected {
+                                RoundedRectangle(cornerRadius: 18)
+                                    .fill(CSTheme.surfaceElevated)
+                                    .matchedGeometryEffect(id: "portraitTabPill", in: tabNamespace)
+                            }
+                        }
+                    )
                 }
+                .buttonStyle(ScalePressButtonStyle())
             }
         }
         .padding(.horizontal, 8)
