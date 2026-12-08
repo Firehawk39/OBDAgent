@@ -65,15 +65,6 @@ struct SettingsAndToolsView: View {
                         )
                     }
 
-                    NavigationLink(destination: CodingBackupsSettingsPage()) {
-                        CSSettingsRow(
-                            title: "Coding Backups & Restore",
-                            subtitle: "\(vm.codingBackups.count) saved ECU backups",
-                            systemImage: "externaldrive.badge.timemachine",
-                            tint: Color(red: 0.56, green: 0.14, blue: 0.67)
-                        )
-                    }
-
                     NavigationLink(destination: MCPBridgeView()) {
                         CSSettingsRow(
                             title: "Agent MCP Bridge",
@@ -417,79 +408,6 @@ private struct SafetyGuardSettingsPage: View {
         }
         .navigationTitle("ECU Safety Guard")
         .navigationBarTitleDisplayMode(.inline)
-    }
-}
-
-// MARK: - Sub-Page: Coding Backups & Restore
-
-private struct CodingBackupsSettingsPage: View {
-    @EnvironmentObject var vm: OBDViewModel
-    @State private var pendingRestore: CodingBackupRecord?
-    @State private var showRestoreAlert = false
-
-    var body: some View {
-        ZStack {
-            CSTheme.background.ignoresSafeArea()
-            ScrollView {
-                VStack(spacing: 10) {
-                    if vm.codingBackups.isEmpty {
-                        Text("Automatic backups are created before any coding/service write.")
-                            .font(.system(size: 13))
-                            .foregroundColor(CSTheme.textSecondary)
-                            .padding(24)
-                            .frame(maxWidth: .infinity)
-                            .csCard()
-                    } else {
-                        ForEach(vm.codingBackups) { rec in
-                            VStack(alignment: .leading, spacing: 4) {
-                                HStack {
-                                    Text(rec.routineName)
-                                        .font(.system(size: 14, weight: .semibold))
-                                        .foregroundColor(.white)
-                                    Spacer()
-                                    Text(rec.ecuHeader)
-                                        .font(.system(size: 11, design: .monospaced))
-                                        .foregroundColor(CSTheme.cyanAccent)
-                                }
-                                Text("Orig: \(rec.originalHex) -> New: \(rec.writtenHex)")
-                                    .font(.system(size: 11, design: .monospaced))
-                                    .foregroundColor(CSTheme.textSecondary)
-                                HStack {
-                                    Text(rec.timestamp, style: .date)
-                                        .font(.system(size: 11))
-                                        .foregroundColor(CSTheme.textSecondary)
-                                    Spacer()
-                                    Button("Restore Original") {
-                                        pendingRestore = rec
-                                        showRestoreAlert = true
-                                    }
-                                    .font(.system(size: 12, weight: .bold))
-                                    .foregroundColor(CSTheme.brandBlue)
-                                    .disabled(!vm.isConnected || vm.isExecutingService)
-                                }
-                            }
-                            .padding(12)
-                            .csCard(cornerRadius: 8)
-                        }
-                    }
-                }
-                .padding(12)
-            }
-        }
-        .navigationTitle("Coding Backups")
-        .navigationBarTitleDisplayMode(.inline)
-        .alert("Restore ECU Backup?", isPresented: $showRestoreAlert) {
-            Button("Restore", role: .destructive) {
-                if let rec = pendingRestore {
-                    vm.restoreCodingBackup(rec)
-                }
-            }
-            Button("Cancel", role: .cancel) {}
-        } message: {
-            if let rec = pendingRestore {
-                Text("Write original bytes (\(rec.originalHex)) back to ECU \(rec.ecuHeader) for \(rec.routineName)?")
-            }
-        }
     }
 }
 

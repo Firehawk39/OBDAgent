@@ -264,15 +264,6 @@ struct ContentView: View {
                 )
             }
 
-            NavigationLink(destination: EmissionTestsView()) {
-                CSHomeTile(
-                    title: "Emission tests",
-                    systemImage: "smoke",
-                    tint: CSTheme.iconBlue,
-                    compact: isLandscape
-                )
-            }
-
             NavigationLink(destination: Mode06View()) {
                 CSHomeTile(
                     title: "Mode 06",
@@ -307,15 +298,6 @@ struct ContentView: View {
                     systemImage: "waveform.path.ecg",
                     tint: vm.isRecordingCSV ? CSTheme.disconnectRed : CSTheme.iconBlue,
                     badge: vm.isRecordingCSV ? "REC" : nil,
-                    compact: isLandscape
-                )
-            }
-
-            NavigationLink(destination: ServiceView()) {
-                CSHomeTile(
-                    title: "Coding & Service",
-                    systemImage: "wrench.and.screwdriver",
-                    tint: CSTheme.iconBlue,
                     compact: isLandscape
                 )
             }
