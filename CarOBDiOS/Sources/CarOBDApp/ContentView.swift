@@ -3,371 +3,582 @@ import CarOBDCore
 
 struct ContentView: View {
     @EnvironmentObject var vm: OBDViewModel
-    @State private var wifiHost = "192.168.0.10"
-    @State private var wifiPort = "35000"
-    @State private var terminalInput = ""
-    @State private var pidSearch = ""
-    @State private var ecuFilter = "All"
-    @State private var diagSection = 0
+    @Environment(\.verticalSizeClass) private var verticalSizeClass
+    @State private var showConnectionSetup = false
+
+    private var isLandscape: Bool { verticalSizeClass == .compact }
+
+    private var gridColumns: [GridItem] {
+        Array(repeating: GridItem(.flexible(), spacing: isLandscape ? 8 : 10), count: isLandscape ? 4 : 2)
+    }
 
     var body: some View {
-        TabView {
-            connectTab
-                .tabItem { Label("Connect", systemImage: "antenna.radiowaves.left.and.right") }
-
-            DashboardView()
-                .tabItem { Label("Dashboard", systemImage: "gauge") }
-
-            customPidsTab
-                .tabItem { Label("i20 BC3", systemImage: "car.fill") }
-
-            dtcTab
-                .tabItem { Label("Diagnostics", systemImage: "exclamationmark.triangle") }
-
-            ServiceView()
-                .tabItem { Label("Service", systemImage: "wrench.and.screwdriver") }
-        }
-    }
-
-    private var connectTab: some View {
         NavigationView {
-            Form {
-                Section("Status") {
-                    Text(vm.statusText).font(.subheadline)
-                    Text("VIN: \(vm.vin)").font(.caption).foregroundColor(.secondary)
-                    NavigationLink("Settings, Units, 0–100 Timer & Backups") {
-                        SettingsAndToolsView()
+            ZStack(alignment: .bottom) {
+                CSTheme.background.ignoresSafeArea()
+
+                ScrollView {
+                    VStack(spacing: isLandscape ? 8 : 12) {
+                        connectionStatusPanel
+                        menuTileGrid
+                    }
+                    .padding(.horizontal, isLandscape ? 14 : 12)
+                    .padding(.top, isLandscape ? 6 : 10)
+                    .padding(.bottom, isLandscape ? 72 : 90)
+                }
+
+                bottomConnectBar
+            }
+            .navigationTitle("Car Scanner")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .navigationBarLeading) {
+                    if vm.isDashboardPolling && vm.lastPollCycleMs > 0 {
+                        Text("\(vm.lastPollCycleMs) ms")
+                            .font(.system(size: 11, weight: .bold, design: .monospaced))
+                            .foregroundColor(vm.lastPollCycleMs < 200 ? .green : CSTheme.warningAmber)
+                            .padding(.horizontal, 7)
+                            .padding(.vertical, 3)
+                            .background(CSTheme.surfaceElevated)
+                            .cornerRadius(6)
+                    } else if vm.isDemoMode && vm.isConnected {
+                        Text("DEMO")
+                            .font(.system(size: 10, weight: .bold))
+                            .foregroundColor(CSTheme.warningAmber)
+                            .padding(.horizontal, 7)
+                            .padding(.vertical, 3)
+                            .background(CSTheme.warningAmber.opacity(0.18))
+                            .cornerRadius(6)
                     }
                 }
-                Section("Adapters") {
-                    Button("Connect BLE ELM327") { vm.connectBLE() }
-                    HStack {
-                        TextField("Host", text: $wifiHost)
-                        TextField("Port", text: $wifiPort)
-                            .frame(width: 64)
+                ToolbarItem(placement: .navigationBarTrailing) {
+                    HStack(spacing: 14) {
+                        NavigationLink(destination: GarageView()) {
+                            Image(systemName: "car.fill")
+                                .foregroundColor(.white)
+                        }
+                        NavigationLink(destination: SettingsAndToolsView()) {
+                            Image(systemName: "gearshape.fill")
+                                .foregroundColor(.white)
+                        }
                     }
-                    Button("Connect Wi-Fi ELM327") {
-                        vm.connectWiFi(host: wifiHost, port: UInt16(wifiPort) ?? 35000)
-                    }
-                    Button("Connect Offline Mock") { vm.connectMock() }
-                    if vm.isConnected {
-                        Button("Disconnect", role: .destructive) { vm.disconnect() }
-                    }
-                }
-                Section("Agent MCP Bridge") {
-                    Toggle("Enable Local MCP Server", isOn: Binding(
-                        get: { vm.mcpEnabled },
-                        set: { vm.toggleMCPServer($0) }
-                    ))
-                    Text(vm.mcpEndpointText)
-                        .font(.system(.caption, design: .monospaced))
-                        .foregroundColor(.secondary)
                 }
             }
-            .navigationTitle("CarOBD")
+            .sheet(isPresented: $showConnectionSetup) {
+                AdapterQuickSheet()
+            }
         }
         .navigationViewStyle(.stack)
     }
 
-    private var pidsTab: some View {
-        NavigationView {
-            List {
-                Button("Start / Stop Live Polling") { vm.togglePolling() }
-                ForEach(PIDRegistry.standardPIDs) { pid in
-                    HStack {
-                        Text(pid.name).font(.subheadline).lineLimit(1)
+    // MARK: - Top Car Scanner ELM / ECU Status Panel
+
+    private var connectionStatusPanel: some View {
+        let battVal = vm.liveValues[0x42] ?? vm.customPIDs.first(where: { $0.name == "[ECM] Battery voltage" }).flatMap { vm.customValues[$0.id] }
+        let onlineECUs = vm.ecuProbeResults.filter { $0.responded }.count
+
+        return VStack(spacing: 0) {
+            if isLandscape {
+                HStack(spacing: 16) {
+                    statusLine(
+                        label: "ELM",
+                        value: vm.isConnected ? (vm.adapterInfo.isEmpty ? "Connected" : vm.adapterInfo) : (vm.isConnecting ? "Connecting..." : "Disconnected"),
+                        dotColor: vm.isConnected ? CSTheme.connectGreen : (vm.isConnecting ? CSTheme.warningAmber : CSTheme.disconnectRed)
+                    )
+                    statusLine(
+                        label: "ECU",
+                        value: vm.isConnected ? "\(onlineECUs) ECUs • \(vm.supportedStandardPIDs.count) PIDs" : "Disconnected",
+                        dotColor: vm.isConnected ? CSTheme.connectGreen : CSTheme.disconnectRed
+                    )
+                    Spacer()
+                    Text("i20 N Line (BC3 / iMT)")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundColor(CSTheme.textSecondary)
+                    Text(battVal != nil ? String(format: "%.2f V", battVal!) : "--.- V")
+                        .font(.system(size: 12, weight: .bold, design: .monospaced))
+                        .foregroundColor(battVal != nil ? .green : CSTheme.textSecondary)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 2)
+                        .background(Color.black.opacity(0.35))
+                        .cornerRadius(4)
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 7)
+                .background(
+                    LinearGradient(
+                        colors: [CSTheme.darkNavy, Color(red: 0.06, green: 0.13, blue: 0.25)],
+                        startPoint: .topLeading,
+                        endPoint: .bottomTrailing
+                    )
+                )
+            } else {
+                HStack {
+                    VStack(alignment: .leading, spacing: 5) {
+                        statusLine(
+                            label: "ELM connection",
+                            value: vm.isConnected ? "Connected (\(vm.adapterInfo.isEmpty ? vm.connectionType.rawValue : vm.adapterInfo))" : (vm.isConnecting ? "Connecting..." : "Disconnected"),
+                            dotColor: vm.isConnected ? CSTheme.connectGreen : (vm.isConnecting ? CSTheme.warningAmber : CSTheme.disconnectRed)
+                        )
+                        statusLine(
+                            label: "ECU connection",
+                            value: vm.isConnected
+                                ? (onlineECUs > 0 ? "Connected • \(onlineECUs) ECUs • \(vm.supportedStandardPIDs.count) PIDs" : "Connected (CAN 11-bit 500k)")
+                                : "Disconnected",
+                            dotColor: vm.isConnected ? CSTheme.connectGreen : CSTheme.disconnectRed
+                        )
+                    }
+
+                    Spacer()
+
+                    VStack(alignment: .trailing, spacing: 6) {
+                        HStack(spacing: 6) {
+                            Image(systemName: vm.connectionType == .ble ? "wave.3.right" : "wifi")
+                                .font(.system(size: 12, weight: .semibold))
+                                .foregroundColor(vm.isConnected ? CSTheme.connectGreen : CSTheme.textSecondary)
+                            Image(systemName: "location.fill")
+                                .font(.system(size: 12))
+                                .foregroundColor(vm.gpsEnabled ? CSTheme.iconBlue : CSTheme.textSecondary.opacity(0.45))
+                        }
+
+                        Text(battVal != nil ? String(format: "%.2f V", battVal!) : "--.- V")
+                            .font(.system(size: 13, weight: .bold, design: .monospaced))
+                            .foregroundColor(battVal != nil ? .green : CSTheme.textSecondary)
+                            .padding(.horizontal, 7)
+                            .padding(.vertical, 3)
+                            .background(Color.black.opacity(0.35))
+                            .cornerRadius(5)
+                    }
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 10)
+                .background(
+                    LinearGradient(
+                        colors: [CSTheme.darkNavy, Color(red: 0.06, green: 0.13, blue: 0.25)],
+                        startPoint: .topLeading,
+                        endPoint: .bottomTrailing
+                    )
+                )
+
+                Divider().background(CSTheme.brandBlue.opacity(0.4))
+
+                NavigationLink(destination: GarageView()) {
+                    HStack(spacing: 8) {
+                        Image(systemName: "car.side.fill")
+                            .font(.system(size: 12))
+                            .foregroundColor(CSTheme.iconBlue)
+                        Text("Profile:")
+                            .font(.system(size: 12))
+                            .foregroundColor(CSTheme.textSecondary)
+                        Text("Hyundai i20 N Line 1.0 T-GDI (BC3 / iMT)")
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundColor(.white)
+                            .lineLimit(1)
                         Spacer()
-                        if let v = vm.liveValues[pid.id] {
-                            Text(String(format: "%.1f %@", v, pid.unit))
-                                .font(.subheadline)
-                                .monospacedDigit()
-                        } else {
-                            Text("--").foregroundColor(.secondary)
+                        if vm.vin != "-" && !vm.vin.isEmpty {
+                            Text(vm.vin)
+                                .font(.system(size: 10, design: .monospaced))
+                                .foregroundColor(CSTheme.textSecondary)
+                                .lineLimit(1)
                         }
+                        Image(systemName: "chevron.right")
+                            .font(.system(size: 10, weight: .semibold))
+                            .foregroundColor(CSTheme.textSecondary)
                     }
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 8)
+                    .background(CSTheme.surface)
                 }
             }
-            .navigationTitle("Live Data")
         }
-        .navigationViewStyle(.stack)
+        .cornerRadius(10)
+        .overlay(
+            RoundedRectangle(cornerRadius: 10)
+                .stroke(CSTheme.brandBlue.opacity(0.55), lineWidth: 1)
+        )
     }
 
-    private var customPidsTab: some View {
-        let ecuCategories = ["All"] + Array(Set(vm.customPIDs.map(\.ecuCategory))).sorted()
-        let filtered = vm.customPIDs.filter { pid in
-            (ecuFilter == "All" || pid.ecuCategory == ecuFilter) &&
-            (pidSearch.isEmpty ||
-             pid.name.localizedCaseInsensitiveContains(pidSearch) ||
-             pid.command.localizedCaseInsensitiveContains(pidSearch))
+    private func statusLine(label: String, value: String, dotColor: Color) -> some View {
+        HStack(spacing: 7) {
+            Circle()
+                .fill(dotColor)
+                .frame(width: 8, height: 8)
+            Text("\(label):")
+                .font(.system(size: 12, weight: .medium))
+                .foregroundColor(CSTheme.textSecondary)
+            Text(value)
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundColor(.white)
+                .lineLimit(1)
         }
+    }
 
-        return NavigationView {
-            List {
-                Section {
-                    if !vm.availablePacks.isEmpty {
-                        Picker("Vehicle Pack", selection: Binding(
-                            get: { vm.selectedPack },
-                            set: { vm.selectPack($0) }
-                        )) {
-                            ForEach(vm.availablePacks, id: \.self) { pack in
-                                Text(pack).tag(pack)
-                            }
-                        }
-                    }
+    // MARK: - 16-Tile Car Scanner Home Grid (Uniform Car Scanner Blue Icons)
 
-                    Picker("ECU Filter", selection: $ecuFilter) {
-                        ForEach(ecuCategories, id: \.self) { cat in
-                            Text(cat).tag(cat)
-                        }
-                    }
-                    .pickerStyle(.menu)
-
-                    HStack {
-                        Button(vm.isPollingCustom ? "Stop Multi-ECU Poll" : "Poll All (\(filtered.count))") {
-                            vm.toggleCustomPolling(ecuFilter: ecuFilter)
-                        }
-                        .disabled(!vm.isConnected)
-                        Spacer()
-                        Button("Refresh Once") {
-                            vm.pollAllCustomPIDsOnce(ecuFilter: ecuFilter)
-                        }
-                        .disabled(!vm.isConnected)
-                    }
-                }
-
-                Section("\(ecuFilter) Telemetry (\(filtered.count) PIDs)") {
-                    ForEach(filtered) { pid in
-                        Button {
-                            vm.queryCustomPID(pid)
-                        } label: {
-                            HStack {
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text(pid.shortName ?? pid.name)
-                                        .font(.subheadline)
-                                        .foregroundColor(.primary)
-                                    Text("\(pid.effectiveHeader) • \(pid.command) • SBI:\(pid.sbi ?? 0)")
-                                        .font(.system(.caption2, design: .monospaced))
-                                        .foregroundColor(.secondary)
-                                }
-                                Spacer()
-                                if let v = vm.customValues[pid.id] {
-                                    Text(formatCustomPIDValue(v, pid: pid))
-                                        .font(.subheadline)
-                                        .monospacedDigit()
-                                } else {
-                                    Text("Tap").font(.caption).foregroundColor(.accentColor)
-                                }
-                            }
-                        }
-                    }
-                }
+    private var menuTileGrid: some View {
+        LazyVGrid(columns: gridColumns, spacing: isLandscape ? 8 : 10) {
+            NavigationLink(destination: DashboardView()) {
+                CSHomeTile(
+                    title: "Dashboard",
+                    systemImage: "speedometer",
+                    tint: CSTheme.iconBlue,
+                    badge: vm.isDashboardPolling ? "LIVE" : nil,
+                    compact: isLandscape
+                )
             }
-            .searchable(text: $pidSearch, prompt: "Filter i20 PIDs or UDS commands")
-            .navigationTitle("i20 BC3 Multi-ECU")
-        }
-        .navigationViewStyle(.stack)
-    }
 
-    private func formatCustomPIDValue(_ value: Double, pid: CustomPIDDefinition) -> String {
-        if pid.name.contains("Gear") && !pid.name.contains("Ratio") {
-            let gear = Int(value.rounded())
-            switch gear {
-            case -1: return "R (-1)"
-            case 0: return "N / P (0)"
-            default: return "G\(gear)"
+            NavigationLink(destination: LiveDataChartView()) {
+                CSHomeTile(
+                    title: "Live data",
+                    systemImage: "chart.xyaxis.line",
+                    tint: CSTheme.iconBlue,
+                    compact: isLandscape
+                )
+            }
+
+            NavigationLink(destination: AllSensorsView()) {
+                CSHomeTile(
+                    title: "All sensors",
+                    systemImage: "list.bullet.rectangle.portrait",
+                    tint: CSTheme.iconBlue,
+                    badge: "\(PIDRegistry.standardPIDs.count + vm.customPIDs.count)",
+                    compact: isLandscape
+                )
+            }
+
+            NavigationLink(destination: DTCView()) {
+                CSHomeTile(
+                    title: "Diagnostic trouble codes",
+                    systemImage: "exclamationmark.triangle",
+                    tint: vm.dtcs.isEmpty ? CSTheme.iconBlue : CSTheme.disconnectRed,
+                    badge: vm.dtcs.isEmpty ? nil : "\(vm.dtcs.count)",
+                    compact: isLandscape
+                )
+            }
+
+            NavigationLink(destination: FreezeFrameView()) {
+                CSHomeTile(
+                    title: "Freeze frame",
+                    systemImage: "snowflake",
+                    tint: CSTheme.iconBlue,
+                    compact: isLandscape
+                )
+            }
+
+            NavigationLink(destination: EmissionTestsView()) {
+                CSHomeTile(
+                    title: "Emission tests",
+                    systemImage: "smoke",
+                    tint: CSTheme.iconBlue,
+                    compact: isLandscape
+                )
+            }
+
+            NavigationLink(destination: Mode06View()) {
+                CSHomeTile(
+                    title: "Mode 06",
+                    systemImage: "checklist",
+                    tint: CSTheme.iconBlue,
+                    compact: isLandscape
+                )
+            }
+
+            NavigationLink(destination: StatisticsView()) {
+                CSHomeTile(
+                    title: "Statistics",
+                    systemImage: "fuelpump",
+                    tint: CSTheme.iconBlue,
+                    badge: vm.savedTrips.isEmpty ? nil : "\(vm.savedTrips.count)",
+                    compact: isLandscape
+                )
+            }
+
+            NavigationLink(destination: SpeedTestView()) {
+                CSHomeTile(
+                    title: "Acceleration tests",
+                    systemImage: "stopwatch",
+                    tint: CSTheme.iconBlue,
+                    compact: isLandscape
+                )
+            }
+
+            NavigationLink(destination: DataRecordingView()) {
+                CSHomeTile(
+                    title: "Data recording",
+                    systemImage: "waveform.path.ecg",
+                    tint: vm.isRecordingCSV ? CSTheme.disconnectRed : CSTheme.iconBlue,
+                    badge: vm.isRecordingCSV ? "REC" : nil,
+                    compact: isLandscape
+                )
+            }
+
+            NavigationLink(destination: ServiceView()) {
+                CSHomeTile(
+                    title: "Coding & Service",
+                    systemImage: "wrench.and.screwdriver",
+                    tint: CSTheme.iconBlue,
+                    compact: isLandscape
+                )
+            }
+
+            NavigationLink(destination: ECUInfoView()) {
+                CSHomeTile(
+                    title: "ECU identifiers",
+                    systemImage: "cpu",
+                    tint: CSTheme.iconBlue,
+                    compact: isLandscape
+                )
+            }
+
+            NavigationLink(destination: GarageView()) {
+                CSHomeTile(
+                    title: "My Garage",
+                    systemImage: "car.fill",
+                    tint: CSTheme.iconBlue,
+                    compact: isLandscape
+                )
+            }
+
+            NavigationLink(destination: TerminalView()) {
+                CSHomeTile(
+                    title: "Terminal",
+                    systemImage: "terminal",
+                    tint: CSTheme.iconBlue,
+                    compact: isLandscape
+                )
+            }
+
+            NavigationLink(destination: SettingsAndToolsView()) {
+                CSHomeTile(
+                    title: "Settings",
+                    systemImage: "gearshape.fill",
+                    tint: CSTheme.iconBlue,
+                    compact: isLandscape
+                )
+            }
+
+            NavigationLink(destination: MCPBridgeView()) {
+                CSHomeTile(
+                    title: "MCP Bridge",
+                    systemImage: "antenna.radiowaves.left.and.right",
+                    tint: vm.mcpEnabled ? CSTheme.connectGreen : CSTheme.iconBlue,
+                    badge: vm.mcpEnabled ? "ON" : nil,
+                    compact: isLandscape
+                )
             }
         }
-        return vm.formattedValue(value, unitCode: pid.units).text
     }
 
-    private var dtcTab: some View {
-        NavigationView {
-            VStack(spacing: 0) {
-                Picker("Section", selection: $diagSection) {
-                    Text("DTCs").tag(0)
-                    Text("Freeze").tag(1)
-                    Text("Mode 06").tag(2)
-                    Text("Readiness").tag(3)
-                    Text("AT").tag(4)
-                }
-                .pickerStyle(.segmented)
-                .padding(.horizontal)
-                .padding(.vertical, 8)
+    // MARK: - Sticky Bottom Connect / Disconnect Bar
 
-                if diagSection == 0 {
-                    List {
-                        HStack {
-                            Button("Scan All ECUs") { vm.readDTCs() }
-                                .disabled(!vm.isConnected)
-                            Spacer()
-                            Button("Clear All DTCs", role: .destructive) { vm.clearDTCs() }
-                                .disabled(!vm.isConnected)
-                        }
-                        if vm.ecuDTCs.isEmpty && vm.dtcs.isEmpty {
-                            Text("No trouble codes scanned yet.")
-                                .foregroundColor(.secondary)
-                        } else if !vm.ecuDTCs.isEmpty {
-                            ForEach(vm.ecuDTCs) { ecu in
-                                Section("\(ecu.header) • \(ecu.ecuName)") {
-                                    if ecu.dtcs.isEmpty {
-                                        Text("No faults stored")
-                                            .font(.caption)
-                                            .foregroundColor(.green)
-                                    } else {
-                                        ForEach(ecu.dtcs) { dtc in
-                                            VStack(alignment: .leading, spacing: 2) {
-                                                Text(dtc.code).font(.headline)
-                                                Text(dtc.description)
-                                                    .font(.caption)
-                                                    .foregroundColor(.secondary)
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        } else {
-                            ForEach(vm.dtcs) { dtc in
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text(dtc.code).font(.headline)
-                                    Text(dtc.description)
-                                        .font(.caption)
-                                        .foregroundColor(.secondary)
-                                }
-                            }
-                        }
-                    }
-                } else if diagSection == 1 {
-                    List {
-                        Button("Read Mode 02 Freeze Frame") { vm.readFreezeFrame() }
-                            .disabled(!vm.isConnected)
-                        if vm.freezeFrameValues.isEmpty {
-                            Text("No freeze frame snapshot loaded.")
-                                .foregroundColor(.secondary)
-                        } else {
-                            ForEach(vm.freezeFrameValues, id: \.pid.id) { item in
-                                HStack {
-                                    Text(item.pid.name)
-                                    Spacer()
-                                    Text(String(format: "%.2f %@", item.value, item.pid.unit))
-                                        .monospacedDigit()
-                                }
-                            }
-                        }
-                    }
-                } else if diagSection == 2 {
-                    List {
-                        Button("Read Mode 06 Monitors") { vm.readMode06() }
-                            .disabled(!vm.isConnected)
-                        if vm.mode06Tests.isEmpty {
-                            Text("No Mode 06 monitor results loaded.")
-                                .foregroundColor(.secondary)
-                        } else {
-                            ForEach(vm.mode06Tests) { item in
-                                HStack {
-                                    VStack(alignment: .leading) {
-                                        Text(item.label).font(.subheadline)
-                                        Text(String(format: "Val %.0f (Min %.0f - Max %.0f)", item.rawValue, item.minLimit, item.maxLimit))
-                                            .font(.caption2)
-                                            .foregroundColor(.secondary)
-                                    }
-                                    Spacer()
-                                    Text(item.passed ? "PASS" : "FAIL")
-                                        .font(.caption.bold())
-                                        .foregroundColor(item.passed ? .green : .red)
-                                }
-                            }
-                        }
-                    }
-                } else if diagSection == 3 {
-                    List {
-                        Section("Emission Readiness (Mode 01 PID 01)") {
-                            Button("Read Readiness Monitors") { vm.readReadiness() }
-                                .disabled(!vm.isConnected)
-                            if let report = vm.readinessReport {
-                                HStack {
-                                    Text("MIL (Check Engine)")
-                                    Spacer()
-                                    Text(report.milOn ? "ON (\(report.dtcCount) DTCs)" : "OFF (\(report.dtcCount) DTCs)")
-                                        .font(.caption.bold())
-                                        .foregroundColor(report.milOn ? .red : .green)
-                                }
-                                HStack {
-                                    Text("Ignition Type")
-                                    Spacer()
-                                    Text(report.isCompressionIgnition ? "Compression (Diesel)" : "Spark (Petrol)")
-                                        .font(.caption)
-                                        .foregroundColor(.secondary)
-                                }
-                                ForEach(report.monitors) { mon in
-                                    HStack {
-                                        Text(mon.name).font(.subheadline)
-                                        Spacer()
-                                        if !mon.supported {
-                                            Text("N/A").font(.caption).foregroundColor(.secondary)
-                                        } else {
-                                            Text(mon.ready ? "READY" : "NOT READY")
-                                                .font(.caption.bold())
-                                                .foregroundColor(mon.ready ? .green : .orange)
-                                        }
-                                    }
-                                }
-                            } else {
-                                Text("Tap Read Readiness Monitors to inspect emission status.")
-                                    .font(.caption)
-                                    .foregroundColor(.secondary)
-                            }
-                        }
+    private var bottomConnectBar: some View {
+        let btnH: CGFloat = isLandscape ? 38 : 46
+        return VStack(spacing: 0) {
+            Divider().background(CSTheme.border)
 
-                        Section("Vehicle Information (Mode 09)") {
-                            Button("Read Mode 09 Info") { vm.readMode09() }
-                                .disabled(!vm.isConnected)
-                            if let info = vm.mode09Info {
-                                HStack {
-                                    Text("VIN")
-                                    Spacer()
-                                    Text(info.vin).font(.system(.caption, design: .monospaced))
-                                }
-                                if !info.calibrationIDs.isEmpty {
-                                    VStack(alignment: .leading, spacing: 2) {
-                                        Text("Calibration ID").font(.caption).foregroundColor(.secondary)
-                                        Text(info.calibrationIDs.joined(separator: ", "))
-                                            .font(.system(.caption, design: .monospaced))
-                                    }
-                                }
-                                if !info.ecuNames.isEmpty {
-                                    VStack(alignment: .leading, spacing: 2) {
-                                        Text("ECU Name").font(.caption).foregroundColor(.secondary)
-                                        Text(info.ecuNames.joined(separator: ", "))
-                                            .font(.system(.caption, design: .monospaced))
-                                    }
-                                }
-                            }
+            HStack(spacing: 10) {
+                if !vm.isConnected && !vm.isConnecting {
+                    Button {
+                        showConnectionSetup = true
+                    } label: {
+                        HStack(spacing: 4) {
+                            Image(systemName: vm.connectionType == .ble ? "wave.3.right" : "wifi")
+                                .font(.system(size: 13, weight: .semibold))
+                            Text(vm.connectionType == .ble ? "BLE" : "Wi-Fi")
+                                .font(.system(size: 11, weight: .bold))
                         }
+                        .foregroundColor(.white)
+                        .frame(width: 68, height: btnH)
+                        .background(CSTheme.surfaceElevated)
+                        .cornerRadius(8)
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 8)
+                                .stroke(CSTheme.border, lineWidth: 1)
+                        )
+                    }
+
+                    Button {
+                        vm.connectSelectedAdapter()
+                    } label: {
+                        HStack(spacing: 8) {
+                            Image(systemName: "power")
+                                .font(.system(size: 15, weight: .bold))
+                            Text("CONNECT")
+                                .font(.system(size: 15, weight: .bold))
+                                .tracking(0.6)
+                        }
+                        .foregroundColor(.white)
+                        .frame(maxWidth: .infinity, minHeight: btnH)
+                        .background(CSTheme.brandBlue)
+                        .cornerRadius(8)
+                    }
+
+                    Button {
+                        vm.connectMock()
+                    } label: {
+                        Text("DEMO")
+                            .font(.system(size: 13, weight: .bold))
+                            .foregroundColor(CSTheme.iconBlue)
+                            .frame(width: 68, height: btnH)
+                            .background(CSTheme.brandBlue.opacity(0.14))
+                            .cornerRadius(8)
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 8)
+                                    .stroke(CSTheme.brandBlue.opacity(0.6), lineWidth: 1)
+                            )
+                    }
+                } else if vm.isConnecting {
+                    HStack(spacing: 10) {
+                        ProgressView()
+                            .progressViewStyle(CircularProgressViewStyle(tint: .white))
+                        Text(vm.statusText)
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundColor(.white)
+                            .lineLimit(1)
+                    }
+                    .frame(maxWidth: .infinity, minHeight: btnH)
+                    .background(CSTheme.brandBlue)
+                    .cornerRadius(8)
+
+                    Button {
+                        vm.disconnect()
+                    } label: {
+                        Text("CANCEL")
+                            .font(.system(size: 13, weight: .bold))
+                            .foregroundColor(.white)
+                            .frame(width: 74, height: btnH)
+                            .background(CSTheme.disconnectRed)
+                            .cornerRadius(8)
                     }
                 } else {
-                    terminalBody
-                }
-            }
-            .navigationTitle("Diagnostics")
-        }
-        .navigationViewStyle(.stack)
-    }
+                    Button {
+                        vm.toggleDashboardPolling()
+                    } label: {
+                        HStack(spacing: 6) {
+                            Image(systemName: vm.isDashboardPolling ? "stop.fill" : "play.fill")
+                            Text(vm.isDashboardPolling ? "STOP LIVE" : "START LIVE")
+                                .font(.system(size: 14, weight: .bold))
+                        }
+                        .foregroundColor(.white)
+                        .frame(width: 132, height: btnH)
+                        .background(vm.isDashboardPolling ? CSTheme.warningAmber.opacity(0.85) : CSTheme.connectGreen)
+                        .cornerRadius(8)
+                    }
 
-    private var terminalBody: some View {
-        VStack {
-            List(vm.terminalLog, id: \.self) { line in
-                Text(line).font(.system(.caption, design: .monospaced))
-            }
-            HStack {
-                TextField("ATZ / 010C / 2201A4", text: $terminalInput)
-                    .textFieldStyle(.roundedBorder)
-                Button("Send") {
-                    vm.sendTerminalCommand(terminalInput)
-                    terminalInput = ""
+                    Button {
+                        vm.disconnect()
+                    } label: {
+                        HStack(spacing: 8) {
+                            Image(systemName: "xmark.circle.fill")
+                            Text("DISCONNECT")
+                                .font(.system(size: 15, weight: .bold))
+                                .tracking(0.5)
+                        }
+                        .foregroundColor(.white)
+                        .frame(maxWidth: .infinity, minHeight: btnH)
+                        .background(CSTheme.disconnectRed)
+                        .cornerRadius(8)
+                    }
                 }
-                .disabled(!vm.isConnected)
             }
-            .padding()
+            .padding(.horizontal, 12)
+            .padding(.vertical, isLandscape ? 6 : 10)
+            .background(Color(red: 0.08, green: 0.10, blue: 0.15).opacity(0.98))
+        }
+    }
+}
+
+// MARK: - Quick Adapter Sheet (BLE / Wi-Fi)
+
+private struct AdapterQuickSheet: View {
+    @EnvironmentObject var vm: OBDViewModel
+    @Environment(\.dismiss) private var dismiss
+    @State private var hostInput: String = ""
+    @State private var portInput: String = ""
+
+    var body: some View {
+        NavigationView {
+            ZStack {
+                CSTheme.background.ignoresSafeArea()
+                VStack(spacing: 14) {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("CONNECTION TYPE")
+                            .font(.system(size: 11, weight: .bold))
+                            .foregroundColor(CSTheme.textSecondary)
+
+                        ForEach(AdapterConnectionType.allCases, id: \.self) { type in
+                            Button {
+                                vm.setConnectionType(type)
+                            } label: {
+                                HStack {
+                                    Image(systemName: type == .ble ? "wave.3.right" : "wifi")
+                                        .foregroundColor(CSTheme.iconBlue)
+                                    Text(type.rawValue)
+                                        .foregroundColor(.white)
+                                        .font(.system(size: 15, weight: .medium))
+                                    Spacer()
+                                    if vm.connectionType == type {
+                                        Image(systemName: "checkmark.circle.fill")
+                                            .foregroundColor(CSTheme.connectGreen)
+                                    }
+                                }
+                                .padding(12)
+                                .csCard(borderColor: vm.connectionType == type ? CSTheme.brandBlue : CSTheme.border)
+                            }
+                        }
+                    }
+
+                    if vm.connectionType == .wifi {
+                        VStack(alignment: .leading, spacing: 8) {
+                            Text("WI-FI ELM327 ENDPOINT")
+                                .font(.system(size: 11, weight: .bold))
+                                .foregroundColor(CSTheme.textSecondary)
+
+                            HStack(spacing: 10) {
+                                TextField("192.168.0.10", text: $hostInput)
+                                    .padding(10)
+                                    .background(CSTheme.surface)
+                                    .cornerRadius(8)
+                                    .foregroundColor(.white)
+                                    .keyboardType(.decimalPad)
+                                TextField("35000", text: $portInput)
+                                    .frame(width: 84)
+                                    .padding(10)
+                                    .background(CSTheme.surface)
+                                    .cornerRadius(8)
+                                    .foregroundColor(.white)
+                                    .keyboardType(.numberPad)
+                            }
+                        }
+                    }
+
+                    Spacer()
+
+                    Button {
+                        vm.saveWiFiEndpoint(host: hostInput, port: portInput)
+                        dismiss()
+                        vm.connectSelectedAdapter()
+                    } label: {
+                        Text("Save & Connect")
+                            .font(.system(size: 16, weight: .bold))
+                            .foregroundColor(.white)
+                            .frame(maxWidth: .infinity, minHeight: 48)
+                            .background(CSTheme.brandBlue)
+                            .cornerRadius(10)
+                    }
+                }
+                .padding()
+            }
+            .navigationTitle("Connection")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Close") { dismiss() }
+                }
+            }
+            .onAppear {
+                hostInput = vm.wifiHost
+                portInput = vm.wifiPort
+            }
         }
     }
 }

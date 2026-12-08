@@ -6,19 +6,42 @@ import CoreLocation
 struct CarOBDApp: App {
     @StateObject private var store = OBDViewModel()
 
+    init() {
+        let appearance = UINavigationBarAppearance()
+        appearance.configureWithOpaqueBackground()
+        appearance.backgroundColor = UIColor(red: 0.067, green: 0.086, blue: 0.122, alpha: 1.0)
+        appearance.titleTextAttributes = [.foregroundColor: UIColor.white]
+        appearance.largeTitleTextAttributes = [.foregroundColor: UIColor.white]
+        UINavigationBar.appearance().standardAppearance = appearance
+        UINavigationBar.appearance().scrollEdgeAppearance = appearance
+        UINavigationBar.appearance().compactAppearance = appearance
+        UINavigationBar.appearance().tintColor = UIColor(red: 0.0, green: 0.447, blue: 0.737, alpha: 1.0)
+    }
+
     var body: some Scene {
         WindowGroup {
             ContentView()
                 .environmentObject(store)
+                .preferredColorScheme(.dark)
         }
     }
+}
+
+enum AdapterConnectionType: String, CaseIterable {
+    case ble = "Bluetooth LE"
+    case wifi = "Wi-Fi"
 }
 
 @MainActor
 final class OBDViewModel: ObservableObject, MCPToolDelegate {
     @Published var isConnected = false
+    @Published var isConnecting = false
+    @Published var isDemoMode = false
     @Published var statusText = "Disconnected"
     @Published var adapterInfo = ""
+    @Published var connectionType: AdapterConnectionType = AdapterConnectionType(rawValue: UserDefaults.standard.string(forKey: "CarOBD.ConnType") ?? "") ?? .ble
+    @Published var wifiHost: String = UserDefaults.standard.string(forKey: "CarOBD.WifiHost") ?? "192.168.0.10"
+    @Published var wifiPort: String = UserDefaults.standard.string(forKey: "CarOBD.WifiPort") ?? "35000"
     @Published var liveValues: [UInt8: Double] = [:]
     @Published var customValues: [String: Double] = [:]
     @Published var dtcs: [DiagnosticTroubleCode] = []
@@ -55,9 +78,12 @@ final class OBDViewModel: ObservableObject, MCPToolDelegate {
     @Published var isDashboardPolling = false
     @Published var lastPollCycleMs = 0
     @Published var rpmHistory: [Double] = []
+    @Published var speedHistory: [Double] = []
     @Published var boostHistory: [Double] = []
-    @Published var clutch1History: [Double] = []
-    @Published var clutch2History: [Double] = []
+    @Published var coolantHistory: [Double] = []
+    @Published var oilTempHistory: [Double] = []
+    @Published var throttleHistory: [Double] = []
+    @Published var sensorHistories: [String: [Double]] = [:]
     @Published var calculatedSnapshot = CalculatedSensorSnapshot()
     @Published var importedLogs: [ImportedTelemetryLog] = []
     @Published var activeTrip = ActiveTripTracker()
@@ -140,15 +166,42 @@ final class OBDViewModel: ObservableObject, MCPToolDelegate {
         #endif
     }
 
-    func connectMock() { connect(using: MockTransport(), label: "Mock ELM327") }
+    func setConnectionType(_ type: AdapterConnectionType) {
+        connectionType = type
+        UserDefaults.standard.set(type.rawValue, forKey: "CarOBD.ConnType")
+    }
+
+    func saveWiFiEndpoint(host: String, port: String) {
+        wifiHost = host
+        wifiPort = port
+        UserDefaults.standard.set(host, forKey: "CarOBD.WifiHost")
+        UserDefaults.standard.set(port, forKey: "CarOBD.WifiPort")
+    }
+
+    func connectSelectedAdapter() {
+        switch connectionType {
+        case .ble:
+            connectBLE()
+        case .wifi:
+            connectWiFi(host: wifiHost, port: UInt16(wifiPort) ?? 35000)
+        }
+    }
+
+    func connectMock() {
+        isDemoMode = true
+        connect(using: MockTransport(), label: "Demo ELM327")
+    }
 
     func connectBLE() {
+        isDemoMode = false
         #if canImport(CoreBluetooth)
         connect(using: BLETransport(), label: "BLE Adapter")
         #endif
     }
 
     func connectWiFi(host: String = "192.168.0.10", port: UInt16 = 35000) {
+        isDemoMode = false
+        saveWiFiEndpoint(host: host, port: String(port))
         #if canImport(Network)
         if let transport = try? WiFiTransport(host: host, port: port) {
             connect(using: transport, label: "Wi-Fi \(host):\(port)")
@@ -157,21 +210,25 @@ final class OBDViewModel: ObservableObject, MCPToolDelegate {
     }
 
     private func connect(using transport: OBDTransport, label: String) {
-        statusText = "Connecting..."
+        isConnecting = true
+        statusText = "Connecting to ELM (\(label))..."
         let newSession = ELM327Session(transport: transport)
         self.session = newSession
         Task {
             do {
                 adapterInfo = try await newSession.initialize()
                 isConnected = true
-                statusText = "Connected (\(adapterInfo)) — Scanning sensors..."
+                statusText = "ELM Connected (\(adapterInfo)) • Scanning ECU..."
                 await fetchVIN()
                 supportedStandardPIDs = await newSession.scanSupportedMode01PIDs()
                 ecuProbeResults = await newSession.probeECUs()
                 let onlineECUs = ecuProbeResults.filter { $0.responded }.count
+                isConnecting = false
                 statusText = "Connected • \(supportedStandardPIDs.count) PIDs • \(onlineECUs) ECUs"
             } catch {
+                isConnecting = false
                 isConnected = false
+                isDemoMode = false
                 statusText = "Error: \(error.localizedDescription)"
             }
         }
@@ -186,11 +243,14 @@ final class OBDViewModel: ObservableObject, MCPToolDelegate {
         dashboardPollingTask = nil
         isPollingCustom = false
         isDashboardPolling = false
+        isConnecting = false
+        isDemoMode = false
         if isRecordingCSV { stopCSVRecording() }
         if activeTrip.isActive { finishAndSaveTrip() }
         Task {
             await session?.disconnect()
             isConnected = false
+            adapterInfo = ""
             statusText = "Disconnected"
         }
     }
@@ -271,18 +331,34 @@ final class OBDViewModel: ObservableObject, MCPToolDelegate {
                     )
                 }
 
-                if let rpm = liveValues[0x0C] { appendHistory(&rpmHistory, value: rpm) }
-                if let boostPid = customPIDs.first(where: { $0.name.contains("boost throttle valve - actual") }),
-                   let boost = customValues[boostPid.id] {
-                    appendHistory(&boostHistory, value: boost)
+                if let rpm = liveValues[0x0C] {
+                    appendHistory(&rpmHistory, value: rpm)
+                    appendSensorHistory(key: "STD_0C", value: rpm)
                 }
-                if let c1 = customPIDs.first(where: { $0.name.contains("Clutch #1 Temperature") }),
-                   let v1 = customValues[c1.id] {
-                    appendHistory(&clutch1History, value: v1)
+                appendHistory(&speedHistory, value: speedKmh)
+                appendSensorHistory(key: "STD_0D", value: speedKmh)
+                if let ect = liveValues[0x05] {
+                    appendHistory(&coolantHistory, value: ect)
+                    appendSensorHistory(key: "STD_05", value: ect)
                 }
-                if let c2 = customPIDs.first(where: { $0.name.contains("Clutch #2 Temperature") }),
-                   let v2 = customValues[c2.id] {
-                    appendHistory(&clutch2History, value: v2)
+                if let tps = liveValues[0x11] {
+                    appendHistory(&throttleHistory, value: tps)
+                    appendSensorHistory(key: "STD_11", value: tps)
+                }
+                if let boostPsi = calcSnap.valuesByName["Calculated boost (psi)"] {
+                    appendHistory(&boostHistory, value: boostPsi)
+                    appendSensorHistory(key: "CALC_BOOST", value: boostPsi)
+                }
+                if let oilPid = customPIDs.first(where: { $0.name.localizedCaseInsensitiveContains("Engine oil temperature") }),
+                   let oilVal = customValues[oilPid.id] {
+                    appendHistory(&oilTempHistory, value: oilVal)
+                    appendSensorHistory(key: "CUST_\(oilPid.id)", value: oilVal)
+                }
+                for (pidId, val) in liveValues {
+                    appendSensorHistory(key: "STD_\(String(format: "%02X", pidId))", value: val)
+                }
+                for (custId, val) in customValues {
+                    appendSensorHistory(key: "CUST_\(custId)", value: val)
                 }
 
                 if isRecordingCSV {
@@ -323,9 +399,18 @@ final class OBDViewModel: ObservableObject, MCPToolDelegate {
 
     private func appendHistory(_ arr: inout [Double], value: Double) {
         arr.append(value)
-        if arr.count > 40 {
-            arr.removeFirst(arr.count - 40)
+        if arr.count > 60 {
+            arr.removeFirst(arr.count - 60)
         }
+    }
+
+    private func appendSensorHistory(key: String, value: Double) {
+        var arr = sensorHistories[key] ?? []
+        arr.append(value)
+        if arr.count > 60 {
+            arr.removeFirst(arr.count - 60)
+        }
+        sensorHistories[key] = arr
     }
 
     var recordedRouteCoordinates: [CLLocationCoordinate2D] {

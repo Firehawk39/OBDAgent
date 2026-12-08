@@ -35,7 +35,7 @@ enum DashboardTheme: String, CaseIterable, Identifiable, Codable {
 
     var canvasBackground: Color {
         switch self {
-        case .classicSport: return Color(UIColor.systemGroupedBackground)
+        case .classicSport: return CSTheme.background
         case .hyundaiN: return Color(red: 0.06, green: 0.08, blue: 0.12)
         case .neonCyberpunk: return Color(red: 0.05, green: 0.03, blue: 0.11)
         case .analogRetro: return Color(red: 0.11, green: 0.09, blue: 0.07)
@@ -46,7 +46,7 @@ enum DashboardTheme: String, CaseIterable, Identifiable, Codable {
 
     var cardBackground: Color {
         switch self {
-        case .classicSport: return Color(UIColor.secondarySystemGroupedBackground)
+        case .classicSport: return CSTheme.surface
         case .hyundaiN: return Color(red: 0.11, green: 0.14, blue: 0.21)
         case .neonCyberpunk: return Color(red: 0.11, green: 0.07, blue: 0.20)
         case .analogRetro: return Color(red: 0.18, green: 0.15, blue: 0.11)
@@ -57,8 +57,8 @@ enum DashboardTheme: String, CaseIterable, Identifiable, Codable {
 
     var isDarkCanvas: Bool {
         switch self {
-        case .hyundaiN, .neonCyberpunk, .analogRetro, .greenEco: return true
-        case .classicSport, .minimalDigital: return false
+        case .classicSport, .hyundaiN, .neonCyberpunk, .analogRetro, .greenEco: return true
+        case .minimalDigital: return false
         }
     }
 }
@@ -219,18 +219,40 @@ struct FreeformDashboardCanvas: View {
                 Spacer()
 
                 if isEditing {
+                    Menu {
+                        Button("1 Big + 2 Small") {
+                            widgets = [
+                                DashboardCanvasWidget(id: "t_rpm", pidKey: "0C", isStandardPID: true, title: "Engine RPM", unitCode: nil, style: .circularGauge, size: .large, x: 186, y: 92, minValue: 0, maxValue: 7000),
+                                DashboardCanvasWidget(id: "t_spd", pidKey: "0D", isStandardPID: true, title: "Vehicle Speed", unitCode: 1, style: .circularGauge, size: .medium, x: 96, y: 248, minValue: 0, maxValue: 220),
+                                DashboardCanvasWidget(id: "t_ect", pidKey: "05", isStandardPID: true, title: "Coolant Temp", unitCode: 15, style: .circularGauge, size: .medium, x: 276, y: 248, minValue: 0, maxValue: 130)
+                            ]
+                            DashboardCanvasStore.saveWidgets(widgets)
+                        }
+                        Button("4x2 Digital Table") {
+                            widgets = [
+                                DashboardCanvasWidget(id: "t_rpm", pidKey: "0C", isStandardPID: true, title: "RPM", unitCode: nil, style: .digitalCard, size: .small, x: 96, y: 76, minValue: 0, maxValue: 7000),
+                                DashboardCanvasWidget(id: "t_spd", pidKey: "0D", isStandardPID: true, title: "Speed", unitCode: 1, style: .digitalCard, size: .small, x: 276, y: 76, minValue: 0, maxValue: 220),
+                                DashboardCanvasWidget(id: "t_ect", pidKey: "05", isStandardPID: true, title: "Coolant", unitCode: 15, style: .horizontalBar, size: .small, x: 96, y: 204, minValue: 0, maxValue: 130),
+                                DashboardCanvasWidget(id: "t_tps", pidKey: "11", isStandardPID: true, title: "Throttle", unitCode: nil, style: .horizontalBar, size: .small, x: 276, y: 204, minValue: 0, maxValue: 100),
+                                DashboardCanvasWidget(id: "t_bst", pidKey: "CALC_237", isStandardPID: false, title: "Boost", unitCode: nil, style: .digitalCard, size: .small, x: 96, y: 332, minValue: -15, maxValue: 26),
+                                DashboardCanvasWidget(id: "t_iat", pidKey: "0F", isStandardPID: true, title: "Intake Air", unitCode: 15, style: .digitalCard, size: .small, x: 276, y: 332, minValue: -10, maxValue: 90)
+                            ]
+                            DashboardCanvasStore.saveWidgets(widgets)
+                        }
+                        Button("Reset Default") {
+                            widgets = DashboardCanvasStore.defaultWidgets()
+                            DashboardCanvasStore.saveWidgets(widgets)
+                        }
+                    } label: {
+                        Label("Template", systemImage: "square.grid.2x2")
+                            .font(.caption.weight(.semibold))
+                    }
                     Button {
                         showAddWidget = true
                     } label: {
                         Label("Add", systemImage: "plus.circle.fill")
                             .font(.caption.weight(.semibold))
                     }
-                    Button("Reset") {
-                        widgets = DashboardCanvasStore.defaultWidgets()
-                        DashboardCanvasStore.saveWidgets(widgets)
-                    }
-                    .font(.caption)
-                    .foregroundColor(.orange)
                 }
 
                 Button(isEditing ? "Done" : "Edit Layout") {
@@ -281,7 +303,7 @@ struct FreeformDashboardCanvas: View {
                                     if let idx = widgets.firstIndex(where: { $0.id == widget.id }) {
                                         let snappedX = ((widgets[idx].x + value.translation.width) / 8.0).rounded() * 8.0
                                         let snappedY = ((widgets[idx].y + value.translation.height) / 8.0).rounded() * 8.0
-                                        widgets[idx].x = max(80, min(320, snappedX))
+                                        widgets[idx].x = max(80, min(760, snappedX))
                                         widgets[idx].y = max(60, min(620, snappedY))
                                         DashboardCanvasStore.saveWidgets(widgets)
                                     }

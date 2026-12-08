@@ -1,400 +1,452 @@
 import SwiftUI
-import CoreLocation
-import UniformTypeIdentifiers
 import CarOBDCore
+
+// MARK: - Car Scanner Settings Root Page (setv3-style Menu)
 
 struct SettingsAndToolsView: View {
     @EnvironmentObject var vm: OBDViewModel
-    @State private var showShareCSV = false
-    @State private var showRouteMap = false
-    @State private var shareURL: URL?
-    @State private var pendingRestore: CodingBackupRecord?
-    @State private var showRestoreAlert = false
-    @State private var showCSVImporter = false
-    @State private var showDashboardImporter = false
-    @State private var importStatusText: String?
-    @State private var selectedTrip: TripRecord?
 
     var body: some View {
-        Form {
-            Section("ECU & OBD Port Safety Guard") {
-                Toggle("Safe Read-Only Mode (Zero Risk)", isOn: Binding(
-                    get: { vm.settings.safeReadOnlyMode },
-                    set: { val in vm.updateSettings { $0.safeReadOnlyMode = val } }
-                ))
-                Text(vm.settings.safeReadOnlyMode
-                     ? "Active: All ECU writes, coding, actuators, and DTC clears are blocked. Read-only monitoring is 100% safe."
-                     : "Unlocked (Writes Armed): Motion (>1 km/h), low voltage (<11.8V), and flash/reset/EEPROM blocks remain enforced.")
-                    .font(.caption)
-                    .foregroundColor(vm.settings.safeReadOnlyMode ? .green : .orange)
-            }
+        ZStack {
+            CSTheme.background.ignoresSafeArea()
+            ScrollView {
+                VStack(spacing: 8) {
+                    NavigationLink(destination: ConnectionSettingsPage()) {
+                        CSSettingsRow(
+                            title: "Adapter OBDII ELM327",
+                            subtitle: "\(vm.connectionType.rawValue) • \(vm.settings.elmSpeedProfile.rawValue)",
+                            systemImage: "antenna.radiowaves.left.and.right",
+                            tint: CSTheme.brandBlue
+                        )
+                    }
 
-            Section("Vehicle Profile (Dedicated)") {
-                HStack {
-                    Text("Model").foregroundColor(.secondary)
-                    Spacer()
-                    Text("Hyundai i20 N Line 1.0 T-GDI (BC3/iMT)")
-                        .font(.caption.weight(.semibold))
-                        .multilineTextAlignment(.trailing)
+                    NavigationLink(destination: GarageView()) {
+                        CSSettingsRow(
+                            title: "Connection profile",
+                            subtitle: "Hyundai i20 N Line 1.0 T-GDI (BC3 / iMT)",
+                            systemImage: "car.side.fill",
+                            tint: CSTheme.cyanAccent
+                        )
+                    }
+
+                    NavigationLink(destination: UnitsSettingsPage()) {
+                        CSSettingsRow(
+                            title: "Units",
+                            subtitle: "\(vm.settings.temperatureUnit.rawValue), \(vm.settings.speedUnit.rawValue), \(vm.settings.pressureUnit.rawValue), \(vm.settings.fuelEconomyUnit.rawValue)",
+                            systemImage: "ruler",
+                            tint: CSTheme.warningAmber
+                        )
+                    }
+
+                    NavigationLink(destination: InterfaceSettingsPage()) {
+                        CSSettingsRow(
+                            title: "Dashboard & Interface",
+                            subtitle: "HUD mirror, polling rate (\(vm.settings.pollingIntervalMs) ms)",
+                            systemImage: "gauge",
+                            tint: CSTheme.indigoAccent
+                        )
+                    }
+
+                    NavigationLink(destination: FuelAndGPSSettingsPage()) {
+                        CSSettingsRow(
+                            title: "Fuel consumption & GPS",
+                            subtitle: vm.gpsEnabled ? "GPS + Background logging enabled" : "GPS tracking off",
+                            systemImage: "fuelpump.fill",
+                            tint: CSTheme.connectGreen
+                        )
+                    }
+
+                    NavigationLink(destination: SafetyGuardSettingsPage()) {
+                        CSSettingsRow(
+                            title: "ECU Safety Guard",
+                            subtitle: vm.settings.safeReadOnlyMode ? "Safe Read-Only Mode (Zero Risk)" : "Writes Armed (Motion & Voltage Guard)",
+                            systemImage: "lock.shield.fill",
+                            tint: vm.settings.safeReadOnlyMode ? CSTheme.connectGreen : CSTheme.warningAmber
+                        )
+                    }
+
+                    NavigationLink(destination: CodingBackupsSettingsPage()) {
+                        CSSettingsRow(
+                            title: "Coding Backups & Restore",
+                            subtitle: "\(vm.codingBackups.count) saved ECU backups",
+                            systemImage: "externaldrive.badge.timemachine",
+                            tint: Color(red: 0.56, green: 0.14, blue: 0.67)
+                        )
+                    }
+
+                    NavigationLink(destination: MCPBridgeView()) {
+                        CSSettingsRow(
+                            title: "Agent MCP Bridge",
+                            subtitle: vm.mcpEnabled ? vm.mcpEndpointText : "Off",
+                            systemImage: "network",
+                            tint: Color(red: 0.0, green: 0.78, blue: 0.33)
+                        )
+                    }
+
+                    NavigationLink(destination: AboutAppPage()) {
+                        CSSettingsRow(
+                            title: "Information",
+                            subtitle: "CarOBD / OBDAgent • iOS 15.0+",
+                            systemImage: "info.circle.fill",
+                            tint: CSTheme.textSecondary
+                        )
+                    }
                 }
-                HStack {
-                    Text("Custom / Standard PIDs").foregroundColor(.secondary)
-                    Spacer()
-                    Text("\(vm.customPIDs.count) i20 + \(vm.supportedStandardPIDs.isEmpty ? PIDRegistry.standardPIDs.count : vm.supportedStandardPIDs.count) OBD-II")
-                        .font(.caption)
-                }
-                Button("Probe All i20 ECUs & Supported PIDs") {
-                    vm.scanSupportedPIDsAndECUs()
-                }
-                .disabled(!vm.isConnected)
-                ForEach(vm.ecuProbeResults) { ecu in
-                    HStack {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("\(ecu.header) • \(ecu.ecuName)").font(.caption.weight(.medium))
-                            Text(ecu.summary).font(.caption2).foregroundColor(.secondary)
+                .padding(12)
+            }
+        }
+        .navigationTitle("Settings")
+        .navigationBarTitleDisplayMode(.inline)
+    }
+}
+
+// MARK: - Sub-Page: Connection & ELM327 Speed Boost
+
+private struct ConnectionSettingsPage: View {
+    @EnvironmentObject var vm: OBDViewModel
+    @State private var hostInput = ""
+    @State private var portInput = ""
+
+    var body: some View {
+        ZStack {
+            CSTheme.background.ignoresSafeArea()
+            ScrollView {
+                VStack(spacing: 12) {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("ADAPTER TYPE")
+                            .font(.system(size: 11, weight: .bold))
+                            .foregroundColor(CSTheme.textSecondary)
+
+                        Picker("Connection Type", selection: Binding(
+                            get: { vm.connectionType },
+                            set: { vm.setConnectionType($0) }
+                        )) {
+                            ForEach(AdapterConnectionType.allCases, id: \.self) { t in
+                                Text(t.rawValue).tag(t)
+                            }
                         }
-                        Spacer()
-                        Text(ecu.responded ? "ONLINE" : "OFFLINE")
-                            .font(.caption2.bold())
-                            .foregroundColor(ecu.responded ? .green : .secondary)
-                    }
-                }
-            }
+                        .pickerStyle(.segmented)
 
-            Section("Units & Calibration") {
-                Picker("Temperature", selection: Binding(
-                    get: { vm.settings.temperatureUnit },
-                    set: { val in vm.updateSettings { $0.temperatureUnit = val } }
-                )) {
-                    ForEach(TemperatureUnitPref.allCases, id: \.self) { Text($0.rawValue).tag($0) }
-                }
-
-                Picker("Speed & Distance", selection: Binding(
-                    get: { vm.settings.speedUnit },
-                    set: { val in vm.updateSettings { $0.speedUnit = val } }
-                )) {
-                    ForEach(SpeedUnitPref.allCases, id: \.self) { Text($0.rawValue).tag($0) }
-                }
-
-                Picker("Boost / Pressure", selection: Binding(
-                    get: { vm.settings.pressureUnit },
-                    set: { val in vm.updateSettings { $0.pressureUnit = val } }
-                )) {
-                    ForEach(PressureUnitPref.allCases, id: \.self) { Text($0.rawValue).tag($0) }
-                }
-
-                Picker("Fuel Economy", selection: Binding(
-                    get: { vm.settings.fuelEconomyUnit },
-                    set: { val in vm.updateSettings { $0.fuelEconomyUnit = val } }
-                )) {
-                    ForEach(FuelEconomyUnitPref.allCases, id: \.self) { Text($0.rawValue).tag($0) }
-                }
-
-                VStack(alignment: .leading) {
-                    HStack {
-                        Text("Speed Correction Factor")
-                        Spacer()
-                        Text(String(format: "%.2fx", vm.settings.speedCorrectionFactor))
-                            .monospacedDigit()
-                            .foregroundColor(.secondary)
-                    }
-                    Slider(
-                        value: Binding(
-                            get: { vm.settings.speedCorrectionFactor },
-                            set: { v in vm.updateSettings { $0.speedCorrectionFactor = v } }
-                        ),
-                        in: 0.85...1.15,
-                        step: 0.01
-                    )
-                }
-
-                Stepper(
-                    "Polling Interval: \(vm.settings.pollingIntervalMs) ms",
-                    value: Binding(
-                        get: { vm.settings.pollingIntervalMs },
-                        set: { v in vm.updateSettings { $0.pollingIntervalMs = v } }
-                    ),
-                    in: 50...1500,
-                    step: 50
-                )
-
-                Toggle("HUD Mirror Mode", isOn: Binding(
-                    get: { vm.settings.hudMirrored },
-                    set: { v in vm.updateSettings { $0.hudMirrored = v } }
-                ))
-            }
-
-            Section("ELM327 Speed Boost (Chinese Clone)") {
-                Picker("Adapter Timing", selection: Binding(
-                    get: { vm.settings.elmSpeedProfile },
-                    set: { val in vm.updateSettings { $0.elmSpeedProfile = val } }
-                )) {
-                    ForEach(ELMSpeedProfile.allCases, id: \.self) { p in
-                        Text(p.rawValue).tag(p)
-                    }
-                }
-                Toggle("Multi-PID CAN Batching (6-in-1)", isOn: Binding(
-                    get: { vm.settings.batchMode01 },
-                    set: { val in vm.updateSettings { $0.batchMode01 = val } }
-                ))
-                Toggle("Single-Frame Hint (01xx1)", isOn: Binding(
-                    get: { vm.settings.singleFrameHint },
-                    set: { val in vm.updateSettings { $0.singleFrameHint = val } }
-                ))
-                Toggle("Fast/Slow Tiered Polling", isOn: Binding(
-                    get: { vm.settings.fastSlowTiering },
-                    set: { val in vm.updateSettings { $0.fastSlowTiering = val } }
-                ))
-                if vm.lastPollCycleMs > 0 {
-                    HStack {
-                        Text("Last Poll Cycle").foregroundColor(.secondary)
-                        Spacer()
-                        Text("\(vm.lastPollCycleMs) ms")
-                            .font(.system(.caption, design: .monospaced))
-                    }
-                }
-            }
-
-            Section("0–100 km/h Acceleration Timer") {
-                HStack {
-                    Text("State").foregroundColor(.secondary)
-                    Spacer()
-                    Text(vm.accelTimer.state.rawValue).font(.caption.bold())
-                }
-                if let t60 = vm.accelTimer.time0To60 {
-                    HStack {
-                        Text("0–60 km/h").foregroundColor(.secondary)
-                        Spacer()
-                        Text(String(format: "%.2f s", t60)).monospacedDigit()
-                    }
-                }
-                if let t100 = vm.accelTimer.time0To100 {
-                    HStack {
-                        Text("0–100 km/h").foregroundColor(.secondary)
-                        Spacer()
-                        Text(String(format: "%.2f s", t100)).monospacedDigit().font(.headline)
-                    }
-                }
-                if let t60to100 = vm.accelTimer.time60To100 {
-                    HStack {
-                        Text("60–100 km/h").foregroundColor(.secondary)
-                        Spacer()
-                        Text(String(format: "%.2f s", t60to100)).monospacedDigit()
-                    }
-                }
-                HStack {
-                    Button("Arm Timer") { vm.accelTimer.arm() }
-                    Spacer()
-                    Button("Reset") { vm.accelTimer.reset() }
-                }
-            }
-
-            Section("Telemetry CSV & GPS/GPX Route") {
-                Toggle("Record GPS Coordinates & GPX", isOn: Binding(
-                    get: { vm.gpsEnabled },
-                    set: { vm.toggleGPS($0) }
-                ))
-                HStack {
-                    Button(vm.isRecordingCSV ? "Stop & Save Log" : "Start Recording Log") {
-                        if vm.isRecordingCSV {
-                            vm.stopCSVRecording()
-                        } else {
-                            vm.startCSVRecording()
+                        if vm.connectionType == .wifi {
+                            HStack(spacing: 8) {
+                                TextField("192.168.0.10", text: $hostInput)
+                                    .padding(10)
+                                    .background(Color.black.opacity(0.3))
+                                    .cornerRadius(8)
+                                    .foregroundColor(.white)
+                                TextField("35000", text: $portInput)
+                                    .frame(width: 84)
+                                    .padding(10)
+                                    .background(Color.black.opacity(0.3))
+                                    .cornerRadius(8)
+                                    .foregroundColor(.white)
+                                Button("Save") {
+                                    vm.saveWiFiEndpoint(host: hostInput, port: portInput)
+                                }
+                                .padding(.horizontal, 12)
+                                .padding(.vertical, 10)
+                                .background(CSTheme.brandBlue)
+                                .foregroundColor(.white)
+                                .cornerRadius(8)
+                            }
                         }
                     }
-                    Spacer()
-                    Text("\(vm.recordedSampleCount) samples")
-                        .font(.caption)
-                        .foregroundColor(.secondary)
-                }
-                if !vm.recordedRouteCoordinates.isEmpty {
-                    Button("View Recorded GPS Route (\(vm.recordedRouteCoordinates.count) pts)") {
-                        showRouteMap = true
+                    .padding(12)
+                    .csCard()
+
+                    VStack(alignment: .leading, spacing: 10) {
+                        Text("ELM327 SPEED OPTIMIZATION")
+                            .font(.system(size: 11, weight: .bold))
+                            .foregroundColor(CSTheme.textSecondary)
+
+                        Picker("Adapter Timing", selection: Binding(
+                            get: { vm.settings.elmSpeedProfile },
+                            set: { val in vm.updateSettings { $0.elmSpeedProfile = val } }
+                        )) {
+                            ForEach(ELMSpeedProfile.allCases, id: \.self) { p in
+                                Text(p.rawValue).tag(p)
+                            }
+                        }
+                        .pickerStyle(.menu)
+
+                        Toggle("Multi-PID CAN Batching (6-in-1)", isOn: Binding(
+                            get: { vm.settings.batchMode01 },
+                            set: { val in vm.updateSettings { $0.batchMode01 = val } }
+                        ))
+                        .foregroundColor(.white)
+
+                        Toggle("Single-Frame Hint (01xx1)", isOn: Binding(
+                            get: { vm.settings.singleFrameHint },
+                            set: { val in vm.updateSettings { $0.singleFrameHint = val } }
+                        ))
+                        .foregroundColor(.white)
+
+                        Toggle("Fast/Slow Tiered Polling", isOn: Binding(
+                            get: { vm.settings.fastSlowTiering },
+                            set: { val in vm.updateSettings { $0.fastSlowTiering = val } }
+                        ))
+                        .foregroundColor(.white)
                     }
+                    .padding(12)
+                    .csCard()
                 }
-                if let csvURL = vm.lastCSVURL {
-                    Button("Share CSV (\(csvURL.lastPathComponent))") {
-                        shareURL = csvURL
-                        showShareCSV = true
+                .padding(12)
+            }
+        }
+        .navigationTitle("Adapter OBDII ELM327")
+        .navigationBarTitleDisplayMode(.inline)
+        .onAppear {
+            hostInput = vm.wifiHost
+            portInput = vm.wifiPort
+        }
+    }
+}
+
+// MARK: - Sub-Page: Units & Calibration
+
+private struct UnitsSettingsPage: View {
+    @EnvironmentObject var vm: OBDViewModel
+
+    var body: some View {
+        ZStack {
+            CSTheme.background.ignoresSafeArea()
+            ScrollView {
+                VStack(spacing: 12) {
+                    unitCard("Temperature", selection: Binding(
+                        get: { vm.settings.temperatureUnit },
+                        set: { val in vm.updateSettings { $0.temperatureUnit = val } }
+                    ))
+                    unitCard("Speed & Distance", selection: Binding(
+                        get: { vm.settings.speedUnit },
+                        set: { val in vm.updateSettings { $0.speedUnit = val } }
+                    ))
+                    unitCard("Boost / Pressure", selection: Binding(
+                        get: { vm.settings.pressureUnit },
+                        set: { val in vm.updateSettings { $0.pressureUnit = val } }
+                    ))
+                    unitCard("Fuel Economy", selection: Binding(
+                        get: { vm.settings.fuelEconomyUnit },
+                        set: { val in vm.updateSettings { $0.fuelEconomyUnit = val } }
+                    ))
+
+                    VStack(alignment: .leading, spacing: 6) {
+                        HStack {
+                            Text("Speed Correction Factor")
+                                .foregroundColor(.white)
+                            Spacer()
+                            Text(String(format: "%.2fx", vm.settings.speedCorrectionFactor))
+                                .font(.system(size: 13, weight: .bold, design: .monospaced))
+                                .foregroundColor(CSTheme.cyanAccent)
+                        }
+                        Slider(
+                            value: Binding(
+                                get: { vm.settings.speedCorrectionFactor },
+                                set: { v in vm.updateSettings { $0.speedCorrectionFactor = v } }
+                            ),
+                            in: 0.85...1.15,
+                            step: 0.01
+                        )
                     }
+                    .padding(12)
+                    .csCard()
                 }
-                if let gpxURL = vm.lastGPXURL {
-                    Button("Share GPX (\(gpxURL.lastPathComponent))") {
-                        shareURL = gpxURL
-                        showShareCSV = true
-                    }
+                .padding(12)
+            }
+        }
+        .navigationTitle("Units")
+        .navigationBarTitleDisplayMode(.inline)
+    }
+
+    private func unitCard<T: Hashable & CaseIterable & RawRepresentable>(
+        _ title: String,
+        selection: Binding<T>
+    ) -> some View where T.RawValue == String, T.AllCases: RandomAccessCollection {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(title)
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundColor(CSTheme.textSecondary)
+            Picker(title, selection: selection) {
+                ForEach(T.allCases, id: \.self) { opt in
+                    Text(opt.rawValue).tag(opt)
                 }
             }
+            .pickerStyle(.segmented)
+        }
+        .padding(12)
+        .csCard()
+    }
+}
 
-            Section("Connected-Car Trips (Point A -> Point B)") {
-                Toggle("Enable iPhone GPS Tracking", isOn: Binding(
-                    get: { vm.gpsEnabled },
-                    set: { vm.toggleGPS($0) }
-                ))
-                Toggle("Keep Logging in Background (Google Maps)", isOn: Binding(
-                    get: { vm.settings.backgroundLoggingEnabled },
-                    set: { vm.toggleBackgroundLogging($0) }
-                ))
-                .disabled(!vm.gpsEnabled)
-                HStack {
-                    Button(vm.activeTrip.isActive ? "End & Save Trip" : "Start New Trip") {
-                        if vm.activeTrip.isActive {
-                            vm.finishAndSaveTrip()
-                        } else {
-                            vm.startTrip()
-                        }
+// MARK: - Sub-Page: Dashboard & Interface
+
+private struct InterfaceSettingsPage: View {
+    @EnvironmentObject var vm: OBDViewModel
+
+    var body: some View {
+        ZStack {
+            CSTheme.background.ignoresSafeArea()
+            ScrollView {
+                VStack(spacing: 12) {
+                    VStack(alignment: .leading, spacing: 10) {
+                        Toggle("HUD Mirror Mode", isOn: Binding(
+                            get: { vm.settings.hudMirrored },
+                            set: { v in vm.updateSettings { $0.hudMirrored = v } }
+                        ))
+                        .foregroundColor(.white)
+
+                        Stepper(
+                            "Polling Interval: \(vm.settings.pollingIntervalMs) ms",
+                            value: Binding(
+                                get: { vm.settings.pollingIntervalMs },
+                                set: { v in vm.updateSettings { $0.pollingIntervalMs = v } }
+                            ),
+                            in: 50...1500,
+                            step: 50
+                        )
+                        .foregroundColor(.white)
                     }
-                    Spacer()
-                    if vm.activeTrip.isActive {
-                        Text(String(format: "%.2f km • %d stops", vm.activeTrip.distanceKm, vm.activeTrip.stopsCount))
-                            .font(.caption)
-                            .foregroundColor(.green)
-                    }
+                    .padding(12)
+                    .csCard()
                 }
-                if vm.savedTrips.isEmpty {
-                    Text("Trips auto-start when polling begins and save Point A -> B stats, stops, idle time, km/L, and GPS route.")
-                        .font(.caption)
-                        .foregroundColor(.secondary)
-                } else {
-                    ForEach(vm.savedTrips) { trip in
-                        Button {
-                            selectedTrip = trip
-                        } label: {
+                .padding(12)
+            }
+        }
+        .navigationTitle("Dashboard & Interface")
+        .navigationBarTitleDisplayMode(.inline)
+    }
+}
+
+// MARK: - Sub-Page: Fuel & GPS
+
+private struct FuelAndGPSSettingsPage: View {
+    @EnvironmentObject var vm: OBDViewModel
+
+    var body: some View {
+        ZStack {
+            CSTheme.background.ignoresSafeArea()
+            ScrollView {
+                VStack(spacing: 12) {
+                    VStack(alignment: .leading, spacing: 10) {
+                        Toggle("Enable iPhone GPS Tracking", isOn: Binding(
+                            get: { vm.gpsEnabled },
+                            set: { vm.toggleGPS($0) }
+                        ))
+                        .foregroundColor(.white)
+
+                        Toggle("Keep Logging in Background", isOn: Binding(
+                            get: { vm.settings.backgroundLoggingEnabled },
+                            set: { vm.toggleBackgroundLogging($0) }
+                        ))
+                        .foregroundColor(.white)
+                        .disabled(!vm.gpsEnabled)
+
+                        Text("Engine displacement is configured to 0.998 L (Hyundai i20 N Line 1.0 T-GDI) for Speed-Density fuel calculation.")
+                            .font(.system(size: 12))
+                            .foregroundColor(CSTheme.textSecondary)
+                    }
+                    .padding(12)
+                    .csCard()
+                }
+                .padding(12)
+            }
+        }
+        .navigationTitle("Fuel consumption & GPS")
+        .navigationBarTitleDisplayMode(.inline)
+    }
+}
+
+// MARK: - Sub-Page: Safety Guard
+
+private struct SafetyGuardSettingsPage: View {
+    @EnvironmentObject var vm: OBDViewModel
+
+    var body: some View {
+        ZStack {
+            CSTheme.background.ignoresSafeArea()
+            ScrollView {
+                VStack(spacing: 12) {
+                    VStack(alignment: .leading, spacing: 10) {
+                        Toggle("Safe Read-Only Mode (Zero Risk)", isOn: Binding(
+                            get: { vm.settings.safeReadOnlyMode },
+                            set: { val in vm.updateSettings { $0.safeReadOnlyMode = val } }
+                        ))
+                        .foregroundColor(.white)
+
+                        Text(vm.settings.safeReadOnlyMode
+                             ? "Active: All ECU writes, coding, actuators, and DTC clears are blocked. Read-only monitoring is 100% safe."
+                             : "Unlocked (Writes Armed): Motion (>1 km/h), low voltage (<11.8V), and flash/reset/EEPROM blocks remain enforced.")
+                            .font(.system(size: 13))
+                            .foregroundColor(vm.settings.safeReadOnlyMode ? CSTheme.connectGreen : CSTheme.warningAmber)
+                    }
+                    .padding(12)
+                    .csCard()
+                }
+                .padding(12)
+            }
+        }
+        .navigationTitle("ECU Safety Guard")
+        .navigationBarTitleDisplayMode(.inline)
+    }
+}
+
+// MARK: - Sub-Page: Coding Backups & Restore
+
+private struct CodingBackupsSettingsPage: View {
+    @EnvironmentObject var vm: OBDViewModel
+    @State private var pendingRestore: CodingBackupRecord?
+    @State private var showRestoreAlert = false
+
+    var body: some View {
+        ZStack {
+            CSTheme.background.ignoresSafeArea()
+            ScrollView {
+                VStack(spacing: 10) {
+                    if vm.codingBackups.isEmpty {
+                        Text("Automatic backups are created before any coding/service write.")
+                            .font(.system(size: 13))
+                            .foregroundColor(CSTheme.textSecondary)
+                            .padding(24)
+                            .frame(maxWidth: .infinity)
+                            .csCard()
+                    } else {
+                        ForEach(vm.codingBackups) { rec in
                             VStack(alignment: .leading, spacing: 4) {
                                 HStack {
-                                    Text("\(trip.startPlace) -> \(trip.endPlace)")
-                                        .font(.subheadline.weight(.semibold))
-                                        .foregroundColor(.primary)
-                                        .lineLimit(1)
+                                    Text(rec.routineName)
+                                        .font(.system(size: 14, weight: .semibold))
+                                        .foregroundColor(.white)
                                     Spacer()
-                                    Text(String(format: "%.1f km", trip.distanceKm))
-                                        .font(.caption.bold())
-                                        .foregroundColor(.accentColor)
+                                    Text(rec.ecuHeader)
+                                        .font(.system(size: 11, design: .monospaced))
+                                        .foregroundColor(CSTheme.cyanAccent)
                                 }
-                                Text(String(format: "Max %.0f km/h • Avg %.0f km/h • %.1f km/L • %d stops", trip.maxSpeedKmh, trip.avgSpeedKmh, trip.avgKmPerLiter, trip.stopsCount))
-                                    .font(.caption2)
-                                    .foregroundColor(.secondary)
-                            }
-                        }
-                    }
-                }
-            }
-
-            Section("Telemetry & Layout Import (.csv / dashboard.json)") {
-                Button("Import Telemetry .csv Log") {
-                    showCSVImporter = true
-                }
-                Button("Import Dashboard dashboard.json") {
-                    showDashboardImporter = true
-                }
-                if let status = importStatusText {
-                    Text(status)
-                        .font(.caption)
-                        .foregroundColor(.secondary)
-                }
-                ForEach(vm.importedLogs) { log in
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(log.filename).font(.subheadline.weight(.medium))
-                        Text("\(log.samples.count) rows • \(log.columns.count) sensors • \(Int(log.durationSeconds))s")
-                            .font(.caption2)
-                            .foregroundColor(.secondary)
-                    }
-                }
-            }
-
-            Section("ECU Coding Backups (\(vm.codingBackups.count))") {
-                if vm.codingBackups.isEmpty {
-                    Text("Automatic backups are created before any coding/service write.")
-                        .font(.caption)
-                        .foregroundColor(.secondary)
-                } else {
-                    ForEach(vm.codingBackups) { rec in
-                        VStack(alignment: .leading, spacing: 4) {
-                            HStack {
-                                Text(rec.routineName).font(.subheadline.weight(.medium))
-                                Spacer()
-                                Text(rec.ecuHeader).font(.system(.caption2, design: .monospaced))
-                            }
-                            Text("Orig: \(rec.originalHex)  ->  New: \(rec.writtenHex)")
-                                .font(.system(.caption2, design: .monospaced))
-                                .foregroundColor(.secondary)
-                            HStack {
-                                Text(rec.timestamp, style: .date)
-                                    .font(.caption2)
-                                    .foregroundColor(.secondary)
-                                Spacer()
-                                Button("Restore Original") {
-                                    pendingRestore = rec
-                                    showRestoreAlert = true
+                                Text("Orig: \(rec.originalHex) -> New: \(rec.writtenHex)")
+                                    .font(.system(size: 11, design: .monospaced))
+                                    .foregroundColor(CSTheme.textSecondary)
+                                HStack {
+                                    Text(rec.timestamp, style: .date)
+                                        .font(.system(size: 11))
+                                        .foregroundColor(CSTheme.textSecondary)
+                                    Spacer()
+                                    Button("Restore Original") {
+                                        pendingRestore = rec
+                                        showRestoreAlert = true
+                                    }
+                                    .font(.system(size: 12, weight: .bold))
+                                    .foregroundColor(CSTheme.brandBlue)
+                                    .disabled(!vm.isConnected || vm.isExecutingService)
                                 }
-                                .font(.caption)
-                                .disabled(!vm.isConnected || vm.isExecutingService)
                             }
-                        }
-                        .padding(.vertical, 2)
-                    }
-                }
-            }
-        }
-        .navigationTitle("Settings & Tools")
-        .sheet(isPresented: $showShareCSV) {
-            if let url = shareURL {
-                ShareSheet(items: [url])
-            }
-        }
-        .sheet(isPresented: $showRouteMap) {
-            NavigationView {
-                RouteMapView(coordinates: vm.recordedRouteCoordinates)
-                    .navigationTitle("Recorded GPS Route")
-                    .navigationBarTitleDisplayMode(.inline)
-                    .toolbar {
-                        ToolbarItem(placement: .confirmationAction) {
-                            Button("Done") { showRouteMap = false }
+                            .padding(12)
+                            .csCard(cornerRadius: 8)
                         }
                     }
+                }
+                .padding(12)
             }
         }
-        .sheet(item: $selectedTrip) { trip in
-            NavigationView {
-                List {
-                    if !trip.routePoints.isEmpty {
-                        RouteMapView(
-                            coordinates: trip.routePoints.map { CLLocationCoordinate2D(latitude: $0.latitude, longitude: $0.longitude) },
-                            startTitle: "Point A: \(trip.startPlace)",
-                            endTitle: "Point B: \(trip.endPlace)"
-                        )
-                        .frame(height: 240)
-                        .listRowInsets(EdgeInsets())
-                    }
-                    Section("Route & Timing") {
-                        HStack { Text("From"); Spacer(); Text(trip.startPlace).foregroundColor(.secondary) }
-                        HStack { Text("To"); Spacer(); Text(trip.endPlace).foregroundColor(.secondary) }
-                        HStack { Text("Distance"); Spacer(); Text(String(format: "%.2f km", trip.distanceKm)) }
-                        HStack { Text("Driving / Idle"); Spacer(); Text("\(Int(trip.drivingSeconds / 60))m / \(Int(trip.idleSeconds / 60))m") }
-                        HStack { Text("Starts & Stops"); Spacer(); Text("\(trip.stopsCount) stops") }
-                    }
-                    Section("Speed & Economy") {
-                        HStack { Text("Max Speed"); Spacer(); Text(String(format: "%.1f km/h", trip.maxSpeedKmh)) }
-                        HStack { Text("Avg Speed"); Spacer(); Text(String(format: "%.1f km/h", trip.avgSpeedKmh)) }
-                        HStack { Text("Avg Economy"); Spacer(); Text(String(format: "%.2f km/L (%.1f L/100km)", trip.avgKmPerLiter, trip.avgLPer100Km)) }
-                        HStack { Text("Fuel Used"); Spacer(); Text(String(format: "%.2f L", trip.fuelUsedLiters)) }
-                    }
-                    Section("Engine & Driving Behavior") {
-                        HStack { Text("Max RPM / Boost"); Spacer(); Text(String(format: "%.0f rpm / %.1f psi", trip.maxRPM, trip.maxBoostPsi)) }
-                        HStack { Text("Max Coolant / Oil"); Spacer(); Text(String(format: "%.0f°C / %.0f°C", trip.maxCoolantC, trip.maxOilTempC)) }
-                        HStack { Text("Elevation Gain"); Spacer(); Text(String(format: "+%.0f m", trip.elevationGainMeters)) }
-                        HStack { Text("Rapid Accel / Harsh Brake"); Spacer(); Text("\(trip.rapidAccelCount) / \(trip.harshBrakingCount)") }
-                    }
-                }
-                .navigationTitle("Trip Summary")
-                .navigationBarTitleDisplayMode(.inline)
-                .toolbar {
-                    ToolbarItem(placement: .confirmationAction) {
-                        Button("Done") { selectedTrip = nil }
-                    }
-                }
-            }
-        }
+        .navigationTitle("Coding Backups")
+        .navigationBarTitleDisplayMode(.inline)
         .alert("Restore ECU Backup?", isPresented: $showRestoreAlert) {
             Button("Restore", role: .destructive) {
                 if let rec = pendingRestore {
@@ -407,39 +459,32 @@ struct SettingsAndToolsView: View {
                 Text("Write original bytes (\(rec.originalHex)) back to ECU \(rec.ecuHeader) for \(rec.routineName)?")
             }
         }
-        .fileImporter(
-            isPresented: $showCSVImporter,
-            allowedContentTypes: [.commaSeparatedText, .plainText],
-            allowsMultipleSelection: false
-        ) { result in
-            if case .success(let urls) = result, let url = urls.first {
-                if let log = vm.importTelemetryCSV(from: url) {
-                    importStatusText = "Imported \(log.filename): \(log.samples.count) rows, \(log.columns.count) sensors."
-                } else {
-                    importStatusText = "Failed to parse CSV file."
-                }
-            }
-        }
-        .fileImporter(
-            isPresented: $showDashboardImporter,
-            allowedContentTypes: [.json],
-            allowsMultipleSelection: false
-        ) { result in
-            if case .success(let urls) = result, let url = urls.first {
-                if let res = vm.importDashboardLayout(from: url) {
-                    importStatusText = "Imported \(res.widgetsCount) widgets across \(res.pagesCount) pages."
-                } else {
-                    importStatusText = "Failed to import dashboard.json."
-                }
-            }
-        }
     }
 }
 
-private struct ShareSheet: UIViewControllerRepresentable {
-    let items: [Any]
-    func makeUIViewController(context: Context) -> UIActivityViewController {
-        UIActivityViewController(activityItems: items, applicationActivities: nil)
+// MARK: - Sub-Page: Information
+
+private struct AboutAppPage: View {
+    var body: some View {
+        ZStack {
+            CSTheme.background.ignoresSafeArea()
+            VStack(spacing: 12) {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("Car Scanner Clone (OBDAgent)")
+                        .font(.system(size: 17, weight: .bold))
+                        .foregroundColor(.white)
+                    Text("Native SwiftUI iOS 15.0+ OBD-II telemetry, diagnostics, and coding client tailored for the 2022 Hyundai i20 N Line 1.0 T-GDI iMT (BC3).")
+                        .font(.system(size: 13))
+                        .foregroundColor(CSTheme.textSecondary)
+                }
+                .padding(14)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .csCard()
+                Spacer()
+            }
+            .padding(12)
+        }
+        .navigationTitle("Information")
+        .navigationBarTitleDisplayMode(.inline)
     }
-    func updateUIViewController(_ uiViewController: UIActivityViewController, context: Context) {}
 }
