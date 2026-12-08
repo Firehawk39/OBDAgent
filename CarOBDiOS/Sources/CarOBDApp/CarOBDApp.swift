@@ -60,6 +60,11 @@ final class OBDViewModel: ObservableObject, MCPToolDelegate {
             CSTheme.isLight = useLightTheme
         }
     }
+    @Published var accentIndex: Int = UserDefaults.standard.integer(forKey: "CarOBD.AccentIndex") {
+        didSet {
+            CSTheme.accentIndex = accentIndex
+        }
+    }
     @Published var liveValues: [UInt8: Double] = [:]
     @Published var customValues: [String: Double] = [:]
     @Published var dtcs: [DiagnosticTroubleCode] = []
@@ -106,6 +111,9 @@ final class OBDViewModel: ObservableObject, MCPToolDelegate {
     @Published var importedLogs: [ImportedTelemetryLog] = []
     @Published var activeTrip = ActiveTripTracker()
     @Published var savedTrips: [TripRecord] = TripLogbookStore.load()
+    @Published var fuelLogs: [FuelFillUpRecord] = FuelLogStore.load()
+    @Published var maintenanceItems: [MaintenanceItem] = MaintenanceStore.load()
+    @Published var manualOdometerKm: Double = UserDefaults.standard.double(forKey: "CarOBD.ManualOdometerKm")
 
     @Published var mcpEnabled = false
     @Published var mcpEndpointText = "Off"
@@ -124,6 +132,7 @@ final class OBDViewModel: ObservableObject, MCPToolDelegate {
 
     init() {
         CSTheme.isLight = useLightTheme
+        CSTheme.accentIndex = accentIndex
         availablePacks = CustomPIDLoader.availablePacks()
         serviceRoutines = HyundaiKiaServiceEngine.loadRoutines()
         actuators = VehicleCatalogLoader.loadActuators()
@@ -190,6 +199,12 @@ final class OBDViewModel: ObservableObject, MCPToolDelegate {
         CSTheme.isLight = light
         UserDefaults.standard.set(light, forKey: "CarOBD.LightTheme")
         CarOBDApp.applyNavBarAppearance(light: light)
+    }
+
+    func setAccentIndex(_ idx: Int) {
+        accentIndex = idx
+        CSTheme.accentIndex = idx
+        UserDefaults.standard.set(idx, forKey: "CarOBD.AccentIndex")
     }
 
     func selectBLEDevice(id: UUID?, name: String) {
@@ -362,6 +377,7 @@ final class OBDViewModel: ObservableObject, MCPToolDelegate {
                         latitude: gpsEnabled ? gpsManager.latestCoordinate?.latitude : nil,
                         longitude: gpsEnabled ? gpsManager.latestCoordinate?.longitude : nil,
                         altitudeMeters: gpsEnabled ? gpsManager.latestAltitudeMeters : nil,
+                        throttlePct: liveValues[0x11],
                         at: now
                     )
                 }
@@ -500,7 +516,8 @@ final class OBDViewModel: ObservableObject, MCPToolDelegate {
                                 maxCoolantC: r.maxCoolantC, maxOilTempC: r.maxOilTempC,
                                 elevationGainMeters: r.elevationGainMeters,
                                 harshBrakingCount: r.harshBrakingCount, rapidAccelCount: r.rapidAccelCount,
-                                routePoints: r.routePoints
+                                routePoints: r.routePoints,
+                                telemetryPoints: r.telemetryPoints
                             )
                             TripLogbookStore.save(updated)
                             savedTrips = updated
@@ -509,6 +526,53 @@ final class OBDViewModel: ObservableObject, MCPToolDelegate {
                 }
             }
         }
+    }
+
+    var effectiveOdometerKm: Double {
+        if let odoPid = customPIDs.first(where: { $0.name.localizedCaseInsensitiveContains("Odometer") }),
+           let val = customValues[odoPid.id], val > 0 {
+            return val
+        }
+        if let firstFuel = fuelLogs.first, firstFuel.odometerKm > 0 {
+            return max(manualOdometerKm, firstFuel.odometerKm)
+        }
+        return manualOdometerKm > 0 ? manualOdometerKm : 15000
+    }
+
+    func updateManualOdometer(_ km: Double) {
+        manualOdometerKm = km
+        UserDefaults.standard.set(km, forKey: "CarOBD.ManualOdometerKm")
+    }
+
+    func addFuelLog(_ record: FuelFillUpRecord) {
+        fuelLogs = FuelLogStore.append(record)
+        if record.odometerKm > manualOdometerKm {
+            updateManualOdometer(record.odometerKm)
+        }
+    }
+
+    func deleteFuelLog(id: UUID) {
+        fuelLogs = FuelLogStore.delete(id: id)
+    }
+
+    func addMaintenanceItem(_ item: MaintenanceItem) {
+        maintenanceItems.insert(item, at: 0)
+        MaintenanceStore.save(maintenanceItems)
+    }
+
+    func completeMaintenanceItem(id: UUID, odometerKm: Double, cost: Double = 0, notes: String = "") {
+        guard let idx = maintenanceItems.firstIndex(where: { $0.id == id }) else { return }
+        maintenanceItems[idx].isCompleted = true
+        maintenanceItems[idx].completedDate = Date()
+        maintenanceItems[idx].completedOdometerKm = odometerKm
+        maintenanceItems[idx].cost = cost
+        if !notes.isEmpty { maintenanceItems[idx].notes = notes }
+        MaintenanceStore.save(maintenanceItems)
+    }
+
+    func deleteMaintenanceItem(id: UUID) {
+        maintenanceItems.removeAll { $0.id == id }
+        MaintenanceStore.save(maintenanceItems)
     }
 
     func startCSVRecording() {

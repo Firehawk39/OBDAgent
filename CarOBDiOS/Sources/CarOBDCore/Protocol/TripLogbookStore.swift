@@ -22,6 +22,28 @@ public struct TripRoutePoint: Codable, Sendable, Equatable {
     }
 }
 
+public struct TripTelemetryPoint: Codable, Sendable, Equatable {
+    public let timeOffsetSec: Double
+    public let speedKmh: Double
+    public let rpm: Double
+    public let throttlePct: Double
+    public let coolantC: Double
+
+    public init(
+        timeOffsetSec: Double,
+        speedKmh: Double,
+        rpm: Double,
+        throttlePct: Double = 0,
+        coolantC: Double = 0
+    ) {
+        self.timeOffsetSec = timeOffsetSec
+        self.speedKmh = speedKmh
+        self.rpm = rpm
+        self.throttlePct = throttlePct
+        self.coolantC = coolantC
+    }
+}
+
 public struct TripRecord: Codable, Identifiable, Sendable, Equatable {
     public let id: UUID
     public let startTime: Date
@@ -44,6 +66,7 @@ public struct TripRecord: Codable, Identifiable, Sendable, Equatable {
     public let harshBrakingCount: Int
     public let rapidAccelCount: Int
     public let routePoints: [TripRoutePoint]
+    public let telemetryPoints: [TripTelemetryPoint]
 
     public init(
         id: UUID = UUID(),
@@ -66,7 +89,8 @@ public struct TripRecord: Codable, Identifiable, Sendable, Equatable {
         elevationGainMeters: Double,
         harshBrakingCount: Int,
         rapidAccelCount: Int,
-        routePoints: [TripRoutePoint]
+        routePoints: [TripRoutePoint],
+        telemetryPoints: [TripTelemetryPoint] = []
     ) {
         self.id = id
         self.startTime = startTime
@@ -89,6 +113,33 @@ public struct TripRecord: Codable, Identifiable, Sendable, Equatable {
         self.harshBrakingCount = harshBrakingCount
         self.rapidAccelCount = rapidAccelCount
         self.routePoints = routePoints
+        self.telemetryPoints = telemetryPoints
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(UUID.self, forKey: .id)
+        startTime = try c.decode(Date.self, forKey: .startTime)
+        endTime = try c.decode(Date.self, forKey: .endTime)
+        startPlace = try c.decode(String.self, forKey: .startPlace)
+        endPlace = try c.decode(String.self, forKey: .endPlace)
+        distanceKm = try c.decode(Double.self, forKey: .distanceKm)
+        maxSpeedKmh = try c.decode(Double.self, forKey: .maxSpeedKmh)
+        avgSpeedKmh = try c.decode(Double.self, forKey: .avgSpeedKmh)
+        drivingSeconds = try c.decode(TimeInterval.self, forKey: .drivingSeconds)
+        idleSeconds = try c.decode(TimeInterval.self, forKey: .idleSeconds)
+        stopsCount = try c.decode(Int.self, forKey: .stopsCount)
+        fuelUsedLiters = try c.decode(Double.self, forKey: .fuelUsedLiters)
+        fuelCost = try c.decode(Double.self, forKey: .fuelCost)
+        maxRPM = try c.decode(Double.self, forKey: .maxRPM)
+        maxBoostPsi = try c.decode(Double.self, forKey: .maxBoostPsi)
+        maxCoolantC = try c.decode(Double.self, forKey: .maxCoolantC)
+        maxOilTempC = try c.decode(Double.self, forKey: .maxOilTempC)
+        elevationGainMeters = try c.decode(Double.self, forKey: .elevationGainMeters)
+        harshBrakingCount = try c.decode(Int.self, forKey: .harshBrakingCount)
+        rapidAccelCount = try c.decode(Int.self, forKey: .rapidAccelCount)
+        routePoints = try c.decodeIfPresent([TripRoutePoint].self, forKey: .routePoints) ?? []
+        telemetryPoints = try c.decodeIfPresent([TripTelemetryPoint].self, forKey: .telemetryPoints) ?? []
     }
 
     public var durationSeconds: TimeInterval {
@@ -128,6 +179,7 @@ public struct ActiveTripTracker: Sendable {
     public private(set) var harshBrakingCount: Int = 0
     public private(set) var rapidAccelCount: Int = 0
     public private(set) var routePoints: [TripRoutePoint] = []
+    public private(set) var telemetryPoints: [TripTelemetryPoint] = []
 
     private var wasMoving: Bool = false
     private var stoppedSince: Date?
@@ -137,6 +189,7 @@ public struct ActiveTripTracker: Sendable {
     private var lastHarshEventTime: Date?
     private var lastRouteLat: Double?
     private var lastRouteLon: Double?
+    private var lastTelemetrySampleTime: Date?
 
     public init() {}
 
@@ -164,6 +217,7 @@ public struct ActiveTripTracker: Sendable {
         latitude: Double?,
         longitude: Double?,
         altitudeMeters: Double?,
+        throttlePct: Double? = nil,
         at timestamp: Date = Date()
     ) {
         guard isActive else { return }
@@ -247,6 +301,20 @@ public struct ActiveTripTracker: Sendable {
             }
         }
 
+        if let start = startTime {
+            let shouldSample = lastTelemetrySampleTime.map { timestamp.timeIntervalSince($0) >= 2.0 } ?? true
+            if shouldSample && telemetryPoints.count < 1800 {
+                telemetryPoints.append(TripTelemetryPoint(
+                    timeOffsetSec: max(0, timestamp.timeIntervalSince(start)),
+                    speedKmh: speed,
+                    rpm: rpm ?? 0,
+                    throttlePct: throttlePct ?? 0,
+                    coolantC: coolantC ?? 0
+                ))
+                lastTelemetrySampleTime = timestamp
+            }
+        }
+
         lastSpeedKmh = speed
         lastUpdate = timestamp
     }
@@ -282,7 +350,8 @@ public struct ActiveTripTracker: Sendable {
             elevationGainMeters: elevationGainMeters,
             harshBrakingCount: harshBrakingCount,
             rapidAccelCount: rapidAccelCount,
-            routePoints: routePoints
+            routePoints: routePoints,
+            telemetryPoints: telemetryPoints
         )
     }
 }

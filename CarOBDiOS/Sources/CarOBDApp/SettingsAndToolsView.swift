@@ -310,6 +310,34 @@ private struct InterfaceSettingsPage: View {
                         ))
                         .foregroundColor(CSTheme.textPrimary)
 
+                        VStack(alignment: .leading, spacing: 8) {
+                            Text("Gauge Accent Color")
+                                .font(.system(size: 13, weight: .semibold))
+                                .foregroundColor(CSTheme.textSecondary)
+                            ScrollView(.horizontal, showsIndicators: false) {
+                                HStack(spacing: 10) {
+                                    ForEach(AccentColorPreset.allCases) { preset in
+                                        Button {
+                                            vm.setAccentIndex(preset.rawValue)
+                                        } label: {
+                                            VStack(spacing: 4) {
+                                                Circle()
+                                                    .fill(preset.color)
+                                                    .frame(width: 28, height: 28)
+                                                    .overlay(
+                                                        Circle()
+                                                            .stroke(vm.accentIndex == preset.rawValue ? CSTheme.textPrimary : Color.clear, lineWidth: 2)
+                                                    )
+                                                Text(preset.name)
+                                                    .font(.system(size: 10, weight: vm.accentIndex == preset.rawValue ? .bold : .regular))
+                                                    .foregroundColor(CSTheme.textSecondary)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
                         Toggle("HUD Mirror Mode", isOn: Binding(
                             get: { vm.settings.hudMirrored },
                             set: { v in vm.updateSettings { $0.hudMirrored = v } }

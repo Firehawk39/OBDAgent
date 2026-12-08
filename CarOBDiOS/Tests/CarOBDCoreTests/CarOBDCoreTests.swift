@@ -431,5 +431,22 @@ final class CarOBDCoreTests: XCTestCase {
         XCTAssertEqual(rec.elevationGainMeters, 12.0, accuracy: 0.1)
         XCTAssertGreaterThan(rec.avgKmPerLiter, 1.0)
         XCTAssertEqual(rec.routePoints.count, 2)
+        XCTAssertGreaterThanOrEqual(rec.telemetryPoints.count, 2)
+    }
+
+    func testFuelLogStoreAndMaintenanceStore() {
+        let fuelRecords = [
+            FuelFillUpRecord(odometerKm: 10000, liters: 35.0, pricePerLiter: 100.0),
+            FuelFillUpRecord(odometerKm: 10510, liters: 30.0, pricePerLiter: 102.0)
+        ]
+        let stats = FuelLogStore.computeStats(for: fuelRecords)
+        XCTAssertEqual(stats.totalDistanceKm, 510.0, accuracy: 0.1)
+        XCTAssertEqual(stats.avgKmPerLiter, 17.0, accuracy: 0.1)
+        XCTAssertEqual(stats.costPerKm, 6.0, accuracy: 0.05)
+
+        let item = MaintenanceItem(title: "Oil Change", intervalKm: 10000, lastDoneOdometerKm: 10000)
+        XCTAssertEqual(item.remainingKm(currentOdometerKm: 16500), 3500, accuracy: 0.1)
+        XCTAssertFalse(item.isOverdue(currentOdometerKm: 16500))
+        XCTAssertTrue(item.isOverdue(currentOdometerKm: 20500))
     }
 }

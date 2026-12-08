@@ -1,459 +1,249 @@
 import SwiftUI
 import CarOBDCore
 
+enum AppTab: String, CaseIterable {
+    case live = "Live"
+    case trip = "Trip"
+    case fuel = "Fuel"
+    case care = "Care"
+    case vehicle = "Vehicle"
+
+    var icon: String {
+        switch self {
+        case .live: return "gauge"
+        case .trip: return "map.fill"
+        case .fuel: return "fuelpump.fill"
+        case .care: return "wrench.and.screwdriver.fill"
+        case .vehicle: return "car.fill"
+        }
+    }
+}
+
 struct ContentView: View {
     @EnvironmentObject var vm: OBDViewModel
     @Environment(\.verticalSizeClass) private var verticalSizeClass
-    @State private var showConnectionSetup = false
+    @State private var activeTab: AppTab = .live
+    @State private var hideLandscapeChrome = false
+    @State private var showConnectionSheet = false
 
     private var isLandscape: Bool { verticalSizeClass == .compact }
 
-    private var gridColumns: [GridItem] {
-        Array(repeating: GridItem(.flexible(), spacing: isLandscape ? 8 : 10), count: isLandscape ? 4 : 2)
-    }
-
     var body: some View {
-        NavigationView {
-            ZStack(alignment: .bottom) {
-                CSTheme.background.ignoresSafeArea()
+        ZStack {
+            CSTheme.background.ignoresSafeArea()
 
-                ScrollView {
-                    VStack(spacing: isLandscape ? 8 : 12) {
-                        connectionStatusPanel
-                        menuTileGrid
-                    }
-                    .padding(.horizontal, isLandscape ? 14 : 12)
-                    .padding(.top, isLandscape ? 6 : 10)
-                    .padding(.bottom, isLandscape ? 72 : 90)
+            VStack(spacing: 0) {
+                if !isLandscape || !hideLandscapeChrome {
+                    veloraTopHeader
                 }
 
-                bottomConnectBar
-            }
-            .navigationTitle("OBDAgent")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .navigationBarLeading) {
-                    if vm.isDashboardPolling && vm.lastPollCycleMs > 0 {
-                        Text("\(vm.lastPollCycleMs) ms")
-                            .font(.system(size: 11, weight: .bold, design: .monospaced))
-                            .foregroundColor(vm.lastPollCycleMs < 200 ? .green : CSTheme.warningAmber)
-                            .padding(.horizontal, 7)
-                            .padding(.vertical, 3)
-                            .background(CSTheme.surfaceElevated)
-                            .cornerRadius(6)
-                    } else if vm.isDemoMode && vm.isConnected {
-                        Text("DEMO")
-                            .font(.system(size: 10, weight: .bold))
-                            .foregroundColor(CSTheme.warningAmber)
-                            .padding(.horizontal, 7)
-                            .padding(.vertical, 3)
-                            .background(CSTheme.warningAmber.opacity(0.18))
-                            .cornerRadius(6)
-                    }
-                }
-                ToolbarItem(placement: .navigationBarTrailing) {
-                    HStack(spacing: 14) {
-                        NavigationLink(destination: GarageView()) {
-                            Image(systemName: "car.fill")
-                                .foregroundColor(.white)
+                Group {
+                    switch activeTab {
+                    case .live:
+                        DashboardView(onToggleFullscreen: {
+                            if isLandscape {
+                                withAnimation(.easeInOut(duration: 0.2)) {
+                                    hideLandscapeChrome.toggle()
+                                }
+                            }
+                        })
+                    case .trip:
+                        NavigationView {
+                            TripsTabView()
                         }
-                        NavigationLink(destination: SettingsAndToolsView()) {
-                            Image(systemName: "gearshape.fill")
-                                .foregroundColor(.white)
+                        .navigationViewStyle(.stack)
+                    case .fuel:
+                        NavigationView {
+                            FuelTabView()
                         }
+                        .navigationViewStyle(.stack)
+                    case .care:
+                        NavigationView {
+                            CareTabView()
+                        }
+                        .navigationViewStyle(.stack)
+                    case .vehicle:
+                        NavigationView {
+                            VehicleTabView(showConnectionSheet: $showConnectionSheet)
+                        }
+                        .navigationViewStyle(.stack)
                     }
                 }
-            }
-            .sheet(isPresented: $showConnectionSetup) {
-                AdapterQuickSheet()
-            }
-        }
-        .navigationViewStyle(.stack)
-    }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
 
-    // MARK: - Top ELM / ECU Status Panel
-
-    private var connectionStatusPanel: some View {
-        let battVal = vm.liveValues[0x42] ?? vm.customPIDs.first(where: { $0.name == "[ECM] Battery voltage" }).flatMap { vm.customValues[$0.id] }
-        let onlineECUs = vm.ecuProbeResults.filter { $0.responded }.count
-
-        return VStack(spacing: 0) {
-            if isLandscape {
-                HStack(spacing: 16) {
-                    statusLine(
-                        label: "ELM",
-                        value: vm.isConnected ? (vm.adapterInfo.isEmpty ? "Connected" : vm.adapterInfo) : (vm.isConnecting ? "Connecting..." : "Disconnected"),
-                        dotColor: vm.isConnected ? CSTheme.connectGreen : (vm.isConnecting ? CSTheme.warningAmber : CSTheme.disconnectRed)
-                    )
-                    statusLine(
-                        label: "ECU",
-                        value: vm.isConnected ? "\(onlineECUs) ECUs • \(vm.supportedStandardPIDs.count) PIDs" : "Disconnected",
-                        dotColor: vm.isConnected ? CSTheme.connectGreen : CSTheme.disconnectRed
-                    )
-                    Spacer()
-                    Text("i20 N Line (BC3 / iMT)")
-                        .font(.system(size: 11, weight: .semibold))
-                        .foregroundColor(CSTheme.textSecondary)
-                    Text(battVal != nil ? String(format: "%.2f V", battVal!) : "--.- V")
-                        .font(.system(size: 12, weight: .bold, design: .monospaced))
-                        .foregroundColor(battVal != nil ? .green : CSTheme.textSecondary)
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 2)
-                        .background(Color.black.opacity(0.35))
-                        .cornerRadius(4)
-                }
-                .padding(.horizontal, 12)
-                .padding(.vertical, 7)
-                .background(
-                    LinearGradient(
-                        colors: [CSTheme.darkNavy, Color(red: 0.06, green: 0.13, blue: 0.25)],
-                        startPoint: .topLeading,
-                        endPoint: .bottomTrailing
-                    )
-                )
-            } else {
-                HStack {
-                    VStack(alignment: .leading, spacing: 5) {
-                        statusLine(
-                            label: "ELM connection",
-                            value: vm.isConnected ? "Connected (\(vm.adapterInfo.isEmpty ? vm.connectionType.rawValue : vm.adapterInfo))" : (vm.isConnecting ? "Connecting..." : "Disconnected"),
-                            dotColor: vm.isConnected ? CSTheme.connectGreen : (vm.isConnecting ? CSTheme.warningAmber : CSTheme.disconnectRed)
-                        )
-                        statusLine(
-                            label: "ECU connection",
-                            value: vm.isConnected
-                                ? (onlineECUs > 0 ? "Connected • \(onlineECUs) ECUs • \(vm.supportedStandardPIDs.count) PIDs" : "Connected (CAN 11-bit 500k)")
-                                : "Disconnected",
-                            dotColor: vm.isConnected ? CSTheme.connectGreen : CSTheme.disconnectRed
-                        )
-                    }
-
-                    Spacer()
-
-                    VStack(alignment: .trailing, spacing: 6) {
-                        HStack(spacing: 6) {
-                            Image(systemName: vm.connectionType == .ble ? "wave.3.right" : "wifi")
-                                .font(.system(size: 12, weight: .semibold))
-                                .foregroundColor(vm.isConnected ? CSTheme.connectGreen : CSTheme.textSecondary)
-                            Image(systemName: "location.fill")
-                                .font(.system(size: 12))
-                                .foregroundColor(vm.gpsEnabled ? CSTheme.iconBlue : CSTheme.textSecondary.opacity(0.45))
-                        }
-
-                        Text(battVal != nil ? String(format: "%.2f V", battVal!) : "--.- V")
-                            .font(.system(size: 13, weight: .bold, design: .monospaced))
-                            .foregroundColor(battVal != nil ? .green : CSTheme.textSecondary)
-                            .padding(.horizontal, 7)
-                            .padding(.vertical, 3)
-                            .background(Color.black.opacity(0.35))
-                            .cornerRadius(5)
-                    }
-                }
-                .padding(.horizontal, 12)
-                .padding(.vertical, 10)
-                .background(
-                    LinearGradient(
-                        colors: [CSTheme.darkNavy, Color(red: 0.06, green: 0.13, blue: 0.25)],
-                        startPoint: .topLeading,
-                        endPoint: .bottomTrailing
-                    )
-                )
-
-                Divider().background(CSTheme.brandBlue.opacity(0.4))
-
-                NavigationLink(destination: GarageView()) {
-                    HStack(spacing: 8) {
-                        Image(systemName: "car.side.fill")
-                            .font(.system(size: 12))
-                            .foregroundColor(CSTheme.iconBlue)
-                        Text("Profile:")
-                            .font(.system(size: 12))
-                            .foregroundColor(CSTheme.textSecondary)
-                        Text("Hyundai i20 N Line 1.0 T-GDI (BC3 / iMT)")
-                            .font(.system(size: 12, weight: .semibold))
-                            .foregroundColor(CSTheme.textPrimary)
-                            .lineLimit(1)
-                        Spacer()
-                        if vm.vin != "-" && !vm.vin.isEmpty {
-                            Text(vm.vin)
-                                .font(.system(size: 10, design: .monospaced))
-                                .foregroundColor(CSTheme.textSecondary)
-                                .lineLimit(1)
-                        }
-                        Image(systemName: "chevron.right")
-                            .font(.system(size: 10, weight: .semibold))
-                            .foregroundColor(CSTheme.textSecondary)
-                    }
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 8)
-                    .background(CSTheme.surface)
+                if !isLandscape {
+                    portraitBottomBar
                 }
             }
         }
-        .cornerRadius(10)
-        .overlay(
-            RoundedRectangle(cornerRadius: 10)
-                .stroke(CSTheme.brandBlue.opacity(0.55), lineWidth: 1)
-        )
-    }
-
-    private func statusLine(label: String, value: String, dotColor: Color) -> some View {
-        HStack(spacing: 7) {
-            Circle()
-                .fill(dotColor)
-                .frame(width: 8, height: 8)
-            Text("\(label):")
-                .font(.system(size: 12, weight: .medium))
-                .foregroundColor(CSTheme.textSecondary)
-            Text(value)
-                .font(.system(size: 12, weight: .semibold))
-                .foregroundColor(.white)
-                .lineLimit(1)
+        .statusBar(hidden: isLandscape)
+        .sheet(isPresented: $showConnectionSheet) {
+            AdapterQuickSheet()
         }
-    }
-
-    // MARK: - Feature Home Grid
-
-    private var menuTileGrid: some View {
-        LazyVGrid(columns: gridColumns, spacing: isLandscape ? 8 : 10) {
-            NavigationLink(destination: DashboardView()) {
-                CSHomeTile(
-                    title: "Dashboard",
-                    systemImage: "speedometer",
-                    tint: CSTheme.iconBlue,
-                    badge: vm.isDashboardPolling ? "LIVE" : nil,
-                    compact: isLandscape
-                )
-            }
-
-            NavigationLink(destination: LiveDataChartView()) {
-                CSHomeTile(
-                    title: "Live data",
-                    systemImage: "chart.xyaxis.line",
-                    tint: CSTheme.iconBlue,
-                    compact: isLandscape
-                )
-            }
-
-            NavigationLink(destination: AllSensorsView()) {
-                CSHomeTile(
-                    title: "All sensors",
-                    systemImage: "list.bullet.rectangle.portrait",
-                    tint: CSTheme.iconBlue,
-                    badge: "\(PIDRegistry.standardPIDs.count + vm.customPIDs.count)",
-                    compact: isLandscape
-                )
-            }
-
-            NavigationLink(destination: DTCView()) {
-                CSHomeTile(
-                    title: "Diagnostic trouble codes",
-                    systemImage: "exclamationmark.triangle",
-                    tint: vm.dtcs.isEmpty ? CSTheme.iconBlue : CSTheme.disconnectRed,
-                    badge: vm.dtcs.isEmpty ? nil : "\(vm.dtcs.count)",
-                    compact: isLandscape
-                )
-            }
-
-            NavigationLink(destination: StatisticsView()) {
-                CSHomeTile(
-                    title: "Statistics",
-                    systemImage: "fuelpump",
-                    tint: CSTheme.iconBlue,
-                    badge: vm.savedTrips.isEmpty ? nil : "\(vm.savedTrips.count)",
-                    compact: isLandscape
-                )
-            }
-
-            NavigationLink(destination: SpeedTestView()) {
-                CSHomeTile(
-                    title: "Acceleration tests",
-                    systemImage: "stopwatch",
-                    tint: CSTheme.iconBlue,
-                    compact: isLandscape
-                )
-            }
-
-            NavigationLink(destination: DataRecordingView()) {
-                CSHomeTile(
-                    title: "Data recording",
-                    systemImage: "waveform.path.ecg",
-                    tint: vm.isRecordingCSV ? CSTheme.disconnectRed : CSTheme.iconBlue,
-                    badge: vm.isRecordingCSV ? "REC" : nil,
-                    compact: isLandscape
-                )
-            }
-
-            NavigationLink(destination: ECUInfoView()) {
-                CSHomeTile(
-                    title: "ECU identifiers",
-                    systemImage: "cpu",
-                    tint: CSTheme.iconBlue,
-                    compact: isLandscape
-                )
-            }
-
-            NavigationLink(destination: GarageView()) {
-                CSHomeTile(
-                    title: "My Garage",
-                    systemImage: "car.fill",
-                    tint: CSTheme.iconBlue,
-                    compact: isLandscape
-                )
-            }
-
-            NavigationLink(destination: TerminalView()) {
-                CSHomeTile(
-                    title: "Terminal",
-                    systemImage: "terminal",
-                    tint: CSTheme.iconBlue,
-                    compact: isLandscape
-                )
-            }
-
-            NavigationLink(destination: SettingsAndToolsView()) {
-                CSHomeTile(
-                    title: "Settings",
-                    systemImage: "gearshape.fill",
-                    tint: CSTheme.iconBlue,
-                    compact: isLandscape
-                )
-            }
-
-            NavigationLink(destination: MCPBridgeView()) {
-                CSHomeTile(
-                    title: "MCP Bridge",
-                    systemImage: "antenna.radiowaves.left.and.right",
-                    tint: vm.mcpEnabled ? CSTheme.connectGreen : CSTheme.iconBlue,
-                    badge: vm.mcpEnabled ? "ON" : nil,
-                    compact: isLandscape
-                )
+        .onAppear {
+            if vm.settings.autoConnectLastDevice && !vm.isConnected && !vm.isConnecting {
+                vm.connectSelectedAdapter()
             }
         }
     }
 
-    // MARK: - Sticky Bottom Connect / Disconnect Bar
+    // MARK: - Velora-Style Floating Top Header (Landscape Nav Pill + Status)
 
-    private var bottomConnectBar: some View {
-        let btnH: CGFloat = isLandscape ? 38 : 46
-        return VStack(spacing: 0) {
-            Divider().background(CSTheme.border)
-
-            HStack(spacing: 10) {
-                if !vm.isConnected && !vm.isConnecting {
-                    Button {
-                        showConnectionSetup = true
-                    } label: {
-                        HStack(spacing: 4) {
-                            Image(systemName: vm.connectionType == .ble ? "wave.3.right" : "wifi")
-                                .font(.system(size: 13, weight: .semibold))
-                            Text(vm.connectionType == .ble ? "BLE" : "Wi-Fi")
-                                .font(.system(size: 11, weight: .bold))
-                        }
+    private var veloraTopHeader: some View {
+        HStack(spacing: 10) {
+            // Left: Discreet OBD status + wordmark
+            Button {
+                showConnectionSheet = true
+            } label: {
+                HStack(spacing: 6) {
+                    Circle()
+                        .fill(vm.isConnected ? CSTheme.connectGreen : (vm.isConnecting ? CSTheme.amber : CSTheme.disconnectRed))
+                        .frame(width: 8, height: 8)
+                    Text(vm.isDemoMode && vm.isConnected ? "DEMO" : "OBDAgent")
+                        .font(.system(size: isLandscape ? 14 : 16, weight: .bold, design: .rounded))
                         .foregroundColor(CSTheme.textPrimary)
-                        .frame(width: 68, height: btnH)
-                        .background(CSTheme.surfaceElevated)
-                        .cornerRadius(8)
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 8)
-                                .stroke(CSTheme.border, lineWidth: 1)
-                        )
+                    if vm.isDashboardPolling && vm.lastPollCycleMs > 0 {
+                        Text("\(vm.lastPollCycleMs)ms")
+                            .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
+                            .foregroundColor(CSTheme.amber)
                     }
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 6)
+                .background(CSTheme.surface)
+                .cornerRadius(18)
+                .overlay(RoundedRectangle(cornerRadius: 18).stroke(CSTheme.border, lineWidth: 1))
+            }
 
-                    Button {
-                        vm.connectSelectedAdapter()
-                    } label: {
-                        HStack(spacing: 8) {
-                            Image(systemName: "power")
-                                .font(.system(size: 15, weight: .bold))
-                            Text("CONNECT")
-                                .font(.system(size: 15, weight: .bold))
-                                .tracking(0.6)
+            Spacer(minLength: 4)
+
+            // Center: Floating Glass Pill Tabs in Landscape (Velora style)
+            if isLandscape {
+                HStack(spacing: 4) {
+                    ForEach(AppTab.allCases, id: \.self) { tab in
+                        Button {
+                            withAnimation(.easeInOut(duration: 0.18)) {
+                                activeTab = tab
+                            }
+                        } label: {
+                            Text(tab.rawValue)
+                                .font(.system(size: 13, weight: activeTab == tab ? .semibold : .medium))
+                                .foregroundColor(activeTab == tab ? .white : CSTheme.textSecondary)
+                                .padding(.horizontal, 13)
+                                .padding(.vertical, 6)
+                                .background(activeTab == tab ? CSTheme.surfaceElevated : Color.clear)
+                                .cornerRadius(16)
                         }
-                        .foregroundColor(.white)
-                        .frame(maxWidth: .infinity, minHeight: btnH)
-                        .background(CSTheme.brandBlue)
-                        .cornerRadius(8)
                     }
+                }
+                .padding(3)
+                .background(CSTheme.surface)
+                .cornerRadius(20)
+                .overlay(RoundedRectangle(cornerRadius: 20).stroke(CSTheme.border, lineWidth: 1))
 
-                    Button {
-                        vm.connectMock()
-                    } label: {
-                        Text("DEMO")
-                            .font(.system(size: 13, weight: .bold))
-                            .foregroundColor(CSTheme.iconBlue)
-                            .frame(width: 68, height: btnH)
-                            .background(CSTheme.brandBlue.opacity(0.14))
-                            .cornerRadius(8)
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 8)
-                                    .stroke(CSTheme.brandBlue.opacity(0.6), lineWidth: 1)
-                            )
-                    }
-                } else if vm.isConnecting {
-                    HStack(spacing: 10) {
-                        ProgressView()
-                            .progressViewStyle(CircularProgressViewStyle(tint: .white))
-                        Text(vm.statusText)
-                            .font(.system(size: 13, weight: .semibold))
-                            .foregroundColor(.white)
-                            .lineLimit(1)
-                    }
-                    .frame(maxWidth: .infinity, minHeight: btnH)
-                    .background(CSTheme.brandBlue)
-                    .cornerRadius(8)
+                Spacer(minLength: 4)
+            }
 
-                    Button {
-                        vm.disconnect()
-                    } label: {
-                        Text("CANCEL")
-                            .font(.system(size: 13, weight: .bold))
-                            .foregroundColor(.white)
-                            .frame(width: 74, height: btnH)
-                            .background(CSTheme.disconnectRed)
-                            .cornerRadius(8)
-                    }
-                } else {
+            // Right: Live Play/Pause + HUD + Theme
+            HStack(spacing: 8) {
+                if vm.isConnected {
                     Button {
                         vm.toggleDashboardPolling()
                     } label: {
-                        HStack(spacing: 6) {
-                            Image(systemName: vm.isDashboardPolling ? "stop.fill" : "play.fill")
-                            Text(vm.isDashboardPolling ? "STOP LIVE" : "START LIVE")
-                                .font(.system(size: 14, weight: .bold))
-                        }
-                        .foregroundColor(.white)
-                        .frame(width: 132, height: btnH)
-                        .background(vm.isDashboardPolling ? CSTheme.warningAmber.opacity(0.85) : CSTheme.connectGreen)
-                        .cornerRadius(8)
+                        Image(systemName: vm.isDashboardPolling ? "pause.fill" : "play.fill")
+                            .font(.system(size: 13, weight: .bold))
+                            .foregroundColor(vm.isDashboardPolling ? CSTheme.amber : CSTheme.connectGreen)
+                            .frame(width: 32, height: 32)
+                            .background(CSTheme.surface)
+                            .clipShape(Circle())
+                            .overlay(Circle().stroke(CSTheme.border, lineWidth: 1))
                     }
-
+                } else {
                     Button {
-                        vm.disconnect()
+                        vm.connectMock()
                     } label: {
-                        HStack(spacing: 8) {
-                            Image(systemName: "xmark.circle.fill")
-                            Text("DISCONNECT")
-                                .font(.system(size: 15, weight: .bold))
-                                .tracking(0.5)
-                        }
-                        .foregroundColor(.white)
-                        .frame(maxWidth: .infinity, minHeight: btnH)
-                        .background(CSTheme.disconnectRed)
-                        .cornerRadius(8)
+                        Text("Demo")
+                            .font(.system(size: 11.5, weight: .semibold))
+                            .foregroundColor(CSTheme.amber)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 6)
+                            .background(CSTheme.amberSoft)
+                            .cornerRadius(16)
                     }
                 }
+
+                if activeTab == .live {
+                    Button {
+                        vm.updateSettings { $0.hudMirrored.toggle() }
+                    } label: {
+                        Text("HUD")
+                            .font(.system(size: 10.5, weight: .bold))
+                            .foregroundColor(vm.settings.hudMirrored ? .green : CSTheme.textSecondary)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 6)
+                            .background(CSTheme.surface)
+                            .cornerRadius(16)
+                            .overlay(RoundedRectangle(cornerRadius: 16).stroke(CSTheme.border, lineWidth: 1))
+                    }
+                }
+
+                Button {
+                    vm.setLightTheme(!vm.useLightTheme)
+                } label: {
+                    Image(systemName: vm.useLightTheme ? "moon.fill" : "sun.max.fill")
+                        .font(.system(size: 12.5))
+                        .foregroundColor(CSTheme.amber)
+                        .frame(width: 32, height: 32)
+                        .background(CSTheme.surface)
+                        .clipShape(Circle())
+                        .overlay(Circle().stroke(CSTheme.border, lineWidth: 1))
+                }
             }
-            .padding(.horizontal, 12)
-            .padding(.vertical, isLandscape ? 6 : 10)
-            .background(CSTheme.surface.opacity(0.96))
         }
+        .padding(.horizontal, isLandscape ? 16 : 12)
+        .padding(.vertical, isLandscape ? 6 : 8)
+        .background(CSTheme.background)
+    }
+
+    // MARK: - Floating Bottom Tab Bar (iPhone Portrait — Image 3 Style)
+
+    private var portraitBottomBar: some View {
+        HStack(spacing: 4) {
+            ForEach(AppTab.allCases, id: \.self) { tab in
+                let selected = activeTab == tab
+                Button {
+                    withAnimation(.easeInOut(duration: 0.16)) {
+                        activeTab = tab
+                    }
+                } label: {
+                    VStack(spacing: 3) {
+                        Image(systemName: tab.icon)
+                            .font(.system(size: 17, weight: selected ? .semibold : .regular))
+                            .foregroundColor(selected ? CSTheme.amber : CSTheme.textSecondary)
+                        Text(tab.rawValue)
+                            .font(.system(size: 10, weight: selected ? .semibold : .medium))
+                            .foregroundColor(selected ? CSTheme.amber : CSTheme.textSecondary)
+                    }
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 7)
+                    .background(selected ? CSTheme.surfaceElevated : Color.clear)
+                    .cornerRadius(18)
+                }
+            }
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 5)
+        .background(CSTheme.surface.opacity(0.96))
+        .cornerRadius(24)
+        .overlay(RoundedRectangle(cornerRadius: 24).stroke(CSTheme.border, lineWidth: 1))
+        .padding(.horizontal, 12)
+        .padding(.bottom, 6)
     }
 }
 
 // MARK: - Quick Adapter Sheet (BLE Device Selector / Wi-Fi)
 
-private struct AdapterQuickSheet: View {
+struct AdapterQuickSheet: View {
     @EnvironmentObject var vm: OBDViewModel
     @Environment(\.dismiss) private var dismiss
     @State private var hostInput: String = ""
@@ -476,7 +266,7 @@ private struct AdapterQuickSheet: View {
                             } label: {
                                 HStack {
                                     Image(systemName: type == .ble ? "wave.3.right" : "wifi")
-                                        .foregroundColor(CSTheme.iconBlue)
+                                        .foregroundColor(CSTheme.amber)
                                     Text(type.rawValue)
                                         .foregroundColor(CSTheme.textPrimary)
                                         .font(.system(size: 15, weight: .medium))
@@ -487,7 +277,7 @@ private struct AdapterQuickSheet: View {
                                     }
                                 }
                                 .padding(12)
-                                .csCard(borderColor: vm.connectionType == type ? CSTheme.brandBlue : CSTheme.border)
+                                .csCard(borderColor: vm.connectionType == type ? CSTheme.amber : CSTheme.border)
                             }
                         }
                     }
@@ -503,7 +293,7 @@ private struct AdapterQuickSheet: View {
                             } label: {
                                 HStack {
                                     Image(systemName: "dot.radiowaves.left.and.right")
-                                        .foregroundColor(CSTheme.iconBlue)
+                                        .foregroundColor(CSTheme.amber)
                                     VStack(alignment: .leading, spacing: 2) {
                                         Text(vm.selectedBLEDeviceName.isEmpty ? "Auto (First Matching ELM327)" : vm.selectedBLEDeviceName)
                                             .font(.system(size: 14, weight: .semibold))
@@ -516,7 +306,7 @@ private struct AdapterQuickSheet: View {
                                     Spacer()
                                     Text("Scan")
                                         .font(.system(size: 12, weight: .bold))
-                                        .foregroundColor(CSTheme.iconBlue)
+                                        .foregroundColor(CSTheme.amber)
                                 }
                                 .padding(12)
                                 .csCard()
@@ -558,17 +348,44 @@ private struct AdapterQuickSheet: View {
 
                     Spacer()
 
-                    Button {
-                        vm.saveWiFiEndpoint(host: hostInput, port: portInput)
-                        dismiss()
-                        vm.connectSelectedAdapter()
-                    } label: {
-                        Text("Save & Connect")
-                            .font(.system(size: 16, weight: .bold))
-                            .foregroundColor(.white)
-                            .frame(maxWidth: .infinity, minHeight: 48)
-                            .background(CSTheme.brandBlue)
-                            .cornerRadius(10)
+                    HStack(spacing: 10) {
+                        if vm.isConnected {
+                            Button {
+                                vm.disconnect()
+                                dismiss()
+                            } label: {
+                                Text("Disconnect")
+                                    .font(.system(size: 15, weight: .bold))
+                                    .foregroundColor(.white)
+                                    .frame(maxWidth: .infinity, minHeight: 48)
+                                    .background(CSTheme.disconnectRed)
+                                    .cornerRadius(12)
+                            }
+                        } else {
+                            Button {
+                                vm.saveWiFiEndpoint(host: hostInput, port: portInput)
+                                dismiss()
+                                vm.connectSelectedAdapter()
+                            } label: {
+                                Text("Connect Adapter")
+                                    .font(.system(size: 15, weight: .bold))
+                                    .foregroundColor(.black)
+                                    .frame(maxWidth: .infinity, minHeight: 48)
+                                    .background(CSTheme.amber)
+                                    .cornerRadius(12)
+                            }
+
+                            Button {
+                                dismiss()
+                                vm.connectMock()
+                            } label: {
+                                Text("Demo")
+                                    .font(.system(size: 15, weight: .bold))
+                                    .foregroundColor(CSTheme.amber)
+                                    .frame(width: 88, height: 48)
+                                    .csCard(cornerRadius: 12, borderColor: CSTheme.amber)
+                            }
+                        }
                     }
                 }
                 .padding()
@@ -645,7 +462,7 @@ struct BLEDeviceSelectorSheet: View {
                                     } label: {
                                         HStack {
                                             Image(systemName: "wave.3.right")
-                                                .foregroundColor(CSTheme.iconBlue)
+                                                .foregroundColor(CSTheme.amber)
                                             VStack(alignment: .leading, spacing: 2) {
                                                 Text(dev.name)
                                                     .font(.system(size: 15, weight: .semibold))
@@ -658,7 +475,7 @@ struct BLEDeviceSelectorSheet: View {
                                             Spacer()
                                             Text("\(dev.rssi) dBm")
                                                 .font(.system(size: 12, weight: .medium, design: .monospaced))
-                                                .foregroundColor(dev.rssi > -70 ? CSTheme.connectGreen : CSTheme.warningAmber)
+                                                .foregroundColor(dev.rssi > -70 ? CSTheme.connectGreen : CSTheme.amber)
                                         }
                                         .padding(12)
                                         .csCard()
@@ -678,10 +495,10 @@ struct BLEDeviceSelectorSheet: View {
                     } label: {
                         Text(scanner.isScanning ? "Stop Scan" : "Rescan")
                             .font(.system(size: 15, weight: .bold))
-                            .foregroundColor(.white)
+                            .foregroundColor(.black)
                             .frame(maxWidth: .infinity, minHeight: 44)
-                            .background(CSTheme.brandBlue)
-                            .cornerRadius(8)
+                            .background(CSTheme.amber)
+                            .cornerRadius(10)
                     }
                     .padding(.horizontal, 12)
                     .padding(.bottom, 10)
