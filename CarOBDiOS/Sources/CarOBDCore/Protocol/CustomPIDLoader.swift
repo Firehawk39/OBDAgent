@@ -243,7 +243,8 @@ public struct CustomPIDDefinition: Codable, Identifiable, Hashable, Sendable {
             return nil
         }
 
-        let mode = tp ?? (formula.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? 1 : 0)
+        let hasFormula = !formula.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        let mode = hasFormula ? 0 : (tp ?? 1)
         switch mode {
         case 0:
             guard !formula.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
