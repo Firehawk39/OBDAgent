@@ -261,7 +261,6 @@ struct DashboardView: View {
                     .font(CSTheme.headFont(size: 32, weight: .bold))
                     .italic()
                     .monospacedDigit()
-                    .animation(.easeOut(duration: 0.14), value: value)
                     .foregroundColor(titleColor)
                     .lineLimit(1)
                     .minimumScaleFactor(0.6)
@@ -360,7 +359,6 @@ struct DashboardView: View {
                             .font(CSTheme.headFont(size: 40, weight: .bold))
                             .italic()
                             .monospacedDigit()
-                            .animation(.easeOut(duration: 0.14), value: speedText)
                             .foregroundColor(titleColor)
                         Text(speedUnit)
                             .font(CSTheme.textFont(size: 13, weight: .semibold))
@@ -370,7 +368,6 @@ struct DashboardView: View {
                     Text(gearLabel)
                         .font(CSTheme.headFont(size: 48, weight: .bold))
                         .italic()
-                        .animation(.easeOut(duration: 0.14), value: gearLabel)
                         .foregroundColor(gearNum > 0 ? accent : titleColor)
                     Spacer()
                 }
