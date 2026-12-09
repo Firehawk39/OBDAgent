@@ -58,9 +58,11 @@ public struct AppSettings: Codable, Equatable, Sendable {
     public var elmSpeedProfile: ELMSpeedProfile = .fast
     public var batchMode01: Bool = true
     public var singleFrameHint: Bool = true
-    public var fastSlowTiering: Bool = true
+    public var fastSlowTiering: Bool = true  // kept for backwards decode compat
+    public var tier2Every: Int = 3           // poll mid-tier PIDs every Nth tick
+    public var tier3Every: Int = 15          // poll slow-tier PIDs every Nth tick
     public var autoConnectLastDevice: Bool = false
-    public var selectedCatalogTitle: String = "i20 (BC3) 1.0 T-GDI (2021-n.d.)"
+    public var selectedCatalogTitle: String = "Hyundai_i20_N_iMT_BC3"
     public var safeReadOnlyMode: Bool = true
     public var gpsTrackingEnabled: Bool = true
     public var backgroundLoggingEnabled: Bool = true
@@ -79,8 +81,10 @@ public struct AppSettings: Codable, Equatable, Sendable {
         batchMode01 = try c.decodeIfPresent(Bool.self, forKey: .batchMode01) ?? true
         singleFrameHint = try c.decodeIfPresent(Bool.self, forKey: .singleFrameHint) ?? true
         fastSlowTiering = try c.decodeIfPresent(Bool.self, forKey: .fastSlowTiering) ?? true
+        tier2Every = try c.decodeIfPresent(Int.self, forKey: .tier2Every) ?? 3
+        tier3Every = try c.decodeIfPresent(Int.self, forKey: .tier3Every) ?? 15
         autoConnectLastDevice = try c.decodeIfPresent(Bool.self, forKey: .autoConnectLastDevice) ?? false
-        selectedCatalogTitle = try c.decodeIfPresent(String.self, forKey: .selectedCatalogTitle) ?? "i20 (BC3) 1.0 T-GDI (2021-n.d.)"
+        selectedCatalogTitle = try c.decodeIfPresent(String.self, forKey: .selectedCatalogTitle) ?? "Hyundai_i20_N_iMT_BC3"
         safeReadOnlyMode = try c.decodeIfPresent(Bool.self, forKey: .safeReadOnlyMode) ?? true
         gpsTrackingEnabled = try c.decodeIfPresent(Bool.self, forKey: .gpsTrackingEnabled) ?? true
         backgroundLoggingEnabled = try c.decodeIfPresent(Bool.self, forKey: .backgroundLoggingEnabled) ?? true

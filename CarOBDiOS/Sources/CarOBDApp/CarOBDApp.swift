@@ -372,18 +372,36 @@ final class OBDViewModel: ObservableObject, MCPToolDelegate {
         dashboardPollingTask = Task {
             await session?.applySpeedProfile(settings.elmSpeedProfile)
             var tick = 0
-            let fastStdIDs: Set<UInt8> = [0x0C, 0x0D, 0x0B, 0x11, 0x04, 0x49]
-            let slowCmds: Set<String> = ["22E001", "22E009", "22B002", "220104"]
+
+            // ── Tier definitions ─────────────────────────────────────────────
+            // Tier 1 (every tick):  RPM, speed, MAP/boost, TPS, engine load,
+            //                       O2/lambda (0x49) — the 6 that need 10 Hz.
+            let tier1StdIDs: Set<UInt8> = [0x0C, 0x0D, 0x0B, 0x11, 0x04, 0x49]
+
+            // Tier 2 (every tier2Every ticks):  coolant, throttle 2, voltage,
+            //                       oil temp (22E001), boost throttle (22E003),
+            //                       knock/misfire (22E00A, 22E00D) — ~3 Hz.
+            let tier2CustomCmds: Set<String> = ["22E001", "22E003", "22E00A", "22E00D"]
+
+            // Tier 3 (every tier3Every ticks):  odometer (22E009, 22B002),
+            //                       GPF differential pressure (22E002),
+            //                       injector pulse widths (22E002) — ~1 Hz.
+            let tier3CustomCmds: Set<String> = ["22E009", "22B002", "22E002"]
+            // ─────────────────────────────────────────────────────────────────
+
             while !Task.isCancelled, let session = session {
                 let cycleStart = Date()
-                let includeSlow = !settings.fastSlowTiering || (tick % 5 == 0)
+                let t2 = settings.fastSlowTiering ? settings.tier2Every  : 1
+                let t3 = settings.fastSlowTiering ? settings.tier3Every  : 1
+                let isTier2 = (tick % t2 == 0)
+                let isTier3 = (tick % t3 == 0)
 
+                // ── Standard OBD-II PIDs ──────────────────────────────────────
                 let allStd = supportedStandardPIDs.isEmpty
                     ? PIDRegistry.standardPIDs
                     : PIDRegistry.standardPIDs.filter { supportedStandardPIDs.contains($0.id) }
-                let stdToPoll = includeSlow
-                    ? allStd
-                    : allStd.filter { fastStdIDs.contains($0.id) }
+                // Tier 1 always; add remaining std PIDs on tier 2+
+                let stdToPoll = isTier2 ? allStd : allStd.filter { tier1StdIDs.contains($0.id) }
 
                 let stdVals = await session.queryMode01Batch(
                     stdToPoll,
@@ -392,23 +410,28 @@ final class OBDViewModel: ObservableObject, MCPToolDelegate {
                 )
                 for (k, v) in stdVals { liveValues[k] = v }
 
+                // ── Custom PIDs ───────────────────────────────────────────────
                 let tcmOffline = ecuProbeResults.contains { $0.header == "7E1" && !$0.responded }
                 let customToPoll = customPIDs.filter { pid in
                     if tcmOffline && pid.effectiveHeader == "7E1" { return false }
-                    if !includeSlow && slowCmds.contains(pid.command) { return false }
-                    return true
+                    let cmd = pid.command.uppercased()
+                    if tier3CustomCmds.contains(cmd) { return isTier3 }
+                    if tier2CustomCmds.contains(cmd) { return isTier2 }
+                    return true  // unknown commands: always poll (safe default)
                 }
                 let batch = await session.queryCustomPIDs(customToPoll)
-                for (k, v) in batch {
-                    customValues[k] = v
-                }
+                for (k, v) in batch { customValues[k] = v }
 
-                lastPollCycleMs = Int(Date().timeIntervalSince(cycleStart) * 1000)
+                let cycleMs = Int(Date().timeIntervalSince(cycleStart) * 1000)
+                lastPollCycleMs = cycleMs
                 tick += 1
-                if tick == 1 || tick % 25 == 0 || lastPollCycleMs > 600 || liveValues[0x0C] == nil {
+
+                if tick == 1 || tick % 25 == 0 || cycleMs > 600 || liveValues[0x0C] == nil {
                     let rpmStr = liveValues[0x0C].map { String(format: "%.0f", $0) } ?? "nil"
-                    let level: LogLevel = (liveValues[0x0C] == nil || lastPollCycleMs > 800) ? .warn : .debug
-                    AppLogger.shared.log(level, .poll, "tick=\(tick) cycle=\(lastPollCycleMs)ms std=\(stdVals.count)/\(stdToPoll.count) cust=\(batch.count)/\(customToPoll.count) rpm=\(rpmStr)")
+                    let level: LogLevel = (liveValues[0x0C] == nil || cycleMs > 800) ? .warn : .debug
+                    AppLogger.shared.log(level, .poll,
+                        "tick=\(tick) t2=\(isTier2) t3=\(isTier3) cycle=\(cycleMs)ms " +
+                        "std=\(stdVals.count)/\(stdToPoll.count) cust=\(batch.count)/\(customToPoll.count) rpm=\(rpmStr)")
                 }
 
                 let now = Date()
@@ -501,8 +524,12 @@ final class OBDViewModel: ObservableObject, MCPToolDelegate {
                     recordedSampleCount = telemetryRecorder.samples.count
                 }
 
-                let delayNs = UInt64(max(100, settings.pollingIntervalMs)) * 1_000_000
-                try? await Task.sleep(nanoseconds: delayNs)
+                // Only sleep the remainder needed to reach the target interval.
+                // If the cycle already took longer, go immediately — no dead wait.
+                let targetMs = max(0, settings.pollingIntervalMs - cycleMs)
+                if targetMs > 0 {
+                    try? await Task.sleep(nanoseconds: UInt64(targetMs) * 1_000_000)
+                }
             }
             isDashboardPolling = false
         }
