@@ -24,7 +24,8 @@ final class CarOBDCoreTests: XCTestCase {
 
     func testCustomPIDPacksLoad() {
         let packs = CustomPIDLoader.availablePacks()
-        XCTAssertEqual(packs, ["Hyundai_i20_1.0_Turbo_BI3_BC3"])
+        XCTAssertTrue(packs.contains("Hyundai_i20_1.0_Turbo_BI3_BC3"), "Full pack missing")
+        XCTAssertTrue(packs.contains("Hyundai_i20_N_iMT_BC3"), "iMT pack missing")
         XCTAssertTrue(DTCDecoder.description(for: "P1111").contains("Fuel Pump"))
     }
 
