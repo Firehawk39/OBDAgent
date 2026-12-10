@@ -940,7 +940,7 @@ struct VehicleTabView: View {
     }
 
     var body: some View {
-        let battVal = vm.liveValues[0x42] ?? vm.customPIDs.first(where: { $0.name == "[ECM] Battery voltage" }).flatMap { vm.customValues[$0.id] }
+        let battVal = vm.uiLiveValues[0x42] ?? vm.customPIDs.first(where: { $0.name == "[ECM] Battery voltage" }).flatMap { vm.uiCustomValues[$0.id] }
 
         ZStack {
             CSTheme.background.ignoresSafeArea()

@@ -94,31 +94,31 @@ struct DashboardView: View {
 
     @ViewBuilder
     private func infotainmentGaugeGrid(size: CGSize) -> some View {
-        let speedConv = vm.formattedValue(vm.liveValues[0x0D] ?? 0, unitCode: 1)
-        let rpm = vm.liveValues[0x0C] ?? 0
-        let load = vm.liveValues[0x04] ?? 0
-        let throttle = vm.liveValues[0x11] ?? 0
-        let coolantConv = vm.formattedValue(vm.liveValues[0x05] ?? 0, unitCode: 15)
-        let voltage = vm.liveValues[0x42] ?? customVal(matching: "Battery voltage") ?? 0
-        let oilTempConv = vm.formattedValue(customVal(matching: "Engine oil temperature") ?? vm.liveValues[0x5C] ?? 0, unitCode: 15)
-        let iatConv = vm.formattedValue(vm.liveValues[0x0F] ?? 0, unitCode: 15)
-        let baroRawKpa = vm.liveValues[0x33] ?? 101.325
+        let speedConv = vm.formattedValue(vm.uiLiveValues[0x0D] ?? 0, unitCode: 1)
+        let rpm = vm.uiLiveValues[0x0C] ?? 0
+        let load = vm.uiLiveValues[0x04] ?? 0
+        let throttle = vm.uiLiveValues[0x11] ?? 0
+        let coolantConv = vm.formattedValue(vm.uiLiveValues[0x05] ?? 0, unitCode: 15)
+        let voltage = vm.uiLiveValues[0x42] ?? customVal(matching: "Battery voltage") ?? 0
+        let oilTempConv = vm.formattedValue(customVal(matching: "Engine oil temperature") ?? vm.uiLiveValues[0x5C] ?? 0, unitCode: 15)
+        let iatConv = vm.formattedValue(vm.uiLiveValues[0x0F] ?? 0, unitCode: 15)
+        let baroRawKpa = vm.uiLiveValues[0x33] ?? 101.325
         let baroConv = vm.formattedValue(baroRawKpa, unitCode: 5)
-        let boostRawKpa = (vm.liveValues[0x0B] ?? 101.325) - baroRawKpa
+        let boostRawKpa = (vm.uiLiveValues[0x0B] ?? 101.325) - baroRawKpa
         let boostConv = vm.formattedValue(boostRawKpa, unitCode: 5)
         let fuelRate = vm.calculatedSnapshot.valuesByName["Calculated instant fuel rate (L/h)"] ?? 0
         let econKmL = vm.calculatedSnapshot.valuesByName["Calculated instant economy (km/L)"] ?? 0
 
         let wide = isLandscape || size.width > size.height
 
-        let tSpeed = WRRadialGaugeTile(title: "Speed", value: speedConv.value, minValue: 0, maxValue: vm.settings.speedUnit == .kmh ? 220 : 140, unit: speedConv.unit, format: "%.0f", iconName: "speedometer")
-        let tRPM = WRRadialGaugeTile(title: "RPM", value: rpm, minValue: 0, maxValue: 7000, unit: "rpm", format: "%.0f", iconName: "flame.fill")
-        let tLoad = WRRadialGaugeTile(title: "Load", value: load, minValue: 0, maxValue: 100, unit: "%", format: "%.0f", iconName: "gauge")
-        let tThrottle = WRRadialGaugeTile(title: "Throttle", value: throttle, minValue: 0, maxValue: 100, unit: "%", format: "%.0f", iconName: "slider.horizontal.3")
-        let tCoolant = WRAreaSparkTile(title: "Coolant", valueText: String(format: "%.0f", coolantConv.value), unit: coolantConv.unit, iconName: "thermometer", history: vm.coolantHistory)
-        let tVoltage = WRRadialGaugeTile(title: "Voltage", value: voltage, minValue: 9, maxValue: 16, unit: "V", format: "%.1f", iconName: "bolt.fill")
+        let tSpeed = WRRadialGaugeTile(title: "Speed", value: speedConv.value, minValue: 0, maxValue: vm.settings.speedUnit == .kmh ? 220 : 140, unit: speedConv.unit, format: "%.0f", iconName: "speedometer", isActive: selectedPage == 0)
+        let tRPM = WRRadialGaugeTile(title: "RPM", value: rpm, minValue: 0, maxValue: 7000, unit: "rpm", format: "%.0f", iconName: "flame.fill", isActive: selectedPage == 0)
+        let tLoad = WRRadialGaugeTile(title: "Load", value: load, minValue: 0, maxValue: 100, unit: "%", format: "%.0f", iconName: "gauge", isActive: selectedPage == 0)
+        let tThrottle = WRRadialGaugeTile(title: "Throttle", value: throttle, minValue: 0, maxValue: 100, unit: "%", format: "%.0f", iconName: "slider.horizontal.3", isActive: selectedPage == 0)
+        let tCoolant = WRAreaSparkTile(title: "Coolant", valueText: String(format: "%.0f", coolantConv.value), unit: coolantConv.unit, iconName: "thermometer", history: vm.uiCoolantHistory)
+        let tVoltage = WRRadialGaugeTile(title: "Voltage", value: voltage, minValue: 9, maxValue: 16, unit: "V", format: "%.1f", iconName: "bolt.fill", isActive: selectedPage == 0)
 
-        let tOilTemp = WRRadialGaugeTile(title: "Oil Temp", value: oilTempConv.value, minValue: 0, maxValue: vm.settings.temperatureUnit == .celsius ? 150 : 300, unit: oilTempConv.unit, format: "%.0f", iconName: "drop.fill")
+        let tOilTemp = WRRadialGaugeTile(title: "Oil Temp", value: oilTempConv.value, minValue: 0, maxValue: vm.settings.temperatureUnit == .celsius ? 150 : 300, unit: oilTempConv.unit, format: "%.0f", iconName: "drop.fill", isActive: selectedPage == 0)
         // Fuel metrics are derived — they read 0 until a fuel-rate/level PID
         // responds. Show "--" instead of a fake 0.0 so the tile stays honest.
         let fuelRateText = fuelRate > 0.05 ? String(format: "%.1f", fuelRate) : "--"
@@ -131,15 +131,15 @@ struct DashboardView: View {
             WRBarMetricItem(icon: "leaf.fill", valueText: econKmLText, unit: "km/L", ratio: econKmL / 28.0),
             WRBarMetricItem(icon: "gauge", valueText: avgKmLText, unit: "km/L", ratio: avgKmL / 28.0)
         ])
-        let mapRawKpa = vm.liveValues[0x0B] ?? 0
+        let mapRawKpa = vm.uiLiveValues[0x0B] ?? 0
         let mapConv = vm.formattedValue(mapRawKpa, unitCode: 5)
         let tAirBars = WRGroupedBarTile(title: "Air", headerIcon: "wind", items: [
             WRBarMetricItem(icon: "gauge", valueText: String(format: "%.1f", mapConv.value), unit: mapConv.unit, ratio: mapRawKpa / 120.0),
             WRBarMetricItem(icon: "barometer", valueText: String(format: "%.0f", baroConv.value), unit: baroConv.unit, ratio: baroRawKpa / 120.0),
             WRBarMetricItem(icon: "thermometer", valueText: String(format: "%.0f", iatConv.value), unit: iatConv.unit, ratio: (iatConv.value + 10) / 80.0)
         ])
-        let tIntake = WRAreaSparkTile(title: "Intake", valueText: String(format: "%.0f", iatConv.value), unit: iatConv.unit, iconName: "thermometer.sun", history: vm.sensorHistories["STD_0F"] ?? [])
-        let tBoost = WRRadialGaugeTile(title: "Boost", value: boostConv.value, minValue: vm.settings.pressureUnit == .psi ? -15 : -100, maxValue: vm.settings.pressureUnit == .psi ? 26 : 180, unit: boostConv.unit, format: "%.1f", iconName: "gauge")
+        let tIntake = WRAreaSparkTile(title: "Intake", valueText: String(format: "%.0f", iatConv.value), unit: iatConv.unit, iconName: "thermometer.sun", history: vm.uiSensorHistories["STD_0F"] ?? [])
+        let tBoost = WRRadialGaugeTile(title: "Boost", value: boostConv.value, minValue: vm.settings.pressureUnit == .psi ? -15 : -100, maxValue: vm.settings.pressureUnit == .psi ? 26 : 180, unit: boostConv.unit, format: "%.1f", iconName: "gauge", isActive: selectedPage == 0)
 
         if wide {
             let gap: CGFloat = size.height <= 360 ? 5 : 8
@@ -170,14 +170,14 @@ struct DashboardView: View {
 
     @ViewBuilder
     private func primaryOnePlusFourPage(size: CGSize) -> some View {
-        let rpm = vm.liveValues[0x0C] ?? 0
-        let speedConv = vm.formattedValue(vm.liveValues[0x0D] ?? 0, unitCode: 1)
-        let throttle = vm.liveValues[0x11] ?? 0
-        let oilTempConv = vm.formattedValue(customVal(matching: "Engine oil temperature") ?? vm.liveValues[0x5C] ?? 0, unitCode: 15)
-        let coolantConv = vm.formattedValue(vm.liveValues[0x05] ?? 0, unitCode: 15)
-        let load = vm.liveValues[0x04] ?? 0
-        let baroRawKpa = vm.liveValues[0x33] ?? 101.325
-        let boostRawKpa = (vm.liveValues[0x0B] ?? 101.325) - baroRawKpa
+        let rpm = vm.uiLiveValues[0x0C] ?? 0
+        let speedConv = vm.formattedValue(vm.uiLiveValues[0x0D] ?? 0, unitCode: 1)
+        let throttle = vm.uiLiveValues[0x11] ?? 0
+        let oilTempConv = vm.formattedValue(customVal(matching: "Engine oil temperature") ?? vm.uiLiveValues[0x5C] ?? 0, unitCode: 15)
+        let coolantConv = vm.formattedValue(vm.uiLiveValues[0x05] ?? 0, unitCode: 15)
+        let load = vm.uiLiveValues[0x04] ?? 0
+        let baroRawKpa = vm.uiLiveValues[0x33] ?? 101.325
+        let boostRawKpa = (vm.uiLiveValues[0x0B] ?? 101.325) - baroRawKpa
         let boostConv = vm.formattedValue(boostRawKpa, unitCode: 5)
         let gearNum = Int((customVal(matching: "Current Gear") ?? 0).rounded())
         let gearLabel = gearNum <= 0 ? "N" : "\(gearNum)"
@@ -317,7 +317,7 @@ struct DashboardView: View {
                         RoundedRectangle(cornerRadius: 1.5)
                             .fill(LinearGradient(colors: [accent.opacity(0.4), accent], startPoint: .leading, endPoint: .trailing))
                             .frame(width: max(3, geo.size.width * min(1.0, max(0.0, r))))
-                            .animation(.easeOut(duration: 0.16), value: r)
+                            .animation(.spring(response: 0.34, dampingFraction: 0.85), value: r)
                     }
                 }
                 .frame(height: 3)
@@ -385,7 +385,7 @@ struct DashboardView: View {
                                 )
                                 .frame(width: max(4, geo.size.width * rpmRatio))
                                 .shadow(color: accent.opacity(0.45), radius: 4, x: 0, y: 0)
-                                .animation(.easeOut(duration: 0.12), value: rpmRatio)
+                                .animation(.spring(response: 0.30, dampingFraction: 0.88), value: rpmRatio)
                         }
                     }
                     .frame(height: 14)
@@ -566,7 +566,7 @@ struct DashboardView: View {
         }) else {
             return nil
         }
-        return vm.customValues[pid.id]
+        return vm.uiCustomValues[pid.id]
     }
 
     /// Reports which sensors the currently visible dashboard page consumes so
@@ -656,15 +656,15 @@ private enum ChartMetricOption: String, CaseIterable, Identifiable {
     @MainActor
     func values(vm: OBDViewModel) -> [Double] {
         switch self {
-        case .rpm: return vm.rpmHistory
-        case .speed: return vm.speedHistory
-        case .boost: return vm.boostHistory
-        case .coolant: return vm.coolantHistory
-        case .oilTemp: return vm.oilTempHistory
-        case .throttle: return vm.throttleHistory
-        case .load: return vm.sensorHistories["STD_04"] ?? []
-        case .intake: return vm.sensorHistories["STD_0F"] ?? []
-        case .voltage: return vm.sensorHistories["ELM_VOLT"] ?? vm.sensorHistories["STD_42"] ?? []
+        case .rpm: return vm.uiRpmHistory
+        case .speed: return vm.uiSpeedHistory
+        case .boost: return vm.uiBoostHistory
+        case .coolant: return vm.uiCoolantHistory
+        case .oilTemp: return vm.uiOilTempHistory
+        case .throttle: return vm.uiThrottleHistory
+        case .load: return vm.uiSensorHistories["STD_04"] ?? []
+        case .intake: return vm.uiSensorHistories["STD_0F"] ?? []
+        case .voltage: return vm.uiSensorHistories["ELM_VOLT"] ?? vm.uiSensorHistories["STD_42"] ?? []
         }
     }
 

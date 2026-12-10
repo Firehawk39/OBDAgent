@@ -83,6 +83,16 @@ private actor AdapterCommandPermit {
         await withCheckedContinuation { waiters.append($0) }
     }
 
+    /// Attempts to take the permit without joining the waiting queue.
+    /// Returns false if another transaction currently holds it.
+    func tryAcquire() -> Bool {
+        if occupied { return false }
+        occupied = true
+        return true
+    }
+
+    var isHeld: Bool { occupied }
+
     func release() {
         if waiters.isEmpty {
             occupied = false
@@ -96,6 +106,26 @@ public struct CustomPIDTextChanges: Sendable {
     public let current: [String: String]
     public let updated: [String: String]
     public let removed: Set<String>
+}
+
+/// Thread-safe line collector for `collectMonitorSample` — the transport's
+/// stream handler fires on the BLE queue, not the session actor.
+private final class MonitorLineBox: @unchecked Sendable {
+    private let lock = NSLock()
+    private var storage: [String] = []
+    private let cap = 4000
+
+    func append(_ line: String) {
+        lock.lock()
+        if storage.count < cap { storage.append(line) }
+        lock.unlock()
+    }
+
+    var lines: [String] {
+        lock.lock()
+        defer { lock.unlock() }
+        return storage
+    }
 }
 
 public actor ELM327Session {
@@ -693,20 +723,95 @@ public actor ELM327Session {
         return results
     }
 
+    /// Diagnostic probe for ELM327 monitor modes (`ATMA`/`ATMR`/`ATMT`).
+    /// Per the ELM327 datasheet, `ATMA` is *passive* bus monitoring — it prints
+    /// every message seen on the OBD bus and cannot send requests; any single
+    /// RS232 character aborts it. This captures every streamed line for
+    /// `duration` seconds so we can verify on-car whether the clone honors
+    /// ATMA and whether the bus broadcasts anything useful, then aborts
+    /// monitoring and restores normal command mode.
+    ///
+    /// The command permit is held for the entire sample so polling lanes
+    /// cannot inject characters that would abort the monitor early.
+    /// Returns raw streamed lines — empty when the transport lacks streaming
+    /// support or the clone ignores ATMA.
+    @discardableResult
+    public func collectMonitorSample(duration: TimeInterval = 3.0) async -> [String] {
+        guard let streamTransport = transport as? OBDStreamTransport else { return [] }
+        await commandPermit.acquire()
+        let clamped = min(max(duration, 0.5), 15.0)
+        let box = MonitorLineBox()
+        streamTransport.streamLineHandler = { line in box.append(line) }
+        // ATMA has no reliable "OK" — send it in normal command mode first;
+        // clones that reject it reply "?" and simply produce an empty sample.
+        _ = try? await sendRawUnlocked("ATMA", timeout: 1.5)
+        await streamTransport.setStreamingMode(true)
+        try? await Task.sleep(nanoseconds: UInt64(clamped * 1_000_000_000))
+        // Any single character aborts monitoring — send a bare space (no CR)
+        // so it isn't parsed as a command.
+        await streamTransport.writeRawByte(0x20)
+        // Let the adapter emit its '>' prompt, then leave streaming mode and
+        // resync with a normal query so the session state stays coherent.
+        try? await Task.sleep(nanoseconds: 200_000_000)
+        await streamTransport.setStreamingMode(false)
+        streamTransport.streamLineHandler = nil
+        _ = try? await sendRawUnlocked("ATI", timeout: 1.5)
+        await commandPermit.release()
+        return box.lines
+    }
+
     /// Applies adaptive timing (`ATAT1`/`ATAT2`) and ELM327 timeout (`ATSTxx`) for faster clone polling.
     public func applySpeedProfile(_ profile: ELMSpeedProfile) async {
         _ = try? await sendRaw(profile.adaptiveTimingCmd, timeout: 1.5)
         _ = try? await sendRaw(profile.timeoutCmd, timeout: 1.5)
     }
 
+    /// Sends a keep-alive ("tester present") frame if one is due.
+    ///
+    /// Deadline-based and non-blocking: if the interval hasn't elapsed, or
+    /// another adapter transaction currently holds the command permit, this
+    /// returns immediately rather than queueing behind in-flight work. The
+    /// request timeout is capped short so a missed keep-alive can't itself
+    /// stall a polling lane; missed pings are logged, not retried, because
+    /// the next tick will try again.
     public func sendTesterPresentIfDue(at date: Date = Date()) async {
         guard let command = profile.polling.testerPresentCommand,
               let interval = profile.polling.testerPresentIntervalSeconds,
               interval > 0 else { return }
         if let last = lastTesterPresentAt, date.timeIntervalSince(last) < interval { return }
-        lastTesterPresentAt = date
+
+        let acquired = await commandPermit.tryAcquire()
+        guard acquired else { return }   // skip rather than queue; retry next tick
+
         let header = profile.polling.testerPresentHeader ?? profile.ecuProfiles.first?.header
-        _ = try? await sendRaw(command, timeout: profile.polling.requestTimeoutSeconds, header: header)
+        let timeout = min(profile.polling.requestTimeoutSeconds, 0.3)
+        do {
+            if let header {
+                try await setTargetECUUnlocked(header: header, receiveFilter: nil)
+            }
+            _ = try await sendRawUnlocked(command, timeout: timeout)
+            lastTesterPresentAt = date
+        } catch {
+            AppLogger.shared.warn(.obd, "Keepalive \(command) missed: \(error.localizedDescription)")
+        }
+        await commandPermit.release()
+    }
+
+    /// Cheap link check: can the adapter itself still answer a read-only
+    /// identity command? Any response (even `?`) proves the adapter is
+    /// present; only a transport error or timeout means it's gone. Used to
+    /// distinguish a wedged/unplugged adapter from a silent vehicle bus.
+    public func isAdapterResponsive() async -> Bool {
+        await commandPermit.acquire()
+        let response: String
+        do {
+            response = try await sendRawUnlocked("ATI", timeout: 1.5)
+        } catch {
+            await commandPermit.release()
+            return false
+        }
+        await commandPermit.release()
+        return !response.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
     /// Queries multiple Mode 01 PIDs in batches of up to 6 PIDs per CAN frame (`01 0C 0D 05 ...`),
@@ -716,7 +821,8 @@ public actor ELM327Session {
         _ pids: [OBDPIDDefinition],
         useBatch: Bool = true,
         singleFrameHint: Bool = true,
-        header: String = ""
+        header: String = "",
+        requestTimeoutSeconds: TimeInterval? = nil
     ) async -> [UInt8: Double] {
         guard !pids.isEmpty else { return [:] }
         let targetHeader = header.isEmpty ? (profile.ecuProfiles.first?.header ?? "7E0") : header
@@ -729,8 +835,29 @@ public actor ELM327Session {
                 if Task.isCancelled { break }
                 let chunk = Array(pids[idx..<min(idx + chunkSize, pids.count)])
                 let cmd = "01" + chunk.map { String(format: "%02X", $0.id) }.joined()
-                if let bytes = try? await queryHexBytes(cmd, expectedHeaderByte: 0x41, header: targetHeader),
-                   bytes.count > 2 {
+                var bytes: [UInt8]?
+                var transportDead = false
+                do {
+                    bytes = try await queryHexBytes(cmd, expectedHeaderByte: 0x41, header: targetHeader,
+                                                    timeoutSeconds: requestTimeoutSeconds)
+                } catch let error as OBDTransportError {
+                    switch error {
+                    case .timeout, .notConnected: transportDead = true
+                    default: break
+                    }
+                } catch is CancellationError {
+                    transportDead = true
+                } catch {
+                    // NO DATA / negative response / decode failure → per-PID fallback
+                }
+                if transportDead {
+                    // A transport timeout means the link is wedged, not that the
+                    // ECU rejected the batch — per-PID retries would only burn
+                    // the caller's time budget. Return what we have so far.
+                    AppLogger.shared.debug(.poll, "Mode01 batch \(cmd) aborted: transport unavailable")
+                    break
+                }
+                if let bytes, bytes.count > 2 {
                     let parsed = Self.decodeBatchMode01Response(bytes: bytes, expectedPIDs: chunk)
                     if !parsed.isEmpty {
                         for (k, v) in parsed {
@@ -747,7 +874,8 @@ public actor ELM327Session {
                 // Fallback for clones/ECUs that reject multi-PID Mode 01
                 for pid in chunk {
                     if Task.isCancelled { break }
-                    if let val = await querySingleMode01(pid, singleFrameHint: singleFrameHint, header: targetHeader) {
+                    if let val = await querySingleMode01(pid, singleFrameHint: singleFrameHint, header: targetHeader,
+                                                       requestTimeoutSeconds: requestTimeoutSeconds) {
                         out[pid.id] = val
                     }
                 }
@@ -758,17 +886,20 @@ public actor ELM327Session {
 
         for pid in pids {
             if Task.isCancelled { break }
-            if let val = await querySingleMode01(pid, singleFrameHint: singleFrameHint, header: targetHeader) {
+            if let val = await querySingleMode01(pid, singleFrameHint: singleFrameHint, header: targetHeader,
+                                               requestTimeoutSeconds: requestTimeoutSeconds) {
                 out[pid.id] = val
             }
         }
         return out
     }
 
-    private func querySingleMode01(_ pid: OBDPIDDefinition, singleFrameHint: Bool, header: String = "7E0") async -> Double? {
+    private func querySingleMode01(_ pid: OBDPIDDefinition, singleFrameHint: Bool, header: String = "7E0",
+                                   requestTimeoutSeconds: TimeInterval? = nil) async -> Double? {
         if singleFrameHint {
             let hintedCmd = pid.command + "1"
-            if let bytes = try? await queryHexBytes(hintedCmd, expectedHeaderByte: 0x41, header: header),
+            if let bytes = try? await queryHexBytes(hintedCmd, expectedHeaderByte: 0x41, header: header,
+                                                    timeoutSeconds: requestTimeoutSeconds),
                bytes.count >= 2 + pid.byteLength,
                let val = pid.decode(Array(bytes.dropFirst(2))) {
                 traceRecorder.annotateLatest(profileID: profile.id, header: header, command: hintedCmd,
@@ -776,7 +907,8 @@ public actor ELM327Session {
                 return val
             }
         }
-        if let bytes = try? await queryHexBytes(pid.command, expectedHeaderByte: 0x41, header: header),
+        if let bytes = try? await queryHexBytes(pid.command, expectedHeaderByte: 0x41, header: header,
+                                                timeoutSeconds: requestTimeoutSeconds),
            bytes.count >= 2 + pid.byteLength {
             let value = pid.decode(Array(bytes.dropFirst(2)))
             traceRecorder.annotateLatest(profileID: profile.id, header: header, command: pid.command,

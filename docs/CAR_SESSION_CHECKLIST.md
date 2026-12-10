@@ -20,6 +20,32 @@
 - [ ] Swipe left/right on Live page → pages change (Charts + Custom too)
 - [ ] Tap tab bar icons → single tap switches (Cockpit/Track/Vehicle/Settings)
 
+## Phase 1b — Factory-grade polling pipeline (NEW — verify this build)
+
+The poll loop is now split into fast + slow lanes. Verify via MCP
+(`carobd_get_diagnostics` / `carobd_get_logs`) or just watch gauges:
+
+- [ ] **Fast cycle time**: `carobd_get_diagnostics` → `fast_poll_cycle_ms`
+      should be **< 500ms** (was 4–8s when degraded). Also note
+      `fast_cycle_p50_ms` / `fast_cycle_p95_ms` — p95 should stay < ~800ms.
+- [ ] **Slow lane alive**: `slow_poll_cycle_ms` ~300ms+; custom sensors
+      (oil temp, voltage, gear) still update — check Custom page.
+- [ ] **Gauge smoothness**: RPM/speed/throttle should update several times
+      per second, not step once per ~1s. Watch while idling.
+- [ ] **Priority preemption**: open Charts page → charted sensors should
+      visibly refresh faster than off-screen ones; leave → they settle back.
+- [ ] **Degradation test** (the money shot): leave app connected 20–30 min,
+      or gently interfere with the adapter. Fast gauges should keep updating
+      even if custom sensors lag; `backoff=` appears in poll logs if the
+      link strains. Watchdog should still reconnect on adapter pull.
+- [ ] **`monitor_probe` (ATMA test)**: run
+      `carobd_control_monitoring` action=`monitor_probe`, value=`5`.
+      Report `line_count` + `can_headers` + a few `sample_lines`.
+      - `line_count: 0` → clone ignores ATMA or bus is silent (expected)
+      - Lines with `7E8`/`7E9` headers → bus broadcasts CAN traffic (interesting!)
+      - Any `NO DATA`/garbage flood → clone's ATMA is junk, ignore it
+- [ ] After probe: confirm gauges resumed normally (session resynced).
+
 ## Phase 2 — Fuel level hunt (5 min) — THE BIG ONE
 
 Run via `carobd_query_obd` or direct AT session. Order = most promising first.
@@ -64,7 +90,7 @@ ATCRA 7CE
 - [ ] Commanded Equivalence Ratio — was pinned 2.0 engine-off; should read ~1.0 running
 - [ ] Boost under acceleration — should rise positive psi (turbo check)
 - [ ] Fuel trims STFT/LTFT both banks while driving
-- [ ] Poll cycle time — check logs; should be ~500ms not 4–8s (battery permitting)
+- [ ] Poll cycle time — `fast_poll_cycle_ms` should be ~150–400ms, p95 < 800ms (battery permitting); slow lane handles the rest separately
 
 ## Phase 4 — Report back
 

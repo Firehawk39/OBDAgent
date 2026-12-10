@@ -54,8 +54,18 @@ struct SensorPollDemand: Equatable {
 final class OBDViewModel: ObservableObject, MCPToolDelegate {
     @Published var isConnected = false
     @Published var isConnecting = false
+    /// Deterministic connect checklist. `isConnecting` remains the coarse gate
+    /// used by existing buttons; this drives the staged progress UI.
+    @Published private(set) var connectionStage: ConnectionStage = .idle
     @Published var isDemoMode = false
     @Published var statusText = "Disconnected"
+    // Phase 2 resilience: re-linking state surfaced in UI + diagnostics.
+    @Published var isRelinking = false
+    @Published var relinkAttempts = 0
+    @Published var relinkReason = ""
+    @Published var relinkBackoffMs = 0
+    @Published var linkFailureKind: LinkFailureKind = .none
+    @Published var lastDisconnectReason = ""
     @Published var adapterInfo = ""
     @Published var connectionType: AdapterConnectionType = AdapterConnectionType(rawValue: UserDefaults.standard.string(forKey: "CarOBD.ConnType") ?? "") ?? .ble
     @Published var wifiHost: String = UserDefaults.standard.string(forKey: "CarOBD.WifiHost") ?? "192.168.0.10"
@@ -72,10 +82,24 @@ final class OBDViewModel: ObservableObject, MCPToolDelegate {
             CSTheme.accentIndex = accentIndex
         }
     }
-    @Published var liveValues: [UInt8: Double] = [:]
-    @Published var customValues: [String: Double] = [:]
+    /// Raw telemetry, written at poll rate. Not published: internal consumers
+    /// (trip computer, calculated engine, CSV recording, MCP) read it directly.
+    var liveValues: [UInt8: Double] = [:]
+    var customValues: [String: Double] = [:]
+    /// Throttled UI snapshots (≤10 Hz). Views read these so the dashboard is
+    /// not invalidated on every poll. Numeric text updates from here and is
+    /// never animated.
+    @Published private(set) var uiLiveValues: [UInt8: Double] = [:]
+    @Published private(set) var uiCustomValues: [String: Double] = [:]
+    private var readoutGate = ReadoutGate(minInterval: 0.1)
+    /// Readout diagnostics (not published — read through MCP on demand).
+    private var lastUiPublishAt: Date?
+    private(set) var uiPublishIntervalMs = 0
+    private(set) var uiPublishDropped = 0
     @Published var customTextValues: [String: String] = [:]
-    @Published private(set) var obdSnapshot: OBDDataSnapshot = .empty
+    /// Internal only. MCP/logging read it directly; it is not a view source,
+    /// so it must not invalidate the dashboard on every poll cycle.
+    private(set) var obdSnapshot: OBDDataSnapshot = .empty
     @Published var dtcs: [DiagnosticTroubleCode] = []
     @Published var vin: String = "-"
     @Published var terminalLog: [String] = []
@@ -101,30 +125,44 @@ final class OBDViewModel: ObservableObject, MCPToolDelegate {
     @Published var supportedStandardPIDs: Set<UInt8> = []
     @Published var ecuProbeResults: [ECUProbeResult] = []
     @Published var isECUDiscoveryComplete = false
-    @Published var tripComputer = TripComputer()
-    @Published var accelTimer = AccelerationTimer()
+    // Raw internal state. Views read it on the ≤10 Hz `uiLiveValues` flush,
+    // so it must not publish per poll cycle (that would invalidate the whole
+    // dashboard at link rate and defeat the readout coalescer).
+    var tripComputer = TripComputer()
+    var accelTimer = AccelerationTimer()
     @Published var driveTimerAccumulated: TimeInterval = 0
     @Published var driveTimerSegmentStart: Date? = nil
     @Published var driveTimerUserPaused: Bool = false
     @Published var isRecordingCSV = false
-    @Published var recordedSampleCount = 0
+    var recordedSampleCount = 0
     @Published var lastCSVURL: URL?
     @Published var lastGPXURL: URL?
     @Published var gpsEnabled = false
     @Published var isDashboardPolling = false
-    @Published var lastPollCycleMs = 0
-    @Published var lastPriorityPollMs = 0
-    @Published var lastPriorityUpdateIntervalMs = 0
-    @Published var rpmHistory: [Double] = []
-    @Published var speedHistory: [Double] = []
-    @Published var boostHistory: [Double] = []
-    @Published var coolantHistory: [Double] = []
-    @Published var oilTempHistory: [Double] = []
-    @Published var throttleHistory: [Double] = []
-    @Published var sensorHistories: [String: [Double]] = [:]
-    @Published var calculatedSnapshot = CalculatedSensorSnapshot()
+    // Cycle timings are diagnostics, not animation state. Keeping them
+    // non-published means each poll cycle does not invalidate the dashboard;
+    // the Diagnostics screen refreshes at the 10 Hz readout cadence instead.
+    var lastPollCycleMs = 0
+    var lastSlowCycleMs = 0
+    var lastPriorityPollMs = 0
+    var lastPriorityUpdateIntervalMs = 0
+    var rpmHistory: [Double] = []
+    var speedHistory: [Double] = []
+    var boostHistory: [Double] = []
+    var coolantHistory: [Double] = []
+    var oilTempHistory: [Double] = []
+    var throttleHistory: [Double] = []
+    var sensorHistories: [String: [Double]] = [:]
+    @Published private(set) var uiRpmHistory: [Double] = []
+    @Published private(set) var uiSpeedHistory: [Double] = []
+    @Published private(set) var uiBoostHistory: [Double] = []
+    @Published private(set) var uiCoolantHistory: [Double] = []
+    @Published private(set) var uiOilTempHistory: [Double] = []
+    @Published private(set) var uiThrottleHistory: [Double] = []
+    @Published private(set) var uiSensorHistories: [String: [Double]] = [:]
+    var calculatedSnapshot = CalculatedSensorSnapshot()
     @Published var importedLogs: [ImportedTelemetryLog] = []
-    @Published var activeTrip = ActiveTripTracker()
+    var activeTrip = ActiveTripTracker()
     @Published var savedTrips: [TripRecord] = TripLogbookStore.load()
     @Published var fuelLogs: [FuelFillUpRecord] = FuelLogStore.load()
     @Published var maintenanceItems: [MaintenanceItem] = MaintenanceStore.load()
@@ -183,6 +221,9 @@ final class OBDViewModel: ObservableObject, MCPToolDelegate {
     /// fuel rate needs MAF/IAT/lambda/0x5E), `TripComputer`, and the
     /// active-trip tracker. Fast-tier PIDs are unioned in at poll time.
     private static let coreStandardPollIDs: Set<UInt8> = [0x05, 0x0F, 0x10, 0x24, 0x33, 0x42, 0x44, 0x5E]
+    /// Upper bound on fast-lane Mode 01 PIDs so a busy custom canvas can't
+    /// flood the link and starve every other update.
+    private static let maxFastLanePIDs = 18
 
     func reportSensorDemand(_ demand: SensorPollDemand?) {
         if sensorDemand != demand { sensorDemand = demand }
@@ -195,8 +236,16 @@ final class OBDViewModel: ObservableObject, MCPToolDelegate {
     private var pollingTask: Task<Void, Never>?
     private var customPollingTask: Task<Void, Never>?
     private var dashboardPollingTask: Task<Void, Never>?
+    private var slowPollingTask: Task<Void, Never>?
+    /// Last time the slow lane produced any OBD value — used by the fast
+    /// lane's watchdog to distinguish "fast lane starved" from "link dead".
+    private var lastSlowLaneDataAt: Date?
+    /// Rolling fast-cycle timings for p50/p95 diagnostics (Phase 0 telemetry).
+    private var fastCycleSamples: [Int] = []
     private var dashboardPollingGeneration: Int = 0
     private var connectionGeneration: Int = 0
+    private var relinkTask: Task<Void, Never>?
+    private var reconnectBackoff = ReconnectBackoff()
     private var lastPriorityUpdateAt: Date?
     private var snapshotValues: [String: SensorValue] = [:]
     private var snapshotTextValues: [String: SensorTextValue] = [:]
@@ -309,12 +358,12 @@ final class OBDViewModel: ObservableObject, MCPToolDelegate {
         UserDefaults.standard.set(port, forKey: "CarOBD.WifiPort")
     }
 
-    func connectSelectedAdapter() {
+    func connectSelectedAdapter(preserveTelemetry: Bool = false) {
         switch connectionType {
         case .ble:
-            connectBLE(deviceID: selectedBLEDeviceID, deviceName: selectedBLEDeviceName)
+            connectBLE(deviceID: selectedBLEDeviceID, deviceName: selectedBLEDeviceName, preserveTelemetry: preserveTelemetry)
         case .wifi:
-            connectWiFi(host: wifiHost, port: UInt16(wifiPort) ?? 35000)
+            connectWiFi(host: wifiHost, port: UInt16(wifiPort) ?? 35000, preserveTelemetry: preserveTelemetry)
         }
     }
 
@@ -323,38 +372,47 @@ final class OBDViewModel: ObservableObject, MCPToolDelegate {
         connect(using: MockTransport(dynamicSimulation: true), label: "Demo ELM327")
     }
 
-    func connectBLE(deviceID: UUID? = nil, deviceName: String? = nil) {
+    func connectBLE(deviceID: UUID? = nil, deviceName: String? = nil, preserveTelemetry: Bool = false) {
         isDemoMode = false
         let targetID = deviceID ?? selectedBLEDeviceID
         let label = (deviceName?.isEmpty == false ? deviceName! : (selectedBLEDeviceName.isEmpty ? "BLE Adapter" : selectedBLEDeviceName))
         #if canImport(CoreBluetooth)
         let ble = BLETransport(targetPeripheralUUID: targetID)
-        // Adapter pulled / out of range / powered off → drop the session
-        // immediately instead of polling a dead link until the watchdog fires.
+        // Adapter pulled / out of range / powered off → schedule a re-link
+        // with backoff instead of leaving the session disconnected.
         ble.onUnexpectedDisconnect = { [weak self] in
             Task { @MainActor [weak self] in
-                guard let self, self.isConnected else { return }
-                self.disconnect()
-                self.logEvent("BLE link lost — adapter disconnected")
+                guard let self else { return }
+                guard self.isConnected || self.isConnecting || self.session != nil else { return }
+                self.scheduleRelink(reason: "BLE link lost — adapter disconnected", preserveTelemetry: true)
             }
         }
-        connect(using: ble, label: label)
+        connect(using: ble, label: label, preserveTelemetry: preserveTelemetry)
         #endif
     }
 
-    func connectWiFi(host: String = "192.168.0.10", port: UInt16 = 35000) {
+    func connectWiFi(host: String = "192.168.0.10", port: UInt16 = 35000, preserveTelemetry: Bool = false) {
         isDemoMode = false
         saveWiFiEndpoint(host: host, port: String(port))
         #if canImport(Network)
         if let transport = try? WiFiTransport(host: host, port: port) {
-            connect(using: transport, label: "Wi-Fi \(host):\(port)")
+            transport.onUnexpectedDisconnect = { [weak self] in
+                Task { @MainActor [weak self] in
+                    guard let self else { return }
+                    guard self.isConnected || self.isConnecting || self.session != nil else { return }
+                    self.scheduleRelink(reason: "Wi-Fi link lost", preserveTelemetry: true)
+                }
+            }
+            connect(using: transport, label: "Wi-Fi \(host):\(port)", preserveTelemetry: preserveTelemetry)
         }
         #endif
     }
 
-    private func connect(using transport: OBDTransport, label: String) {
+    private func connect(using transport: OBDTransport, label: String, preserveTelemetry: Bool = false) {
         connectionGeneration += 1
         let connectGeneration = connectionGeneration
+        relinkTask?.cancel()   // retry path clears this before calling connect
+        relinkTask = nil
         pollingTask?.cancel()
         pollingTask = nil
         customPollingTask?.cancel()
@@ -363,15 +421,21 @@ final class OBDViewModel: ObservableObject, MCPToolDelegate {
         dashboardPollingGeneration += 1
         dashboardPollingTask?.cancel()
         dashboardPollingTask = nil
+        slowPollingTask?.cancel()
+        slowPollingTask = nil
         isDashboardPolling = false
         lastPriorityPollMs = 0
         lastPriorityUpdateIntervalMs = 0
         lastPriorityUpdateAt = nil
+        lastSlowLaneDataAt = nil
+        lastSlowCycleMs = 0
+        fastCycleSamples = []
         isECUDiscoveryComplete = false
         ecuProbeResults = []
         isConnecting = true
-        clearTelemetryState()
-        statusText = "Connecting to ELM (\(label))..."
+        connectionStage = .bluetoothConnecting
+        if !preserveTelemetry { clearTelemetryState() }
+        statusText = isRelinking ? "Re-linking (\(label))…" : "Connecting to ELM (\(label))..."
         logEvent("connect(\(label)) started")
         let adapterProfile: AdapterProfile
         if label.localizedCaseInsensitiveContains("wi-fi") {
@@ -384,7 +448,12 @@ final class OBDViewModel: ObservableObject, MCPToolDelegate {
         let sessionProfile = SessionProfile(
             id: "hyundai.i20.bc3.\(adapterProfile.kind.rawValue)",
             displayName: "Hyundai i20 BC3",
-            adapter: adapterProfile
+            adapter: adapterProfile,
+            polling: PollingPolicy(
+                testerPresentCommand: "3E00",
+                testerPresentHeader: "7E0",
+                testerPresentIntervalSeconds: 2.0
+            )
         )
         let newSession = ELM327Session(transport: transport, profile: sessionProfile)
         self.session = newSession
@@ -393,15 +462,25 @@ final class OBDViewModel: ObservableObject, MCPToolDelegate {
                 adapterInfo = try await newSession.initialize()
                 guard connectionGeneration == connectGeneration else { return }
                 isConnected = true
+                isRelinking = false
+                relinkAttempts = 0
+                relinkReason = ""
+                relinkBackoffMs = 0
+                linkFailureKind = .none
+                reconnectBackoff.reset()
+                relinkTask = nil
                 // A vehicle's supported-PID set is effectively static. Use the
                 // cached set for instant first paint, then refresh the scan in
                 // the background — a stale cache or different vehicle self-corrects.
                 let cachedPIDs = Self.loadCachedSupportedPIDs()
                 if cachedPIDs.isEmpty {
+                    connectionStage = .pidScan(progress: 0)
                     statusText = "ELM Connected (\(adapterInfo)) • Scanning supported PIDs..."
                     supportedStandardPIDs = await newSession.scanSupportedMode01PIDs()
+                    connectionStage = .pidScan(progress: 1)
                     Self.saveCachedSupportedPIDs(supportedStandardPIDs)
                 } else {
+                    connectionStage = .pidCacheHit
                     supportedStandardPIDs = cachedPIDs
                 }
                 guard connectionGeneration == connectGeneration else { return }
@@ -425,21 +504,35 @@ final class OBDViewModel: ObservableObject, MCPToolDelegate {
                 }
                 try? await Task.sleep(nanoseconds: 300_000_000)
                 guard connectionGeneration == connectGeneration else { return }
+                connectionStage = .ecuProbe
                 ecuProbeResults = await newSession.probeECUs()
                 guard connectionGeneration == connectGeneration else { return }
                 isECUDiscoveryComplete = true
+                connectionStage = .vinFetch
                 await fetchVIN()
                 guard connectionGeneration == connectGeneration else { return }
                 let onlineECUs = ecuProbeResults.filter { $0.responded }.count
+                connectionStage = .live
                 statusText = "Connected • \(supportedStandardPIDs.count) PIDs • \(onlineECUs) ECUs"
+                flushReadouts(force: true)
                 logEvent("connect(\(label)) success: \(statusText)")
             } catch {
                 guard connectionGeneration == connectGeneration else { return }
                 isConnecting = false
                 isConnected = false
                 isDemoMode = false
-                statusText = "Error: \(error.localizedDescription)"
-                logEvent("connect(\(label)) failed: \(error.localizedDescription)")
+                let message = error.localizedDescription
+                let failedStage = connectionStage.stepName
+                let failedStep = connectionStage.activeStep
+                connectionStage = .failed(stage: failedStage, step: failedStep, message: message)
+                statusText = isRelinking ? "Re-link failed: \(message)" : "Error: \(message)"
+                lastDisconnectReason = message
+                linkFailureKind = .transportDead
+                logEvent("connect(\(label)) failed: \(message)")
+                if isRelinking {
+                    let reason = relinkReason.isEmpty ? message : relinkReason
+                    scheduleRelink(reason: reason, preserveTelemetry: true)
+                }
             }
         }
     }
@@ -476,6 +569,22 @@ final class OBDViewModel: ObservableObject, MCPToolDelegate {
         ecuProbeResults = []
         supportedStandardPIDs = []
         lastPriorityUpdateAt = nil
+
+        // Clear the published readout snapshot in the same pass so a
+        // disconnect never leaves a stale gauge on screen.
+        readoutGate.reset()
+        lastUiPublishAt = nil
+        uiPublishIntervalMs = 0
+        uiPublishDropped = 0
+        uiLiveValues = [:]
+        uiCustomValues = [:]
+        uiRpmHistory = []
+        uiSpeedHistory = []
+        uiBoostHistory = []
+        uiCoolantHistory = []
+        uiOilTempHistory = []
+        uiThrottleHistory = []
+        uiSensorHistories = [:]
     }
 
     /// Canonical engine-oil-temperature PID: exact "[ECM] Engine oil
@@ -489,20 +598,82 @@ final class OBDViewModel: ObservableObject, MCPToolDelegate {
             }
     }
 
-    func disconnect() {
+    /// Schedules an automatic re-connect after a link failure, preserving
+    /// last-known telemetry (gauges hold their last reading, marked stale,
+    /// and snap back on the first good cycle) instead of blanking out.
+    /// Retries back off exponentially (5s, 10s, 20s, … capped at 300s).
+    func scheduleRelink(reason: String, preserveTelemetry: Bool = true) {
+        if isRelinking && relinkTask != nil && !isConnected && !isConnecting {
+            // A retry is already pending; don't schedule a second one or
+            // double-count backoff. Just update the reported reason.
+            if !reason.isEmpty {
+                relinkReason = reason
+                lastDisconnectReason = reason
+            }
+            return
+        }
+
+        relinkTask?.cancel()
+        relinkTask = nil
+
+        isRelinking = true
+        if !reason.isEmpty { relinkReason = reason }
+        lastDisconnectReason = relinkReason
+        if linkFailureKind == .none { linkFailureKind = .transportDead }
+
+        let delay = reconnectBackoff.nextDelaySeconds()
+        relinkAttempts = reconnectBackoff.attempts
+        relinkBackoffMs = Int(delay * 1000)
+        let attempt = relinkAttempts
+        connectionStage = .relinking(attempt: attempt)
+
+        AppLogger.shared.warn(.app,
+            "Re-linking adapter (attempt \(attempt), retry in \(relinkBackoffMs)ms): \(relinkReason)")
+        logEvent("Re-link scheduled (attempt \(attempt)): \(relinkReason)", level: .warn)
+
+        disconnect(preserveTelemetry: preserveTelemetry, keepRelinking: true)
+
+        // disconnect() rewrites status; restore the re-linking presentation.
+        isRelinking = true
+        statusText = "Re-linking… (attempt \(attempt))"
+
+        let sleepNs = UInt64(max(0, delay) * 1_000_000_000)
+        relinkTask = Task { [weak self] in
+            if sleepNs > 0 { try? await Task.sleep(nanoseconds: sleepNs) }
+            guard let self, !Task.isCancelled else { return }
+            self.relinkTask = nil
+            if !self.isConnected && !self.isConnecting {
+                self.connectSelectedAdapter(preserveTelemetry: preserveTelemetry)
+            }
+        }
+    }
+
+    func disconnect(preserveTelemetry: Bool = false, keepRelinking: Bool = false) {
         connectionGeneration += 1
         pollingTask?.cancel()
         pollingTask = nil
         customPollingTask?.cancel()
         customPollingTask = nil
-        dashboardPollingGeneration += 1
         dashboardPollingTask?.cancel()
         dashboardPollingTask = nil
+        slowPollingTask?.cancel()
+        slowPollingTask = nil
         isPollingCustom = false
         isDashboardPolling = false
         isECUDiscoveryComplete = false
         isConnecting = false
         isDemoMode = false
+        if !keepRelinking {
+            relinkTask?.cancel()
+            relinkTask = nil
+            isRelinking = false
+            relinkAttempts = 0
+            relinkReason = ""
+            relinkBackoffMs = 0
+            linkFailureKind = .none
+            lastDisconnectReason = ""
+            reconnectBackoff.reset()
+        }
         updateDriveTimerForEngineState(at: Date(), forceStop: true)
         if isRecordingCSV { stopCSVRecording() }
         if activeTrip.isActive { finishAndSaveTrip() }
@@ -511,15 +682,18 @@ final class OBDViewModel: ObservableObject, MCPToolDelegate {
         isConnected = false
         adapterInfo = ""
         statusText = "Disconnected"
-        clearTelemetryState()
+        if !keepRelinking {
+            connectionStage = .idle
+        }
+        if !preserveTelemetry { clearTelemetryState() }
         Task {
             await sessionToDisconnect?.disconnect()
             // A fast reconnect may already own the view model. Do not let the
             // old disconnect completion overwrite the new connection state.
-            if self.session == nil {
+            if self.session == nil && !self.isConnected {
                 isConnected = false
                 adapterInfo = ""
-                statusText = "Disconnected"
+                if !keepRelinking && !isRelinking { statusText = "Disconnected" }
             }
         }
     }
@@ -529,6 +703,8 @@ final class OBDViewModel: ObservableObject, MCPToolDelegate {
             dashboardPollingGeneration += 1
             dashboardPollingTask?.cancel()
             dashboardPollingTask = nil
+            slowPollingTask?.cancel()
+            slowPollingTask = nil
             isDashboardPolling = false
             logEvent("Dashboard polling stopped")
             return
@@ -538,6 +714,8 @@ final class OBDViewModel: ObservableObject, MCPToolDelegate {
         // before starting a new generation so reconnecting cannot toggle it off.
         dashboardPollingTask?.cancel()
         dashboardPollingTask = nil
+        slowPollingTask?.cancel()
+        slowPollingTask = nil
         guard isConnected, let session = session else {
             isDashboardPolling = false
             logEvent("Dashboard polling not started: adapter is disconnected", level: .warn, category: .poll)
@@ -547,113 +725,84 @@ final class OBDViewModel: ObservableObject, MCPToolDelegate {
         dashboardPollingGeneration += 1
         let generation = dashboardPollingGeneration
         isDashboardPolling = true
-        logEvent("Dashboard polling started")
+        lastSlowLaneDataAt = nil
+        lastSlowCycleMs = 0
+        fastCycleSamples = []
+        logEvent("Dashboard polling started (fast + slow lanes)")
         if !activeTrip.isActive { startTrip() }
-        dashboardPollingTask = Task { [weak self] in
+        dashboardPollingTask = startFastPollingLane(session: session, generation: generation)
+        slowPollingTask = startSlowPollingLane(session: session, generation: generation)
+    }
+
+    /// Fast lane: latency-sensitive Mode 01 PIDs on their own task so slower
+    /// tier/custom requests can never delay a fast publish. Adaptive backoff
+    /// widens the idle interval only when cycles turn pathological, keeping a
+    /// degrading clone adapter from spiralling into multi-second cycles.
+    private func startFastPollingLane(session: ELM327Session, generation: Int) -> Task<Void, Never> {
+        Task { [weak self] in
             guard let self = self else { return }
             await session.applySpeedProfile(self.settings.elmSpeedProfile)
-            // Start on tick 1 so the first cycle contains only fast requests;
-            // tick 0 would also make every normal/slow tier due at startup.
-            var tick = 1
-            var nextStandardRequestTick: [UInt8: Int] = [:]
-            var nextCustomRequestTick: [String: Int] = [:]
+            var cycleIndex = 0
+            // Watchdog: cheap ELM327 clones + iOS BLE can wedge into multi-second
+            // stalls (measured up to 15s with zero traffic). Reconnect only when
+            // the fast lane is empty AND the slow lane has also gone silent —
+            // a starved fast lane alone is not proof the link is dead.
+            var consecutiveDeadCycles = 0
+            var strainedStreak = 0
+            var calmStreak = 0
+            var backoffMs = 0
 
             defer {
                 // An old task must never clear the state of a newer connection.
                 if self.dashboardPollingGeneration == generation {
                     self.dashboardPollingTask = nil
-                    self.isDashboardPolling = false
-                    self.logEvent("Dashboard polling stopped")
+                    self.isDashboardPolling = self.slowPollingTask != nil
+                    self.logEvent("Fast polling lane stopped")
                 }
             }
 
-            // ── Tier definitions ─────────────────────────────────────────────
-            // Tier 1 (every tick):  RPM, speed, MAP/boost, TPS, engine load,
-            //                       O2/lambda (0x49) — the 6 that need 10 Hz.
-
-            // Tier 2 (every tier2Every ticks):  coolant, throttle 2, voltage,
-            //                       oil temp (22E001), boost throttle (22E003),
-            //                       knock/misfire (22E00A, 22E00D) — ~3 Hz.
-
-            // Tier 3 (every tier3Every ticks):  odometer (22E009, 22B002),
-            //                       GPF differential pressure (22E002),
-            //                       injector pulse widths (22E002) — ~1 Hz.
-            // ─────────────────────────────────────────────────────────────────
-
-            // Watchdog: cheap ELM327 clones + iOS BLE can wedge into multi-second
-            // stalls (measured up to 15s with zero traffic). If every request in
-            // a cycle fails repeatedly, the link is likely dead — reconnect.
-            var consecutiveDeadCycles = 0
-            var lastWatchdogReconnect = Date.distantPast
+            // Short per-request ceiling for the fast lane: ELM327 returns NO
+            // DATA quickly, so a timeout means the BLE link is wedged — fail
+            // fast instead of holding the lane for seconds per request.
+            let fastRequestTimeout: TimeInterval = 0.3
 
             while !Task.isCancelled {
                 let cycleStart = Date()
+                cycleIndex += 1
                 await session.sendTesterPresentIfDue(at: cycleStart)
-                let t2 = max(1, settings.fastSlowTiering ? settings.tier2Every : 1)
-                let t3 = max(1, settings.fastSlowTiering ? settings.tier3Every : 1)
-                let isTier2 = (tick % t2 == 0)
-                let isTier3 = (tick % t3 == 0)
 
-                // ── Standard OBD-II PIDs ──────────────────────────────────────
+                // ── Fast standard OBD-II PIDs ────────────────────────────────
+                // Profile fast tier (RPM, speed, MAP, throttle, load, 0x49)
+                // plus any standard PID the visible UI demanded — priority
+                // preemption bumps chart/gauge sensors into the fast lane.
                 let allStd = supportedStandardPIDs.isEmpty
                     ? PIDRegistry.standardPIDs
                     : PIDRegistry.standardPIDs.filter { supportedStandardPIDs.contains($0.id) }
                 let mode01Header = session.profile.ecuProfiles.first(where: {
                     $0.supportedRequests.contains("0100")
                 })?.header ?? "7E0"
-                let standardRequests = allStd.map { pid in
-                    let id = String(format: "STD_%02X", pid.id)
-                    let policy = session.profile.schedulePolicy(for: id, command: pid.command)
-                    let tier = policy?.tier ?? .normal
-                    let interval = pollInterval(for: tier, policy: policy, tier2: t2, tier3: t3,
-                                                tieringEnabled: settings.fastSlowTiering)
-                    return RequestDefinition(
-                        id: id, command: pid.command, header: mode01Header, tier: tier, intervalTicks: interval
-                    )
-                }
-                let fastStandardIDs = Set(standardRequests.filter { $0.tier == .fast }.map(\.id))
-                let fastStandardToPoll = allStd.filter {
-                    fastStandardIDs.contains(String(format: "STD_%02X", $0.id))
-                }
-                for pid in allStd where !fastStandardIDs.contains(String(format: "STD_%02X", pid.id)) {
-                    let requestID = String(format: "STD_%02X", pid.id)
-                    guard let request = standardRequests.first(where: { $0.id == requestID }) else { continue }
-                    if nextStandardRequestTick[pid.id] == nil {
-                        let interval = request.intervalTicks
-                        nextStandardRequestTick[pid.id] = ((tick + interval - 1) / interval) * interval
-                    }
-                }
-                // Smart sensor polling: when the visible UI reports which
-                // sensors are on screen, skip secondary standard PIDs and
-                // custom groups nobody is displaying. nil demand (first
-                // launch, CSV recording, or smart polling disabled) polls all.
+                // Smart sensor polling: nil demand (first launch, CSV
+                // recording, or smart polling disabled) means fast tier only;
+                // the slow lane covers everything else on its tier schedule.
                 let pollDemand = (settings.smartSensorPolling && !isRecordingCSV) ? sensorDemand : nil
-                let alwaysStandardPollIDs = Set(fastStandardToPoll.map(\.id)).union(Self.coreStandardPollIDs)
-                let stdPollAllowed = { (id: UInt8) -> Bool in
-                    guard let demand = pollDemand else { return true }
-                    return alwaysStandardPollIDs.contains(id) || demand.standardIDs.contains(id)
-                }
-                let dueStandardCandidates = allStd.enumerated().compactMap { index, pid -> (Int, OBDPIDDefinition, Int)? in
+                var fastStandardToPoll = allStd.filter { pid in
                     let requestID = String(format: "STD_%02X", pid.id)
-                    guard !fastStandardIDs.contains(requestID), stdPollAllowed(pid.id),
-                          let dueTick = nextStandardRequestTick[pid.id], dueTick <= tick else { return nil }
-                    return (index, pid, dueTick)
-                }.sorted {
-                    $0.2 == $1.2 ? $0.0 < $1.0 : $0.2 < $1.2
+                    return session.profile.schedulePolicy(for: requestID, command: pid.command)?.tier == .fast
                 }
-                let secondaryStandardToPoll = dueStandardCandidates.prefix(6).map { $0.1 }
-                for pid in secondaryStandardToPoll {
-                    let requestID = String(format: "STD_%02X", pid.id)
-                    let interval = standardRequests.first(where: { $0.id == requestID })?.intervalTicks ?? 1
-                    nextStandardRequestTick[pid.id] = tick + interval
+                if let demand = pollDemand {
+                    let alreadyFast = Set(fastStandardToPoll.map(\.id))
+                    let room = max(0, Self.maxFastLanePIDs - fastStandardToPoll.count)
+                    fastStandardToPoll.append(contentsOf: allStd.filter {
+                        demand.standardIDs.contains($0.id) && !alreadyFast.contains($0.id)
+                    }.prefix(room))
                 }
-                let stdToPoll = fastStandardToPoll + secondaryStandardToPoll
 
                 let fastStdVals = await session.queryMode01Batch(
                     fastStandardToPoll,
                     useBatch: settings.batchMode01,
                     singleFrameHint: settings.singleFrameHint,
-                    header: mode01Header
+                    header: mode01Header,
+                    requestTimeoutSeconds: fastRequestTimeout
                 )
                 guard !Task.isCancelled, dashboardPollingGeneration == generation else { break }
                 let priorityUpdateAt = Date()
@@ -670,9 +819,8 @@ final class OBDViewModel: ObservableObject, MCPToolDelegate {
                 for pid in fastStandardToPoll where fastStdVals[pid.id] == nil {
                     nextLiveValues.removeValue(forKey: pid.id)
                 }
-                // Publish the latency-sensitive standard OBD values before the
-                // slower custom PID queue begins. A missing custom ECU response
-                // must not hold RPM/speed/throttle updates hostage.
+                // Publish the latency-sensitive standard OBD values before any
+                // slower work begins.
                 liveValues = nextLiveValues
                 let commitTime = Date()
                 let now = commitTime
@@ -739,6 +887,233 @@ final class OBDViewModel: ObservableObject, MCPToolDelegate {
                 for (pidId, value) in fastStdVals {
                     appendSensorHistory(key: "STD_\(String(format: "%02X", pidId))", value: value)
                 }
+                flushReadouts()
+
+                updateDriveTimerForEngineState(at: now)
+
+                if activeTrip.isActive {
+                    let oilPid = engineOilTempPID()
+                    let oilC = oilPid.flatMap { customValues[$0.id] }
+                    activeTrip.update(
+                        obdSpeedKmh: liveValues[0x0D].map { $0 * settings.speedCorrectionFactor },
+                        gpsSpeedKmh: gpsEnabled ? gpsManager.latestSpeedKmh : nil,
+                        rpm: liveValues[0x0C],
+                        fuelRateLh: calcSnap.valuesByName["Calculated instant fuel rate (L/h)"],
+                        boostPsi: calcSnap.valuesByName["Calculated boost (psi)"],
+                        coolantC: liveValues[0x05],
+                        oilTempC: oilC,
+                        latitude: gpsEnabled ? gpsManager.latestCoordinate?.latitude : nil,
+                        longitude: gpsEnabled ? gpsManager.latestCoordinate?.longitude : nil,
+                        altitudeMeters: gpsEnabled ? gpsManager.latestAltitudeMeters : nil,
+                        throttlePct: liveValues[0x11],
+                        at: now
+                    )
+                }
+
+                if isRecordingCSV {
+                    var snap: [String: Double] = [:]
+                    for p in PIDRegistry.standardPIDs {
+                        if let v = liveValues[p.id] {
+                            let header = p.unit.isEmpty ? "\(p.name) ()" : "\(p.name) (\(p.unit))"
+                            snap[header] = v
+                        }
+                    }
+                    for p in customPIDs {
+                        if let v = customValues[p.id] {
+                            let u = p.unitLabel
+                            let header = u.isEmpty ? "\(p.name) ()" : "\(p.name) (\(u))"
+                            snap[header] = v
+                        }
+                    }
+                    for (k, v) in calcSnap.valuesByName {
+                        snap[k] = v
+                    }
+                    telemetryRecorder.record(
+                        values: snap,
+                        latitude: gpsEnabled ? gpsManager.latestCoordinate?.latitude : nil,
+                        longitude: gpsEnabled ? gpsManager.latestCoordinate?.longitude : nil,
+                        altitudeMeters: gpsEnabled ? gpsManager.latestAltitudeMeters : nil,
+                        gpsSpeedKmh: gpsEnabled ? gpsManager.latestSpeedKmh : nil,
+                        at: now
+                    )
+                    recordedSampleCount = telemetryRecorder.samples.count
+                }
+
+                // Watchdog: a fast cycle where every request failed while the
+                // slow lane has also been silent means the adapter link is
+                // likely wedged (BLE stall) or the car's OBD port is unplugged.
+                // Before reconnecting, probe whether the *adapter* itself still
+                // answers: adapter responsive + bus silent means the car is
+                // unplugged / ignition off, which reconnecting cannot fix.
+                if fastStdVals.isEmpty {
+                    consecutiveDeadCycles += 1
+                } else {
+                    consecutiveDeadCycles = 0
+                    if linkFailureKind != .none { linkFailureKind = .none }
+                }
+                let slowLaneSilent = lastSlowLaneDataAt
+                    .map { Date().timeIntervalSince($0) > 5 } ?? true
+                if consecutiveDeadCycles >= 5 && slowLaneSilent {
+                    consecutiveDeadCycles = 0
+                    let adapterResponsive = await session.isAdapterResponsive()
+                    if adapterResponsive {
+                        // Adapter alive, vehicle bus silent — don't flap a
+                        // reconnect. Re-check in another few quiet cycles.
+                        let wasFlagged = linkFailureKind != .noVehicleData
+                        linkFailureKind = .noVehicleData
+                        if wasFlagged {
+                            AppLogger.shared.info(.app,
+                                "Watchdog: adapter responsive but no vehicle data — check ignition / OBD port; not reconnecting")
+                        }
+                    } else {
+                        linkFailureKind = .transportDead
+                        scheduleRelink(reason: "Adapter unresponsive", preserveTelemetry: true)
+                        return
+                    }
+                }
+
+                let cycleMs = Int(Date().timeIntervalSince(cycleStart) * 1000)
+                lastPollCycleMs = cycleMs
+                fastCycleSamples.append(cycleMs)
+                if fastCycleSamples.count > 120 {
+                    fastCycleSamples.removeFirst(fastCycleSamples.count - 120)
+                }
+
+                // Adaptive backpressure: only pathological cycles (degraded
+                // link, not merely busy) widen the interval, and only after 3
+                // in a row; recover after 5 calm cycles.
+                let strainThresholdMs = max(settings.pollingIntervalMs * 3, 900)
+                if cycleMs > strainThresholdMs {
+                    strainedStreak += 1
+                    calmStreak = 0
+                    if strainedStreak >= 3 {
+                        backoffMs = min(cycleMs + 150, 2500)
+                    }
+                } else {
+                    calmStreak += 1
+                    strainedStreak = 0
+                    if calmStreak >= 5 { backoffMs = 0 }
+                }
+
+                if cycleIndex == 1 || cycleIndex % 25 == 0 || cycleMs > 600 || liveValues[0x0C] == nil {
+                    let rpmStr = liveValues[0x0C].map { String(format: "%.0f", $0) } ?? "nil"
+                    let level: LogLevel = (liveValues[0x0C] == nil || cycleMs > 800) ? .warn : .debug
+                    AppLogger.shared.log(level, .poll,
+                        "fast=\(cycleIndex) backoff=\(backoffMs)ms priority=\(lastPriorityPollMs)ms " +
+                        "interval=\(lastPriorityUpdateIntervalMs)ms cycle=\(cycleMs)ms " +
+                        "std=\(fastStdVals.count)/\(fastStandardToPoll.count) rpm=\(rpmStr)")
+                }
+
+                // Only sleep the remainder needed to reach the target interval.
+                // If the cycle already took longer, go immediately — no dead wait.
+                let targetMs = max(0, max(settings.pollingIntervalMs, backoffMs) - cycleMs)
+                if targetMs > 0 {
+                    try? await Task.sleep(nanoseconds: UInt64(targetMs) * 1_000_000)
+                }
+            }
+        }
+    }
+
+    /// Slow lane: tiered secondary Mode 01 PIDs and custom UDS PID groups on
+    /// their own cadence. It never blocks the fast lane — the session actor's
+    /// command permit serializes the actual adapter transactions between lanes.
+    private func startSlowPollingLane(session: ELM327Session, generation: Int) -> Task<Void, Never> {
+        Task { [weak self] in
+            guard let self = self else { return }
+            // Start on tick 1 so the first cycle contains only fast requests;
+            // tick 0 would also make every normal/slow tier due at startup.
+            var tick = 1
+            var nextStandardRequestTick: [UInt8: Int] = [:]
+            var nextCustomRequestTick: [String: Int] = [:]
+
+            defer {
+                // An old task must never clear the state of a newer connection.
+                if self.dashboardPollingGeneration == generation {
+                    self.slowPollingTask = nil
+                    self.isDashboardPolling = self.dashboardPollingTask != nil
+                    self.logEvent("Slow polling lane stopped")
+                }
+            }
+
+            // ── Tier definitions ─────────────────────────────────────────────
+            // Tier 1 (fast lane):  RPM, speed, MAP/boost, TPS, engine load,
+            //                       O2/lambda (0x49) — the 6 that need ~10 Hz,
+            //                       plus any UI-demanded standard PIDs.
+
+            // Tier 2 (every tier2Every ticks):  coolant, throttle 2, voltage,
+            //                       oil temp (22E001), boost throttle (22E003),
+            //                       knock/misfire (22E00A, 22E00D) — ~1 Hz.
+
+            // Tier 3 (every tier3Every ticks):  odometer (22E009, 22B002),
+            //                       GPF differential pressure (22E002),
+            //                       injector pulse widths (22E002) — ~0.2 Hz.
+            // ─────────────────────────────────────────────────────────────────
+
+            while !Task.isCancelled {
+                let cycleStart = Date()
+                let t2 = max(1, settings.fastSlowTiering ? settings.tier2Every : 1)
+                let t3 = max(1, settings.fastSlowTiering ? settings.tier3Every : 1)
+                let isTier2 = (tick % t2 == 0)
+                let isTier3 = (tick % t3 == 0)
+
+                // ── Secondary standard OBD-II PIDs ────────────────────────────
+                let allStd = supportedStandardPIDs.isEmpty
+                    ? PIDRegistry.standardPIDs
+                    : PIDRegistry.standardPIDs.filter { supportedStandardPIDs.contains($0.id) }
+                let mode01Header = session.profile.ecuProfiles.first(where: {
+                    $0.supportedRequests.contains("0100")
+                })?.header ?? "7E0"
+                let standardRequests = allStd.map { pid in
+                    let id = String(format: "STD_%02X", pid.id)
+                    let policy = session.profile.schedulePolicy(for: id, command: pid.command)
+                    let tier = policy?.tier ?? .normal
+                    let interval = pollInterval(for: tier, policy: policy, tier2: t2, tier3: t3,
+                                                tieringEnabled: settings.fastSlowTiering)
+                    return RequestDefinition(
+                        id: id, command: pid.command, header: mode01Header, tier: tier, intervalTicks: interval
+                    )
+                }
+                // The fast lane already covers the profile fast tier plus any
+                // UI-demanded standard PIDs — exclude all of it here.
+                var fastLaneRequestIDs = Set(standardRequests.filter { $0.tier == .fast }.map(\.id))
+                // Smart sensor polling: when the visible UI reports which
+                // sensors are on screen, skip secondary standard PIDs and
+                // custom groups nobody is displaying. nil demand (first
+                // launch, CSV recording, or smart polling disabled) polls all.
+                let pollDemand = (settings.smartSensorPolling && !isRecordingCSV) ? sensorDemand : nil
+                if let demand = pollDemand {
+                    for pid in allStd where demand.standardIDs.contains(pid.id) {
+                        fastLaneRequestIDs.insert(String(format: "STD_%02X", pid.id))
+                    }
+                }
+                // Calculated-sensor/trip inputs stay polled regardless of which
+                // page is visible; everything else follows the reported demand.
+                let stdPollAllowed = { (id: UInt8) -> Bool in
+                    guard let demand = pollDemand else { return true }
+                    return Self.coreStandardPollIDs.contains(id) || demand.standardIDs.contains(id)
+                }
+                for pid in allStd where !fastLaneRequestIDs.contains(String(format: "STD_%02X", pid.id)) {
+                    let requestID = String(format: "STD_%02X", pid.id)
+                    guard let request = standardRequests.first(where: { $0.id == requestID }) else { continue }
+                    if nextStandardRequestTick[pid.id] == nil {
+                        let interval = request.intervalTicks
+                        nextStandardRequestTick[pid.id] = ((tick + interval - 1) / interval) * interval
+                    }
+                }
+                let dueStandardCandidates = allStd.enumerated().compactMap { index, pid -> (Int, OBDPIDDefinition, Int)? in
+                    let requestID = String(format: "STD_%02X", pid.id)
+                    guard !fastLaneRequestIDs.contains(requestID), stdPollAllowed(pid.id),
+                          let dueTick = nextStandardRequestTick[pid.id], dueTick <= tick else { return nil }
+                    return (index, pid, dueTick)
+                }.sorted {
+                    $0.2 == $1.2 ? $0.0 < $1.0 : $0.2 < $1.2
+                }
+                let secondaryStandardToPoll = dueStandardCandidates.prefix(6).map { $0.1 }
+                for pid in secondaryStandardToPoll {
+                    let requestID = String(format: "STD_%02X", pid.id)
+                    let interval = standardRequests.first(where: { $0.id == requestID })?.intervalTicks ?? 1
+                    nextStandardRequestTick[pid.id] = tick + interval
+                }
 
                 let secondaryStdVals = await session.queryMode01Batch(
                     secondaryStandardToPoll,
@@ -747,8 +1122,6 @@ final class OBDViewModel: ObservableObject, MCPToolDelegate {
                     header: mode01Header
                 )
                 guard !Task.isCancelled, dashboardPollingGeneration == generation else { break }
-                var stdVals = fastStdVals
-                for (pid, value) in secondaryStdVals { stdVals[pid] = value }
                 var updatedLiveValues = liveValues
                 for (pid, value) in secondaryStdVals { updatedLiveValues[pid] = value }
                 for pid in secondaryStandardToPoll where secondaryStdVals[pid.id] == nil {
@@ -798,15 +1171,19 @@ final class OBDViewModel: ObservableObject, MCPToolDelegate {
                 let customRequests = eligibleCustom.map { pid in
                     let policy = session.profile.schedulePolicy(for: pid.id, command: pid.command)
                     let tier = policy?.tier ?? .normal
-                    let interval = pollInterval(for: tier, policy: policy, tier2: t2, tier3: t3,
-                                                tieringEnabled: settings.fastSlowTiering)
+                    // UI-demanded custom sensors poll every slow tick so a
+                    // visible chart/gauge stays fresh. They stay in this lane
+                    // (not the fast lane) because non-7E0 headers would thrash
+                    // the adapter's ATSH/ATFCSH state between every request.
+                    let demanded = pollDemand?.customIDs.contains(pid.id) == true
+                    let interval = demanded ? 1 : pollInterval(for: tier, policy: policy, tier2: t2,
+                                                                 tier3: t3, tieringEnabled: settings.fastSlowTiering)
                     let command = pid.command.uppercased()
                     return RequestDefinition(id: pid.id, command: command, header: pid.effectiveHeader,
                                              tier: tier, intervalTicks: interval)
                 }
-                // Keep the adapter available for the next fast Mode 01 cycle:
-                // service one due custom command group per cycle instead of
-                // draining every due group in a long serial burst.
+                // Serve one due custom command group per slow tick: the fast
+                // lane owns link priority, so custom work trickles in here.
                 var customGroupOrder: [String] = []
                 var customGroups: [String: [RequestDefinition]] = [:]
                 for request in customRequests {
@@ -821,15 +1198,7 @@ final class OBDViewModel: ObservableObject, MCPToolDelegate {
                         nextCustomRequestTick[key] = ((tick + interval - 1) / interval) * interval
                     }
                 }
-                // On slow adapters (cheap ELM327 clones) serving one custom
-                // group every tick stretches the cycle enough to halve the
-                // fast-value update rate. Skip custom service on alternating
-                // ticks when the last cycle was slow so fast Mode 01 values
-                // publish roughly twice as often; custom sensors have a 30s
-                // freshness lifetime and are unaffected.
-                let customServiceStride = lastPollCycleMs > 350 ? 2 : 1
-                let customServiceDue = customServiceStride == 1 || (tick % customServiceStride) == 0
-                let dueCustomGroupKey = customServiceDue ? customGroupOrder
+                let dueCustomGroupKey = customGroupOrder
                     .filter { (nextCustomRequestTick[$0] ?? Int.max) <= tick }
                     .min {
                         let lhs = nextCustomRequestTick[$0] ?? Int.max
@@ -839,7 +1208,7 @@ final class OBDViewModel: ObservableObject, MCPToolDelegate {
                                 < (customGroupOrder.firstIndex(of: $1) ?? Int.max)
                         }
                         return lhs < rhs
-                    } : nil
+                    }
                 let customToPoll: [CustomPIDDefinition]
                 if let dueCustomGroupKey, let group = customGroups[dueCustomGroupKey] {
                     let interval = group.map(\.intervalTicks).min() ?? 1
@@ -900,45 +1269,12 @@ final class OBDViewModel: ObservableObject, MCPToolDelegate {
                     }
                 }
                 customValues = nextCustomValues
-                customTextValues = textChanges.current
-
-                let cycleMs = Int(Date().timeIntervalSince(cycleStart) * 1000)
-                lastPollCycleMs = cycleMs
-                tick += 1
-
-                if tick == 2 || tick % 25 == 0 || cycleMs > 600 || liveValues[0x0C] == nil {
-                    let rpmStr = liveValues[0x0C].map { String(format: "%.0f", $0) } ?? "nil"
-                    let level: LogLevel = (liveValues[0x0C] == nil || cycleMs > 800) ? .warn : .debug
-                    AppLogger.shared.log(level, .poll,
-                        "tick=\(tick) t2=\(isTier2) t3=\(isTier3) priority=\(lastPriorityPollMs)ms " +
-                        "interval=\(lastPriorityUpdateIntervalMs)ms cycle=\(cycleMs)ms " +
-                        "std=\(stdVals.count)/\(stdToPoll.count) cust=\(batch.count)/\(customToPoll.count) rpm=\(rpmStr)")
-                }
+                if customTextValues != textChanges.current { customTextValues = textChanges.current }
 
                 obdSnapshot = OBDDataSnapshot(
                     generation: generation, committedAt: customCommitTime, values: snapshotValues,
                     textValues: snapshotTextValues, statuses: snapshotStatuses
                 )
-                updateDriveTimerForEngineState(at: now)
-
-                if activeTrip.isActive {
-                    let oilPid = engineOilTempPID()
-                    let oilC = oilPid.flatMap { customValues[$0.id] }
-                    activeTrip.update(
-                        obdSpeedKmh: liveValues[0x0D].map { $0 * settings.speedCorrectionFactor },
-                        gpsSpeedKmh: gpsEnabled ? gpsManager.latestSpeedKmh : nil,
-                        rpm: liveValues[0x0C],
-                        fuelRateLh: calcSnap.valuesByName["Calculated instant fuel rate (L/h)"],
-                        boostPsi: calcSnap.valuesByName["Calculated boost (psi)"],
-                        coolantC: liveValues[0x05],
-                        oilTempC: oilC,
-                        latitude: gpsEnabled ? gpsManager.latestCoordinate?.latitude : nil,
-                        longitude: gpsEnabled ? gpsManager.latestCoordinate?.longitude : nil,
-                        altitudeMeters: gpsEnabled ? gpsManager.latestAltitudeMeters : nil,
-                        throttlePct: liveValues[0x11],
-                        at: now
-                    )
-                }
 
                 if let oilPid = engineOilTempPID(),
                    let oilVal = batch[oilPid.id] {
@@ -948,64 +1284,39 @@ final class OBDViewModel: ObservableObject, MCPToolDelegate {
                 for (custId, val) in batch {
                     appendSensorHistory(key: "CUST_\(custId)", value: val)
                 }
+                flushReadouts()
 
-                if isRecordingCSV {
-                    var snap: [String: Double] = [:]
-                    for p in PIDRegistry.standardPIDs {
-                        if let v = liveValues[p.id] {
-                            let header = p.unit.isEmpty ? "\(p.name) ()" : "\(p.name) (\(p.unit))"
-                            snap[header] = v
-                        }
-                    }
-                    for p in customPIDs {
-                        if let v = customValues[p.id] {
-                            let u = p.unitLabel
-                            let header = u.isEmpty ? "\(p.name) ()" : "\(p.name) (\(u))"
-                            snap[header] = v
-                        }
-                    }
-                    for (k, v) in calcSnap.valuesByName {
-                        snap[k] = v
-                    }
-                    telemetryRecorder.record(
-                        values: snap,
-                        latitude: gpsEnabled ? gpsManager.latestCoordinate?.latitude : nil,
-                        longitude: gpsEnabled ? gpsManager.latestCoordinate?.longitude : nil,
-                        altitudeMeters: gpsEnabled ? gpsManager.latestAltitudeMeters : nil,
-                        gpsSpeedKmh: gpsEnabled ? gpsManager.latestSpeedKmh : nil,
-                        at: now
-                    )
-                    recordedSampleCount = telemetryRecorder.samples.count
+                // Tell the fast lane's watchdog this lane is still alive.
+                if !secondaryStdVals.isEmpty || !batch.isEmpty || !textChanges.updated.isEmpty {
+                    lastSlowLaneDataAt = Date()
                 }
 
-                // Watchdog: a cycle where every request lane came back empty
-                // means the adapter link is likely wedged (BLE stall) or the
-                // car's OBD port is unplugged. Reconnect after enough dead
-                // cycles, with a cooldown so an unplugged car can't flap.
-                if fastStdVals.isEmpty && secondaryStdVals.isEmpty && batch.isEmpty {
-                    consecutiveDeadCycles += 1
-                } else {
-                    consecutiveDeadCycles = 0
-                }
-                if consecutiveDeadCycles >= 5,
-                   Date().timeIntervalSince(lastWatchdogReconnect) > 120 {
-                    lastWatchdogReconnect = Date()
-                    consecutiveDeadCycles = 0
-                    AppLogger.shared.warn(.app,
-                        "Watchdog: adapter unresponsive for 5 cycles — forcing reconnect")
-                    disconnect()
-                    connectSelectedAdapter()
-                    return
+                let cycleMs = Int(Date().timeIntervalSince(cycleStart) * 1000)
+                lastSlowCycleMs = cycleMs
+                tick += 1
+
+                if tick == 2 || tick % 25 == 0 || cycleMs > 900 {
+                    AppLogger.shared.debug(.poll,
+                        "slow=\(tick) t2=\(isTier2) t3=\(isTier3) cycle=\(cycleMs)ms " +
+                        "std=\(secondaryStdVals.count)/\(secondaryStandardToPoll.count) " +
+                        "cust=\(batch.count)/\(customToPoll.count)")
                 }
 
-                // Only sleep the remainder needed to reach the target interval.
-                // If the cycle already took longer, go immediately — no dead wait.
-                let targetMs = max(0, settings.pollingIntervalMs - cycleMs)
+                // Only sleep the remainder needed to reach the slow tick
+                // interval — the fast lane owns link priority regardless.
+                let slowTickMs = max(300, settings.pollingIntervalMs * 2)
+                let targetMs = max(0, slowTickMs - cycleMs)
                 if targetMs > 0 {
                     try? await Task.sleep(nanoseconds: UInt64(targetMs) * 1_000_000)
                 }
             }
         }
+    }
+
+    private var fastCyclePercentiles: (p50: Int, p95: Int) {
+        guard !fastCycleSamples.isEmpty else { return (0, 0) }
+        let s = fastCycleSamples.sorted()
+        return (s[s.count / 2], s[min(s.count - 1, Int(Double(s.count) * 0.95))])
     }
 
     private func pollInterval(for tier: RequestTier, policy: RequestSchedulePolicy?, tier2: Int,
@@ -1032,6 +1343,37 @@ final class OBDViewModel: ObservableObject, MCPToolDelegate {
         sensorHistories[key] = arr
     }
 
+    /// Publishes the coalesced readout snapshot consumed by the dashboard.
+    ///
+    /// Raw telemetry is written at poll rate; views only see this ≤10 Hz
+    /// latest-wins copy. Numeric text is rendered from these values at readout
+    /// cadence and never animated. Skipped flushes are counted, never queued.
+    private func flushReadouts(force: Bool = false) {
+        readoutGate.markPending()
+        let now = Date()
+        guard readoutGate.shouldEmit(at: now, force: force) else {
+            readoutGate.didDrop()
+            uiPublishDropped = readoutGate.dropped
+            return
+        }
+        if let lastUiPublishAt {
+            uiPublishIntervalMs = Int(now.timeIntervalSince(lastUiPublishAt) * 1000)
+        }
+        lastUiPublishAt = now
+        readoutGate.didEmit(at: now)
+        uiPublishDropped = readoutGate.dropped
+
+        if uiLiveValues != liveValues { uiLiveValues = liveValues }
+        if uiCustomValues != customValues { uiCustomValues = customValues }
+        if uiRpmHistory != rpmHistory { uiRpmHistory = rpmHistory }
+        if uiSpeedHistory != speedHistory { uiSpeedHistory = speedHistory }
+        if uiBoostHistory != boostHistory { uiBoostHistory = boostHistory }
+        if uiCoolantHistory != coolantHistory { uiCoolantHistory = coolantHistory }
+        if uiOilTempHistory != oilTempHistory { uiOilTempHistory = oilTempHistory }
+        if uiThrottleHistory != throttleHistory { uiThrottleHistory = throttleHistory }
+        if uiSensorHistories != sensorHistories { uiSensorHistories = sensorHistories }
+    }
+
     var recordedRouteCoordinates: [CLLocationCoordinate2D] {
         telemetryRecorder.routePoints.map { CLLocationCoordinate2D(latitude: $0.lat, longitude: $0.lon) }
     }
@@ -1052,10 +1394,12 @@ final class OBDViewModel: ObservableObject, MCPToolDelegate {
             gpsManager.setEnabled(true)
         }
         activeTrip.start(at: Date(), startPlace: "Point A")
+        objectWillChange.send()
         if let coord = gpsManager.latestCoordinate {
             Task {
                 if let name = await gpsManager.reverseGeocode(coord) {
                     activeTrip.setPlaces(start: name)
+                    objectWillChange.send()
                 }
             }
         }
@@ -1065,7 +1409,11 @@ final class OBDViewModel: ObservableObject, MCPToolDelegate {
         guard activeTrip.isActive else { return }
         let lastCoord = gpsManager.latestCoordinate
         let price = calculatedEngine.fuelPricePerLiter
-        guard let record = activeTrip.finish(at: Date(), fuelPricePerLiter: price) else { return }
+        guard let record = activeTrip.finish(at: Date(), fuelPricePerLiter: price) else {
+            objectWillChange.send()
+            return
+        }
+        objectWillChange.send()
         if record.distanceKm >= 0.05 || record.durationSeconds >= 10 {
             savedTrips = TripLogbookStore.append(record)
             if let coord = lastCoord {
@@ -1255,6 +1603,7 @@ final class OBDViewModel: ObservableObject, MCPToolDelegate {
                     }
                 }
                 liveValues = nextLiveValues
+                flushReadouts()
                 try? await Task.sleep(nanoseconds: 250_000_000)
             }
         }
@@ -1280,6 +1629,7 @@ final class OBDViewModel: ObservableObject, MCPToolDelegate {
                 var nextCustomValues = customValues
                 for (k, v) in batch { nextCustomValues[k] = v }
                 customValues = nextCustomValues
+                flushReadouts()
                 try? await Task.sleep(nanoseconds: 350_000_000)
             }
             isPollingCustom = false
@@ -1294,6 +1644,7 @@ final class OBDViewModel: ObservableObject, MCPToolDelegate {
             for (k, v) in batch {
                 customValues[k] = v
             }
+            flushReadouts()
         }
     }
 
@@ -1302,6 +1653,7 @@ final class OBDViewModel: ObservableObject, MCPToolDelegate {
         Task {
             if let val = try? await session.queryCustomPID(pid) {
                 customValues[pid.id] = val
+                flushReadouts()
             }
         }
     }
@@ -1516,7 +1868,11 @@ final class OBDViewModel: ObservableObject, MCPToolDelegate {
             "session_transport": session?.profile.adapter.displayName ?? "",
             "priority_poll_ms": lastPriorityPollMs,
             "priority_update_interval_ms": lastPriorityUpdateIntervalMs,
+            "fast_poll_cycle_ms": lastPollCycleMs,
             "full_poll_cycle_ms": lastPollCycleMs,
+            "fast_cycle_p50_ms": fastCyclePercentiles.p50,
+            "fast_cycle_p95_ms": fastCyclePercentiles.p95,
+            "slow_poll_cycle_ms": lastSlowCycleMs,
             "ecu_discovery_complete": isECUDiscoveryComplete,
             "snapshot_generation": obdSnapshot.generation,
             "snapshot_stale_values": obdSnapshot.values.keys.filter { obdSnapshot.status(for: $0) == .stale },
@@ -1531,7 +1887,21 @@ final class OBDViewModel: ObservableObject, MCPToolDelegate {
             "readiness_mil_on": readinessReport?.milOn ?? false,
             "readiness_dtc_count": readinessReport?.dtcCount ?? 0,
             "mode09_vin": mode09Info?.vin ?? vin,
-            "mode09_cal_ids": mode09Info?.calibrationIDs ?? []
+            "mode09_cal_ids": mode09Info?.calibrationIDs ?? [],
+            "is_relinking": isRelinking,
+            "relink_attempts": relinkAttempts,
+            "relink_backoff_ms": relinkBackoffMs,
+            "relink_reason": relinkReason,
+            "last_disconnect_reason": lastDisconnectReason,
+            "link_failure_kind": linkFailureKind.rawValue,
+            "no_vehicle_data": linkFailureKind == .noVehicleData,
+            "connection_stage": connectionStage.stepName,
+            "connection_stage_title": connectionStage.title,
+            "connection_stage_progress": connectionStage.progress,
+            "readout_publish_interval_ms": uiPublishIntervalMs,
+            "readout_publish_dropped": uiPublishDropped,
+            "readout_snapshot_values": uiLiveValues.count,
+            "readout_snapshot_custom_values": uiCustomValues.count
         ]
     }
 
@@ -1602,13 +1972,13 @@ final class OBDViewModel: ObservableObject, MCPToolDelegate {
         checks.append([
             "name": "Polling & Latency",
             "status": cycleStatus,
-            "detail": "polling=\(isDashboardPolling), priority_response_ms=\(lastPriorityPollMs), priority_interval_ms=\(lastPriorityUpdateIntervalMs), full_cycle_ms=\(lastPollCycleMs), profile=\(settings.elmSpeedProfile.rawValue), batchMode01=\(settings.batchMode01)"
+            "detail": "polling=\(isDashboardPolling), priority_response_ms=\(lastPriorityPollMs), priority_interval_ms=\(lastPriorityUpdateIntervalMs), fast_cycle_ms=\(lastPollCycleMs), slow_cycle_ms=\(lastSlowCycleMs), profile=\(settings.elmSpeedProfile.rawValue), batchMode01=\(settings.batchMode01)"
         ])
         if isDashboardPolling && (lastPriorityPollMs > 300 || lastPriorityUpdateIntervalMs > 350) && settings.elmSpeedProfile != .turbo {
             recs.append("Fast sensor response was \(lastPriorityPollMs)ms with \(lastPriorityUpdateIntervalMs)ms between updates; check adapter timing and background request load.")
         }
         if isDashboardPolling && lastPollCycleMs > 600 && lastPriorityPollMs <= 300 {
-            recs.append("Fast sensors update in \(lastPriorityPollMs)ms; the full \(lastPollCycleMs)ms cycle includes slower custom PID requests.")
+            recs.append("Fast sensors update in \(lastPriorityPollMs)ms but the fast lane cycle is \(lastPollCycleMs)ms; check adapter link quality (slow lane handles tier/custom PIDs separately).")
         }
 
         checks.append([
@@ -1648,6 +2018,8 @@ final class OBDViewModel: ObservableObject, MCPToolDelegate {
                 dashboardPollingGeneration += 1
                 dashboardPollingTask?.cancel()
                 dashboardPollingTask = nil
+                slowPollingTask?.cancel()
+                slowPollingTask = nil
                 isDashboardPolling = false
                 return ["ok": false, "is_polling": false, "error": "Adapter is not connected"]
             }
@@ -1657,6 +2029,8 @@ final class OBDViewModel: ObservableObject, MCPToolDelegate {
             dashboardPollingGeneration += 1
             dashboardPollingTask?.cancel()
             dashboardPollingTask = nil
+            slowPollingTask?.cancel()
+            slowPollingTask = nil
             let wasPolling = isDashboardPolling
             isDashboardPolling = false
             if wasPolling { logEvent("Dashboard polling stopped") }
@@ -1667,6 +2041,29 @@ final class OBDViewModel: ObservableObject, MCPToolDelegate {
         case "stop_recording":
             if isRecordingCSV { stopCSVRecording() }
             return ["ok": true, "is_recording_csv": isRecordingCSV, "saved_file": lastCSVURL?.lastPathComponent ?? ""]
+        case "monitor_probe":
+            // ELM327 ATMA passive bus-monitor capture: streams every bus line
+            // for N seconds (value arg, default 3, clamped 1–10), then aborts
+            // and resyncs. Read-only toward the vehicle; holds the adapter
+            // command permit so polling lanes pause briefly.
+            guard let session = session else {
+                return ["ok": false, "error": "Adapter is not connected"]
+            }
+            let seconds = min(max(Double(value ?? "") ?? 3.0, 1.0), 10.0)
+            let lines = await session.collectMonitorSample(duration: seconds)
+            var canHeaders = Set<String>()
+            for line in lines {
+                for frame in ISOTPAssembler.assembleCANFrames(line) {
+                    canHeaders.insert(frame.header)
+                }
+            }
+            return [
+                "ok": true,
+                "duration_s": seconds,
+                "line_count": lines.count,
+                "can_headers": canHeaders.sorted(),
+                "sample_lines": Array(lines.prefix(60))
+            ]
         case "scan_pids", "probe_ecus":
             scanSupportedPIDsAndECUs()
             return ["ok": true, "started": "scanSupportedPIDsAndECUs"]

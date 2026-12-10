@@ -29,3 +29,15 @@ public protocol OBDTransport: AnyObject {
     func disconnect() async
     func sendAndReceive(_ command: String, timeout: TimeInterval) async throws -> String
 }
+
+/// Capability for transports that can stream raw incoming text — required for
+/// ELM327 monitor modes (`ATMA`/`ATMR`/`ATMT`), which never emit `>` prompts.
+public protocol OBDStreamTransport: OBDTransport {
+    /// Receives each completed line of streamed text (called on a transport queue).
+    var streamLineHandler: (@Sendable (String) -> Void)? { get set }
+    /// Routes incoming text to `streamLineHandler` line-by-line instead of
+    /// accumulating for `>`-terminated command responses.
+    func setStreamingMode(_ enabled: Bool) async
+    /// Writes one raw byte — any RS232 character aborts ELM327 monitor mode.
+    func writeRawByte(_ byte: UInt8) async
+}

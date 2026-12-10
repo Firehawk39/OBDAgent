@@ -12,7 +12,7 @@ struct LiveDataChartView: View {
     @State private var selectedUnit = "rpm"
 
     var body: some View {
-        let samples = vm.sensorHistories[selectedKey] ?? (selectedKey == "STD_0C" ? vm.rpmHistory : [])
+        let samples = vm.uiSensorHistories[selectedKey] ?? (selectedKey == "STD_0C" ? vm.uiRpmHistory : [])
         ZStack {
             CSTheme.background.ignoresSafeArea()
             VStack(spacing: 12) {
@@ -183,7 +183,7 @@ struct AllSensorsView: View {
                             if !filteredStd.isEmpty {
                                 sectionHeader("Standard OBD-II (\(filteredStd.count))")
                                 ForEach(filteredStd) { pid in
-                                    let val = vm.liveValues[pid.id]
+                                    let val = vm.uiLiveValues[pid.id]
                                     sensorRow(
                                         name: pid.name,
                                         meta: "OBD-II • \(pid.command)",
@@ -220,7 +220,7 @@ struct AllSensorsView: View {
                                     Button {
                                         vm.queryCustomPID(pid)
                                     } label: {
-                                        let val = vm.customValues[pid.id]
+                                        let val = vm.uiCustomValues[pid.id]
                                         sensorRow(
                                             name: pid.shortName ?? pid.name,
                                             meta: "\(pid.effectiveHeader) • \(pid.command) • SBI:\(pid.sbi ?? 0)",
@@ -566,7 +566,7 @@ struct SpeedTestView: View {
     @EnvironmentObject var vm: OBDViewModel
 
     var body: some View {
-        let speedConv = vm.formattedValue(vm.liveValues[0x0D] ?? 0, unitCode: 1)
+        let speedConv = vm.formattedValue(vm.uiLiveValues[0x0D] ?? 0, unitCode: 1)
         ZStack {
             CSTheme.background.ignoresSafeArea()
             VStack(spacing: 14) {
@@ -611,7 +611,7 @@ struct SpeedTestView: View {
                     )
                     CSDigitalTile(
                         title: "ENGINE RPM",
-                        value: String(format: "%.0f", vm.liveValues[0x0C] ?? 0),
+                        value: String(format: "%.0f", vm.uiLiveValues[0x0C] ?? 0),
                         unit: "rpm",
                         accent: .white
                     )

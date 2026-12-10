@@ -203,6 +203,13 @@ struct WRRadialGaugeTile: View {
     let format: String
     let iconName: String
     var hudMirrored: Bool = false
+    /// Pages keep their tiles alive inside a paging TabView. Only the visible
+    /// page should run a render clock.
+    var isActive: Bool = true
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.scenePhase) private var scenePhase
+    @State private var motion = GaugeMotionEngine()
 
     private var progress: Double {
         let span = max(1e-3, maxValue - minValue)
@@ -243,34 +250,32 @@ struct WRRadialGaugeTile: View {
                                 .rotationEffect(.degrees(deg))
                         }
 
-                        // Subtle track arc
-                        Circle()
-                            .inset(by: ringInset)
-                            .trim(from: startTrim, to: startTrim + sweepSpan)
-                            .stroke(CSTheme.textPrimary.opacity(0.07), style: StrokeStyle(lineWidth: strokeW, lineCap: .butt))
-                            .rotationEffect(.degrees(90))
-
-                        // Sweeping conical amber wedge
-                        if progress > 0.005 {
-                            let endTrim = startTrim + sweepSpan * progress
-                            Circle()
-                                .inset(by: ringInset)
-                                .trim(from: startTrim, to: endTrim)
-                                .stroke(
-                                    AngularGradient(
-                                        gradient: Gradient(stops: [
-                                            .init(color: activeColor.opacity(0.05), location: 0.0),
-                                            .init(color: activeColor.opacity(0.45), location: 0.55),
-                                            .init(color: activeColor, location: 1.0)
-                                        ]),
-                                        center: .center,
-                                        startAngle: .degrees(Double(startTrim) * 360.0),
-                                        endAngle: .degrees(Double(endTrim) * 360.0)
-                                    ),
-                                    style: StrokeStyle(lineWidth: strokeW, lineCap: .butt)
+                        // Animated track + sweep. Only the arc geometry animates
+                        // on the display clock; the numeric text below is static.
+                        TimelineView(.animation(minimumInterval: 1.0 / 60.0,
+                                                paused: !isActive || scenePhase != .active)) { context in
+                            Canvas { ctx, size in
+                                if reduceMotion {
+                                    motion.snap(to: progress)
+                                } else {
+                                    motion.advance(to: context.date)
+                                }
+                                drawGaugeArc(
+                                    ctx: ctx,
+                                    size: size,
+                                    strokeW: strokeW,
+                                    ringInset: ringInset,
+                                    startTrim: startTrim,
+                                    sweepSpan: sweepSpan,
+                                    progress: motion.progress,
+                                    color: activeColor
                                 )
-                                .rotationEffect(.degrees(90))
-                                .animation(.easeOut(duration: 0.15), value: progress)
+                            }
+                        }
+                        .onAppear { motion.snap(to: progress) }
+                        .onChange(of: value) { newValue in
+                            motion.setTarget(normalizedProgress(for: newValue))
+                            if reduceMotion { motion.snapToTarget() }
                         }
 
                         VStack(spacing: 0) {
@@ -303,6 +308,49 @@ struct WRRadialGaugeTile: View {
         }
         .csCard(cornerRadius: 14, borderColor: hudMirrored ? Color.green.opacity(0.35) : CSTheme.border, backgroundColor: hudMirrored ? Color.black : CSTheme.surface)
     }
+
+    private func normalizedProgress(for value: Double) -> Double {
+        let span = max(1e-3, maxValue - minValue)
+        return min(1.0, max(0.0, (value - minValue) / span))
+    }
+
+    private func drawGaugeArc(ctx: GraphicsContext,
+                              size: CGSize,
+                              strokeW: CGFloat,
+                              ringInset: CGFloat,
+                              startTrim: CGFloat,
+                              sweepSpan: CGFloat,
+                              progress: Double,
+                              color: Color) {
+        let radius = max(1, min(size.width, size.height) / 2 - ringInset)
+        let center = CGPoint(x: size.width / 2, y: size.height / 2)
+        let startDeg = Double(startTrim) * 360.0 + 90.0
+        let spanDeg = Double(sweepSpan) * 360.0
+
+        let track = Path { path in
+            path.addArc(center: center,
+                        radius: radius,
+                        startAngle: .degrees(startDeg),
+                        endAngle: .degrees(startDeg + spanDeg),
+                        clockwise: false)
+        }
+        ctx.stroke(track,
+                   with: .color(CSTheme.textPrimary.opacity(0.07)),
+                   style: StrokeStyle(lineWidth: strokeW, lineCap: .butt))
+
+        let clamped = min(1, max(0, progress))
+        guard clamped > 0.005 else { return }
+        let active = Path { path in
+            path.addArc(center: center,
+                        radius: radius,
+                        startAngle: .degrees(startDeg),
+                        endAngle: .degrees(startDeg + spanDeg * clamped),
+                        clockwise: false)
+        }
+        ctx.stroke(active,
+                   with: .color(color),
+                   style: StrokeStyle(lineWidth: strokeW, lineCap: .butt))
+    }
 }
 
 // MARK: - 2. Area-Fill Live Sparkline Tile (Image 1 Coolant / Outside Style)
@@ -330,9 +378,6 @@ struct WRAreaSparkTile: View {
                             .font(CSTheme.textFont(size: 11, weight: .medium))
                             .foregroundColor(CSTheme.textSecondary)
                     }
-                    Text(title)
-                        .font(CSTheme.textFont(size: 10.5, weight: .medium))
-                        .foregroundColor(CSTheme.textSecondary)
                 }
                 Spacer()
                 Image(systemName: iconName)
@@ -459,7 +504,7 @@ struct WRGroupedBarTile: View {
                                         )
                                     )
                                     .frame(width: max(5, geo.size.width * min(1.0, max(0.0, item.ratio))))
-                                    .animation(.easeOut(duration: 0.22), value: item.ratio)
+                                    .animation(.spring(response: 0.34, dampingFraction: 0.85), value: item.ratio)
                             }
                         }
                         .frame(height: 6)

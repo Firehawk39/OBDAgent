@@ -82,7 +82,7 @@ public final class MCPRouter: @unchecked Sendable {
             return makeResult(id: reqId, result: [
                 "protocolVersion": "2024-11-05",
                 "capabilities": ["tools": [:]],
-                "serverInfo": ["name": "carobd-ios", "version": "1.0.0"]
+                "serverInfo": ["name": "carobd-ios", "version": "1.2"]
             ])
 
         case "notifications/initialized":
@@ -139,7 +139,7 @@ public final class MCPRouter: @unchecked Sendable {
                     ],
                     [
                         "name": "carobd_control_monitoring",
-                        "description": "Non-destructive remote control: start_polling, stop_polling, start_recording, stop_recording, scan_pids, probe_ecus, or set_speed_profile (normal/fast/turbo).",
+                        "description": "Non-destructive remote control: start_polling, stop_polling, start_recording, stop_recording, scan_pids, probe_ecus, monitor_probe (ATMA bus capture, value=seconds), or set_speed_profile (normal/fast/turbo).",
                         "inputSchema": [
                             "type": "object",
                             "properties": [

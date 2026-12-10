@@ -16,6 +16,7 @@ local_data/
 .devin/
 .kiro/
 common.md
+OpenCode.md
 
 # Swift / Xcode / Build artifacts
 CarOBDiOS/.build/

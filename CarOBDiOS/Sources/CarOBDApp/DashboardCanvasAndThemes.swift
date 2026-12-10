@@ -349,9 +349,9 @@ struct FreeformDashboardCanvas: View {
             return vm.calculatedSnapshot.valuesByPIDId[pidId] ?? 0
         }
         if widget.isStandardPID, let pidByte = UInt8(widget.pidKey, radix: 16) {
-            return vm.liveValues[pidByte] ?? 0
+            return vm.uiLiveValues[pidByte] ?? 0
         }
-        return vm.customValues[widget.pidKey] ?? 0
+        return vm.uiCustomValues[widget.pidKey] ?? 0
     }
 
     private func formatted(for widget: DashboardCanvasWidget) -> (value: Double, unit: String, text: String) {
@@ -446,7 +446,7 @@ struct FreeformDashboardCanvas: View {
 
             case .sparkline:
                 let histKey = widget.isStandardPID ? "STD_\(widget.pidKey.uppercased())" : "CUST_\(widget.pidKey)"
-                let pts = vm.sensorHistories[histKey] ?? []
+                let pts = vm.uiSensorHistories[histKey] ?? []
                 Text(f.text)
                     .font(.subheadline.bold())
                     .monospacedDigit()

@@ -106,6 +106,7 @@ struct ContentView: View {
                 syncLayout(geo: geo, isWide: isWide)
             }
         }
+        .overlay(alignment: .top) { relinkBanner }
         .sheet(isPresented: $showConnectionSheet) {
             AdapterQuickSheet()
         }
@@ -114,6 +115,70 @@ struct ContentView: View {
                 vm.connectSelectedAdapter()
             }
         }
+    }
+
+    // MARK: - Re-linking / link-condition banner
+
+    @ViewBuilder
+    private var relinkBanner: some View {
+        if vm.isRelinking {
+            linkBanner(
+                icon: "arrow.triangle.2.circlepath",
+                spinning: true,
+                title: "Re-linking adapter…",
+                subtitle: [
+                    "Attempt \(max(1, vm.relinkAttempts))" as String?,
+                    vm.relinkReason.isEmpty ? nil : vm.relinkReason,
+                    vm.relinkBackoffMs > 0 ? "retry in \(vm.relinkBackoffMs / 1000)s" : nil
+                ].compactMap { $0 }.joined(separator: " · "),
+                tint: CSTheme.amber,
+                cancelAction: { vm.disconnect() }
+            )
+        } else if vm.linkFailureKind == .noVehicleData {
+            linkBanner(
+                icon: "car.slash",
+                spinning: false,
+                title: "Adapter OK — no vehicle data",
+                subtitle: "Check ignition and OBD-II connection; no reconnect will be forced.",
+                tint: CSTheme.amber,
+                cancelAction: nil
+            )
+        }
+    }
+
+    private func linkBanner(icon: String, spinning: Bool, title: String, subtitle: String,
+                            tint: Color, cancelAction: (() -> Void)?) -> some View {
+        HStack(spacing: 10) {
+            if spinning {
+                ProgressView()
+                    .scaleEffect(0.7)
+            } else {
+                Image(systemName: icon)
+                    .foregroundColor(tint)
+            }
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title)
+                    .font(CSTheme.textFont(size: 13, weight: .bold))
+                    .foregroundColor(CSTheme.textPrimary)
+                if !subtitle.isEmpty {
+                    Text(subtitle)
+                        .font(CSTheme.textFont(size: 11))
+                        .foregroundColor(CSTheme.textSecondary)
+                        .lineLimit(2)
+                }
+            }
+            Spacer(minLength: 4)
+            if let cancelAction {
+                Button("Cancel") { cancelAction() }
+                    .font(CSTheme.textFont(size: 12, weight: .bold))
+                    .foregroundColor(CSTheme.textSecondary)
+            }
+        }
+        .padding(10)
+        .background(CSTheme.surfaceElevated.opacity(0.96))
+        .cornerRadius(12)
+        .overlay(RoundedRectangle(cornerRadius: 12).stroke(tint.opacity(0.5), lineWidth: 1))
+        .padding(8)
     }
 
     private func syncLayout(geo: GeometryProxy, isWide: Bool) {
@@ -378,6 +443,11 @@ struct AdapterQuickSheet: View {
                                 .font(CSTheme.textFont(size: 11.5, weight: .medium))
                                 .foregroundColor(CSTheme.textSecondary)
                             }
+
+                            if vm.connectionStage.isInProgress || vm.connectionStage.isFailure || vm.connectionStage.isRelinking {
+                                ConnectionStageView(stage: vm.connectionStage, compact: true)
+                                    .padding(.top, 4)
+                            }
                         }
                         .padding(12)
                         .csCard(borderColor: vm.isConnected ? CSTheme.connectGreen.opacity(0.6) : CSTheme.border)
@@ -397,7 +467,7 @@ struct AdapterQuickSheet: View {
                                 Button {
                                     if scanner.isScanning {
                                         scanner.stopScanning()
-                                    } else {
+                                    } else if !vm.isConnected {
                                         scanner.startScanning(includeAll: includeAll)
                                     }
                                 } label: {
@@ -499,6 +569,7 @@ struct AdapterQuickSheet: View {
 
 struct BLEDeviceSelectorSheet: View {
     @Environment(\.dismiss) private var dismiss
+    @EnvironmentObject var vm: OBDViewModel
     @StateObject private var scanner = BLEDiscoveryScanner()
     @State private var includeAll = false
     let onSelect: (BLEDiscoveredDevice) -> Void
@@ -522,7 +593,9 @@ struct BLEDeviceSelectorSheet: View {
                     .padding(.horizontal, 14)
                     .padding(.top, 8)
                     .onChange(of: includeAll) { newVal in
-                        scanner.startScanning(includeAll: newVal)
+                        if !vm.isConnected {
+                            scanner.startScanning(includeAll: newVal)
+                        }
                     }
 
                     ScrollView {
@@ -578,7 +651,7 @@ struct BLEDeviceSelectorSheet: View {
                     Button {
                         if scanner.isScanning {
                             scanner.stopScanning()
-                        } else {
+                        } else if !vm.isConnected {
                             scanner.startScanning(includeAll: includeAll)
                         }
                     } label: {
@@ -604,7 +677,9 @@ struct BLEDeviceSelectorSheet: View {
                 }
             }
             .onAppear {
-                scanner.startScanning(includeAll: includeAll)
+                if !vm.isConnected {
+                    scanner.startScanning(includeAll: includeAll)
+                }
             }
             .onDisappear {
                 scanner.stopScanning()

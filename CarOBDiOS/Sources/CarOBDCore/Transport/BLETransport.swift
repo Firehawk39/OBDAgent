@@ -134,6 +134,13 @@ public final class BLETransport: NSObject, OBDTransport {
     private var responseContinuation: CheckedContinuation<String, Error>?
     private var timeoutWorkItem: DispatchWorkItem?
     private var receiveBuffer = ""
+    private var needsResync = false
+    /// Safety valve for wedged clones: never let a response buffer grow forever.
+    private let maxReceiveBufferChars = 8192
+    private var receiveBufferOverflowCount = 0
+    private var scanTimeoutWorkItem: DispatchWorkItem?
+    /// Seconds to wait for a matching peripheral during `connect()`.
+    private let scanTimeoutSeconds: TimeInterval = 12
 
     public private(set) var isConnected: Bool = false
 
@@ -141,6 +148,39 @@ public final class BLETransport: NSObject, OBDTransport {
     /// (adapter pulled, out of range, powered off). Not fired on a clean
     /// `disconnect()` since the peripheral is cleared first.
     public var onUnexpectedDisconnect: (@Sendable () -> Void)?
+
+    /// Streaming mode for ELM327 monitor commands (ATMA/ATMR/ATMT): incoming
+    /// text is delivered line-by-line to `streamLineHandler` instead of being
+    /// accumulated for a `>`-terminated command response.
+    public var streamLineHandler: (@Sendable (String) -> Void)?
+    private var isStreamingMode = false
+    private var monitorBuffer = ""
+
+    /// Routes incoming notifications to `streamLineHandler` (one call per
+    /// completed line) while enabled; command responses are ignored.
+    public func setStreamingMode(_ enabled: Bool) async {
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            bleQueue.async {
+                self.isStreamingMode = enabled
+                self.monitorBuffer = ""
+                cont.resume()
+            }
+        }
+    }
+
+    /// Writes a single raw byte with no command framing — used to abort
+    /// ELM327 monitor modes, where any RS232 character interrupts monitoring.
+    public func writeRawByte(_ byte: UInt8) async {
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            bleQueue.async {
+                if let p = self.peripheral, let w = self.writeChar {
+                    let type: CBCharacteristicWriteType = w.properties.contains(.writeWithoutResponse) ? .withoutResponse : .withResponse
+                    p.writeValue(Data([byte]), for: w, type: type)
+                }
+                cont.resume()
+            }
+        }
+    }
 
     public init(targetNameSubstring: String? = nil, targetPeripheralUUID: UUID? = nil) {
         self.targetNameSubstring = targetNameSubstring
@@ -152,7 +192,9 @@ public final class BLETransport: NSObject, OBDTransport {
     public func connect() async throws {
         try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Void, Error>) in
             bleQueue.async {
+                if self.isConnected { cont.resume(); return }
                 self.connectContinuation = cont
+                self.scheduleScanTimeout()
                 if self.central.state == .poweredOn {
                     self.startScan()
                 }
@@ -165,7 +207,11 @@ public final class BLETransport: NSObject, OBDTransport {
             bleQueue.async {
                 self.timeoutWorkItem?.cancel()
                 self.timeoutWorkItem = nil
+                self.scanTimeoutWorkItem?.cancel()
+                self.scanTimeoutWorkItem = nil
                 self.finishResponse(with: .failure(OBDTransportError.notConnected))
+                self.receiveBuffer = ""
+                self.needsResync = false
                 if let p = self.peripheral {
                     self.central.cancelPeripheralConnection(p)
                 }
@@ -184,6 +230,11 @@ public final class BLETransport: NSObject, OBDTransport {
             throw OBDTransportError.writeFailed("ASCII encoding failed")
         }
 
+        // A previous timeout / overflow / partial response can leave junk in
+        // the adapter's line buffer. Send a bare CR to drop any half-finished
+        // input, drain for a prompt, then start clean.
+        if await takeNeedsResync() { await resyncAdapter() }
+
         return try await withCheckedThrowingContinuation { (cont: CheckedContinuation<String, Error>) in
             bleQueue.async {
                 guard self.isConnected, let p = self.peripheral, let w = self.writeChar else {
@@ -195,7 +246,10 @@ public final class BLETransport: NSObject, OBDTransport {
                 self.responseContinuation = cont
 
                 let timer = DispatchWorkItem { [weak self] in
-                    self?.finishResponse(with: .failure(OBDTransportError.timeout))
+                    guard let self else { return }
+                    self.needsResync = true
+                    self.receiveBuffer = ""
+                    self.finishResponse(with: .failure(OBDTransportError.timeout))
                 }
                 self.timeoutWorkItem = timer
                 self.bleQueue.asyncAfter(deadline: .now() + timeout, execute: timer)
@@ -212,9 +266,48 @@ public final class BLETransport: NSObject, OBDTransport {
         }
     }
 
+    /// Returns whether a resync cycle is requested; clears buffered bytes + flag.
+    private func takeNeedsResync() async -> Bool {
+        await withCheckedContinuation { (cont: CheckedContinuation<Bool, Never>) in
+            bleQueue.async {
+                let needed = self.needsResync
+                self.needsResync = false
+                if needed { self.receiveBuffer = "" }
+                cont.resume(returning: needed)
+            }
+        }
+    }
+
+    private func clearReceiveBufferOnQueue() async {
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            bleQueue.async {
+                self.receiveBuffer = ""
+                cont.resume()
+            }
+        }
+    }
+
+    private func resyncAdapter() async {
+        await writeRawByte(0x0D)      // bare CR: drop half-finished input
+        try? await Task.sleep(nanoseconds: 50_000_000)
+        await clearReceiveBufferOnQueue()
+    }
+
     private func startScan() {
         let services = BLEAdapterProfile.knownProfiles.map(\.serviceUUID)
         central.scanForPeripherals(withServices: services, options: nil)
+        scheduleScanTimeout()
+    }
+
+    private func scheduleScanTimeout() {
+        scanTimeoutWorkItem?.cancel()
+        let timeoutItem = DispatchWorkItem { [weak self] in
+            guard let self else { return }
+            self.central.stopScan()
+            self.finishConnect(with: .failure(OBDTransportError.timeout))
+        }
+        scanTimeoutWorkItem = timeoutItem
+        bleQueue.asyncAfter(deadline: .now() + scanTimeoutSeconds, execute: timeoutItem)
     }
 
     private func finishConnect(with result: Result<Void, Error>) {
@@ -254,6 +347,8 @@ extension BLETransport: CBCentralManagerDelegate, CBPeripheralDelegate {
         if let filter = targetNameSubstring, !(peripheral.name ?? "").localizedCaseInsensitiveContains(filter) {
             return
         }
+        scanTimeoutWorkItem?.cancel()
+        scanTimeoutWorkItem = nil
         central.stopScan()
         self.peripheral = peripheral
         peripheral.delegate = self
@@ -269,9 +364,14 @@ extension BLETransport: CBCentralManagerDelegate, CBPeripheralDelegate {
     }
 
     public func centralManager(_ central: CBCentralManager, didDisconnectPeripheral peripheral: CBPeripheral, error: Error?) {
+        // `disconnect()` clears `peripheral` before cancelling, so a callback
+        // for a peripheral we no longer own means an *unexpected* drop.
+        let shouldNotify = self.peripheral === peripheral
         isConnected = false
         finishResponse(with: .failure(OBDTransportError.notConnected))
-        let handler = onUnexpectedDisconnect
+        receiveBuffer = ""
+        needsResync = true
+        let handler = shouldNotify ? onUnexpectedDisconnect : nil
         self.peripheral = nil
         self.readChar = nil
         self.writeChar = nil
@@ -303,8 +403,39 @@ extension BLETransport: CBCentralManagerDelegate, CBPeripheralDelegate {
     }
 
     public func peripheral(_ peripheral: CBPeripheral, didUpdateValueFor characteristic: CBCharacteristic, error: Error?) {
-        guard let data = characteristic.value, let chunk = String(data: data, encoding: .ascii) else { return }
+        // Lossy chunk handling: drop stray non-ASCII bytes (cheap clones emit
+        // occasional noise) instead of discarding an entire notification, which
+        // would silently desync the frame stream.
+        guard let data = characteristic.value, !data.isEmpty else { return }
+        let ascii = data.filter { $0 < 0x80 }
+        guard !ascii.isEmpty else { return }
+        let chunk = String(decoding: ascii, as: UTF8.self)
+        if isStreamingMode {
+            monitorBuffer.append(chunk)
+            if monitorBuffer.count > maxReceiveBufferChars { monitorBuffer = "" }
+            while let idx = monitorBuffer.firstIndex(where: { $0 == "\r" || $0 == "\n" }) {
+                let rawLine = monitorBuffer[..<idx]
+                monitorBuffer = String(monitorBuffer[monitorBuffer.index(after: idx)...])
+                let line = rawLine.trimmingCharacters(in: .whitespaces)
+                if !line.isEmpty {
+                    streamLineHandler?(line)
+                }
+            }
+            return
+        }
         receiveBuffer.append(chunk)
+        if receiveBuffer.count > maxReceiveBufferChars {
+            // A wedged clone streaming junk must not grow memory forever.
+            // Drop the garbage, ask the next command to resync the line,
+            // and fail this one instead of completing on corrupt data.
+            receiveBuffer = ""
+            needsResync = true
+            receiveBufferOverflowCount += 1
+            AppLogger.shared.warn(.net,
+                "BLE receive buffer overflow (\(maxReceiveBufferChars) chars); resyncing (count=\(receiveBufferOverflowCount))")
+            finishResponse(with: .failure(OBDTransportError.connectionFailed("Response buffer overflow; resyncing")))
+            return
+        }
         if receiveBuffer.contains(">") {
             let full = receiveBuffer
             receiveBuffer = ""
