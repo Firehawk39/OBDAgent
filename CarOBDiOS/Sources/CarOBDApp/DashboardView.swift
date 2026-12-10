@@ -119,10 +119,15 @@ struct DashboardView: View {
         let tVoltage = WRRadialGaugeTile(title: "Voltage", value: voltage, minValue: 9, maxValue: 16, unit: "V", format: "%.1f", iconName: "bolt.fill")
 
         let tOilTemp = WRRadialGaugeTile(title: "Oil Temp", value: oilTempConv.value, minValue: 0, maxValue: vm.settings.temperatureUnit == .celsius ? 150 : 300, unit: oilTempConv.unit, format: "%.0f", iconName: "drop.fill")
+        // Fuel metrics are derived — they read 0 until a fuel-rate/level PID
+        // responds. Show "--" instead of a fake 0.0 so the tile stays honest.
+        let fuelRateText = fuelRate > 0.05 ? String(format: "%.1f", fuelRate) : "--"
+        let econKmLText = econKmL > 0.05 ? String(format: "%.1f", econKmL) : "--"
+        let avgL100Text = vm.tripComputer.avgLPer100Km > 0.05 ? String(format: "%.1f", vm.tripComputer.avgLPer100Km) : "--"
         let tFuelBars = WRGroupedBarTile(title: "Fuel", headerIcon: "fuelpump.fill", items: [
-            WRBarMetricItem(icon: "drop.fill", valueText: String(format: "%.1f", fuelRate), unit: "L/h", ratio: fuelRate / 18.0),
-            WRBarMetricItem(icon: "leaf.fill", valueText: String(format: "%.1f", econKmL), unit: "km/L", ratio: econKmL / 28.0),
-            WRBarMetricItem(icon: "gauge", valueText: String(format: "%.1f", vm.tripComputer.avgLPer100Km), unit: "L/100", ratio: vm.tripComputer.avgLPer100Km / 20.0)
+            WRBarMetricItem(icon: "drop.fill", valueText: fuelRateText, unit: "L/h", ratio: fuelRate / 18.0),
+            WRBarMetricItem(icon: "leaf.fill", valueText: econKmLText, unit: "km/L", ratio: econKmL / 28.0),
+            WRBarMetricItem(icon: "gauge", valueText: avgL100Text, unit: "L/100", ratio: vm.tripComputer.avgLPer100Km / 20.0)
         ])
         let mapRawKpa = vm.liveValues[0x0B] ?? 0
         let mapConv = vm.formattedValue(mapRawKpa, unitCode: 5)
@@ -497,7 +502,7 @@ struct DashboardView: View {
                         CSDigitalTile(title: "DISTANCE", value: String(format: "%.2f", distConv.value), unit: distConv.unit, accent: CSTheme.textPrimary)
                         CSDigitalTile(title: "AVG SPEED", value: String(format: "%.1f", avgSpdConv.value), unit: avgSpdConv.unit, accent: CSTheme.cyanAccent)
                         CSDigitalTile(title: "MAX SPEED", value: String(format: "%.1f", maxSpdConv.value), unit: maxSpdConv.unit, accent: CSTheme.amber)
-                        CSDigitalTile(title: "AVG FUEL", value: String(format: "%.1f", fuelConv.value), unit: fuelConv.unit, accent: CSTheme.connectGreen)
+                        CSDigitalTile(title: "AVG FUEL", value: fuelConv.value > 0.05 ? String(format: "%.1f", fuelConv.value) : "--", unit: fuelConv.unit, accent: CSTheme.connectGreen)
                     }
                     .frame(height: bottomH)
                 }
