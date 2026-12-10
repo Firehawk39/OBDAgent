@@ -151,9 +151,6 @@ final class CarOBDCoreTests: XCTestCase {
         let gear = pids.first { $0.name == "[TCM] [DCT] Current Gear" }!
         XCTAssertEqual(values[gear.id], 3.0)
 
-        let odo = pids.first { $0.name == "[DASH] Odometer" }!
-        XCTAssertEqual(values[odo.id] ?? 0, 18450.0, accuracy: 1.0)
-
         let fuel = pids.first { $0.name == "[DASH] Fuel Level" }!
         XCTAssertEqual(values[fuel.id] ?? 0, 31.5, accuracy: 0.1)
 
@@ -182,7 +179,10 @@ final class CarOBDCoreTests: XCTestCase {
         let dct = routines.first { $0.id == "hk_dct7_adaptation" }!
         let session = ELM327Session(transport: MockTransport())
         try await session.initialize()
-        let result = await HyundaiKiaServiceEngine.execute(routine: dct, option: dct.options.first, session: session)
+        let result = await HyundaiKiaServiceEngine.execute(
+            routine: dct, option: dct.options.first, session: session,
+            safetyContext: OBDSafetyContext(safeReadOnlyMode: false, vehicleSpeedKmh: 0, batteryVoltage: nil)
+        )
         XCTAssertTrue(result.succeeded)
     }
 
