@@ -179,8 +179,6 @@ struct DashboardView: View {
         let baroRawKpa = vm.uiLiveValues[0x33] ?? 101.325
         let boostRawKpa = (vm.uiLiveValues[0x0B] ?? 101.325) - baroRawKpa
         let boostConv = vm.formattedValue(boostRawKpa, unitCode: 5)
-        let gearNum = Int((customVal(matching: "Current Gear") ?? 0).rounded())
-        let gearLabel = gearNum <= 0 ? "N" : "\(gearNum)"
         let wide = isLandscape || size.width > size.height
 
         let leftCol = VStack(spacing: 8) {
@@ -192,9 +190,7 @@ struct DashboardView: View {
         let centerTop = nTrackRPMCard(
             rpm: rpm,
             speedText: String(format: "%.0f", speedConv.value),
-            speedUnit: speedConv.unit,
-            gearLabel: gearLabel,
-            gearNum: gearNum
+            speedUnit: speedConv.unit
         )
 
         let centerBottom = TimelineView(.periodic(from: .now, by: 0.1)) { context in
@@ -343,7 +339,7 @@ struct DashboardView: View {
         .shadow(color: Color.black.opacity(CSTheme.isLight ? 0.06 : 0.40), radius: 8, x: 0, y: 4)
     }
 
-    private func nTrackRPMCard(rpm: Double, speedText: String, speedUnit: String, gearLabel: String, gearNum: Int) -> some View {
+    private func nTrackRPMCard(rpm: Double, speedText: String, speedUnit: String) -> some View {
         let maxRpm = 8000.0
         let rpmRatio = min(1.0, max(0.0, rpm / maxRpm))
         let accent = CSTheme.amber
@@ -406,28 +402,7 @@ struct DashboardView: View {
                             .italic()
                             .foregroundColor(titleColor.opacity(0.8))
                     }
-                    Text(gearLabel)
-                        .font(CSTheme.headFont(size: 48, weight: .bold))
-                        .italic()
-                        .foregroundColor(gearNum > 0 ? accent : titleColor)
                     Spacer()
-                }
-            }
-
-            // Vertical 6..1 shift/gear dots
-            VStack(spacing: 5) {
-                ForEach((1...6).reversed(), id: \.self) { g in
-                    HStack(spacing: 3) {
-                        if g == 6 || g == 1 {
-                            Text("\(g)")
-                                .font(CSTheme.headFont(size: 8.5, weight: .bold))
-                                .foregroundColor(titleColor.opacity(0.75))
-                        }
-                        Circle()
-                            .stroke(titleColor.opacity(0.65), lineWidth: 1)
-                            .background(Circle().fill(g <= gearNum ? accent : Color.clear))
-                            .frame(width: 7, height: 7)
-                    }
                 }
             }
         }
@@ -587,7 +562,7 @@ struct DashboardView: View {
             addCustomMatching(["Engine oil temperature", "Battery voltage"])
         case 1:
             stdIDs = [0x0C, 0x0D, 0x11, 0x05, 0x04, 0x33, 0x0B]
-            addCustomMatching(["Engine oil temperature", "Current Gear"])
+            addCustomMatching(["Engine oil temperature"])
         case 2:
             for metric in chartSlots { stdIDs.formUnion(metric.requiredStandardIDs) }
             addCustomMatching(["Engine oil temperature"])
