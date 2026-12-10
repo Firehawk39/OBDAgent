@@ -87,6 +87,9 @@ CAROBD_MCP_URL=http://192.168.1.42:8765/mcp node tools/carobd-mcp/server.js
 ---
 
 ## Documentation
+- **[OBDAgent ↔ Car Scanner Core-Parity Plan](docs/OBDAGENT_CARSCANNER_PARITY_IMPLEMENTATION_PLAN.md)** — Current core inventory, replacement map, phased adapter-parity plan, safety gates, and frozen UI/UX scope.
+- **[IPA Decompilation Execution Record](docs/IPA_DECOMPILATION_EXECUTION_RECORD.md)** — Timestamped Codex execution log, toolchain provenance, AOT/native results, complete ARM64 inventory, generated artifacts, and limitations.
+- **[Car Scanner IPA Reverse-Engineering Record](docs/CARSCANNER_IPA_REVERSE_ENGINEERING.md)** — Extracted IPA structure, Ghidra/REA findings, feature map, byte-level OBD/UDS schematics, profile databases, and CarOBD parity notes.
 - **[Architecture & Engineering Report](docs/ARCHITECTURE.md)** — Detailed breakdown of protocol optimization, safety interlocks, transport abstraction, and embedded MCP design.
 - **[ELM327 Protocol & Transport Spec](docs/OBD_PROTOCOL_SPEC.md)** — BLE GATT UUIDs, AT command sequences, ISO-TP framing, and resource schemas.
 

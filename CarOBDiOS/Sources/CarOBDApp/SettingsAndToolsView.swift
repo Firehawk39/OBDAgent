@@ -95,8 +95,6 @@ struct SettingsAndToolsView: View {
 
 private struct ConnectionSettingsPage: View {
     @EnvironmentObject var vm: OBDViewModel
-    @State private var hostInput = ""
-    @State private var portInput = ""
     @State private var showBLEScanner = false
 
     var body: some View {
@@ -105,61 +103,25 @@ private struct ConnectionSettingsPage: View {
             ScrollView {
                 VStack(spacing: 12) {
                     VStack(alignment: .leading, spacing: 8) {
-                        Text("ADAPTER TYPE")
+                        Text("BLUETOOTH LE ADAPTER")
                             .font(CSTheme.textFont(size: 11, weight: .bold))
                             .foregroundColor(CSTheme.textSecondary)
 
-                        Picker("Connection Type", selection: Binding(
-                            get: { vm.connectionType },
-                            set: { vm.setConnectionType($0) }
-                        )) {
-                            ForEach(AdapterConnectionType.allCases, id: \.self) { t in
-                                Text(t.rawValue).tag(t)
+                        Button {
+                            showBLEScanner = true
+                        } label: {
+                            HStack {
+                                Text(vm.selectedBLEDeviceName.isEmpty ? "Auto (First Matching ELM327)" : vm.selectedBLEDeviceName)
+                                    .font(CSTheme.textFont(size: 14, weight: .medium))
+                                    .foregroundColor(CSTheme.textPrimary)
+                                Spacer()
+                                Text("Select BLE")
+                                    .font(CSTheme.textFont(size: 12, weight: .bold))
+                                    .foregroundColor(CSTheme.iconBlue)
                             }
-                        }
-                        .pickerStyle(.segmented)
-
-                        if vm.connectionType == .ble {
-                            Button {
-                                showBLEScanner = true
-                            } label: {
-                                HStack {
-                                    Text(vm.selectedBLEDeviceName.isEmpty ? "Auto (First Matching ELM327)" : vm.selectedBLEDeviceName)
-                                        .font(CSTheme.textFont(size: 14, weight: .medium))
-                                        .foregroundColor(CSTheme.textPrimary)
-                                    Spacer()
-                                    Text("Select BLE")
-                                        .font(CSTheme.textFont(size: 12, weight: .bold))
-                                        .foregroundColor(CSTheme.iconBlue)
-                                }
-                                .padding(10)
-                                .background(CSTheme.surfaceElevated)
-                                .cornerRadius(8)
-                            }
-                        }
-
-                        if vm.connectionType == .wifi {
-                            HStack(spacing: 8) {
-                                TextField("192.168.0.10", text: $hostInput)
-                                    .padding(10)
-                                    .background(Color.black.opacity(0.3))
-                                    .cornerRadius(8)
-                                    .foregroundColor(.white)
-                                TextField("35000", text: $portInput)
-                                    .frame(width: 84)
-                                    .padding(10)
-                                    .background(Color.black.opacity(0.3))
-                                    .cornerRadius(8)
-                                    .foregroundColor(.white)
-                                Button("Save") {
-                                    vm.saveWiFiEndpoint(host: hostInput, port: portInput)
-                                }
-                                .padding(.horizontal, 12)
-                                .padding(.vertical, 10)
-                                .background(CSTheme.brandBlue)
-                                .foregroundColor(.white)
-                                .cornerRadius(8)
-                            }
+                            .padding(10)
+                            .background(CSTheme.surfaceElevated)
+                            .cornerRadius(8)
                         }
                     }
                     .padding(12)
@@ -207,8 +169,7 @@ private struct ConnectionSettingsPage: View {
         .navigationTitle("Adapter OBDII ELM327")
         .navigationBarTitleDisplayMode(.inline)
         .onAppear {
-            hostInput = vm.wifiHost
-            portInput = vm.wifiPort
+            vm.setConnectionType(.ble)
         }
         .sheet(isPresented: $showBLEScanner) {
             BLEDeviceSelectorSheet { device in
@@ -360,6 +321,12 @@ private struct InterfaceSettingsPage: View {
                             in: 50...1500,
                             step: 50
                         )
+                        .foregroundColor(CSTheme.textPrimary)
+
+                        Toggle("Smart Sensor Polling (visible sensors only)", isOn: Binding(
+                            get: { vm.settings.smartSensorPolling },
+                            set: { val in vm.updateSettings { $0.smartSensorPolling = val } }
+                        ))
                         .foregroundColor(CSTheme.textPrimary)
                     }
                     .padding(12)

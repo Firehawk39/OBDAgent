@@ -66,6 +66,7 @@ public struct AppSettings: Codable, Equatable, Sendable {
     public var safeReadOnlyMode: Bool = true
     public var gpsTrackingEnabled: Bool = true
     public var backgroundLoggingEnabled: Bool = true
+    public var smartSensorPolling: Bool = true
 
     public init() {}
 
@@ -88,6 +89,7 @@ public struct AppSettings: Codable, Equatable, Sendable {
         safeReadOnlyMode = try c.decodeIfPresent(Bool.self, forKey: .safeReadOnlyMode) ?? true
         gpsTrackingEnabled = try c.decodeIfPresent(Bool.self, forKey: .gpsTrackingEnabled) ?? true
         backgroundLoggingEnabled = try c.decodeIfPresent(Bool.self, forKey: .backgroundLoggingEnabled) ?? true
+        smartSensorPolling = try c.decodeIfPresent(Bool.self, forKey: .smartSensorPolling) ?? true
     }
 }
 

@@ -390,51 +390,6 @@ struct WRAreaSparkTile: View {
     }
 }
 
-// MARK: - 3. Boxed Odometer LCD Tile (Image 1 Odometer Style)
-
-struct WROdometerTile: View {
-    let valueText: String
-    let unit: String
-    var hudMirrored: Bool = false
-
-    var body: some View {
-        VStack(spacing: 6) {
-            HStack {
-                Image(systemName: "speedometer")
-                    .font(CSTheme.textFont(size: 11, weight: .regular))
-                    .foregroundColor(CSTheme.textSecondary.opacity(0.7))
-                Spacer()
-            }
-            .padding(.horizontal, 8)
-            .padding(.top, 6)
-
-            Spacer(minLength: 0)
-
-            VStack(spacing: 2) {
-                Text(valueText)
-                    .font(CSTheme.headFont(size: 22, weight: .bold))
-                    .monospacedDigit()
-                    .foregroundColor(hudMirrored ? .green : CSTheme.textPrimary)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.7)
-                Text(unit)
-                    .font(CSTheme.textFont(size: 10.5, weight: .regular))
-                    .foregroundColor(CSTheme.textSecondary)
-            }
-            .frame(maxWidth: .infinity)
-            .padding(.horizontal, 8)
-
-            Spacer(minLength: 0)
-
-            Text("Odometer")
-                .font(CSTheme.textFont(size: 11, weight: .medium))
-                .foregroundColor(CSTheme.textSecondary)
-                .padding(.bottom, 6)
-        }
-        .csCard(cornerRadius: 14, borderColor: hudMirrored ? Color.green.opacity(0.35) : CSTheme.border, backgroundColor: hudMirrored ? Color.black : CSTheme.surface)
-    }
-}
-
 // MARK: - 4. Grouped 3-Bar Metric Tile (Image 1 Fuel / Air Style)
 
 struct WRBarMetricItem {

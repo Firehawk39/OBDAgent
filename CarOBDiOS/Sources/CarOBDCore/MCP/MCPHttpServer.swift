@@ -12,6 +12,9 @@ public struct MCPSnapshot: Sendable {
     public let selectedPack: String
     public let liveValues: [String: Double]
     public let dtcs: [DiagnosticTroubleCode]
+    public let freshness: [String: String]
+    public let snapshotGeneration: Int
+    public let textValues: [String: String]
 
     public init(
         isConnected: Bool,
@@ -20,7 +23,10 @@ public struct MCPSnapshot: Sendable {
         vin: String,
         selectedPack: String,
         liveValues: [String: Double],
-        dtcs: [DiagnosticTroubleCode]
+        dtcs: [DiagnosticTroubleCode],
+        freshness: [String: String] = [:],
+        snapshotGeneration: Int = 0,
+        textValues: [String: String] = [:]
     ) {
         self.isConnected = isConnected
         self.statusText = statusText
@@ -29,6 +35,9 @@ public struct MCPSnapshot: Sendable {
         self.selectedPack = selectedPack
         self.liveValues = liveValues
         self.dtcs = dtcs
+        self.freshness = freshness
+        self.snapshotGeneration = snapshotGeneration
+        self.textValues = textValues
     }
 }
 
@@ -185,7 +194,10 @@ public final class MCPRouter: @unchecked Sendable {
             let snap = await delegate.mcpSnapshot()
             return makeToolJSON(id: id, object: [
                 "connected": snap.isConnected,
-                "pids": snap.liveValues
+                "pids": snap.liveValues,
+                "text_pids": snap.textValues,
+                "freshness": snap.freshness,
+                "snapshot_generation": snap.snapshotGeneration
             ])
 
         case "carobd_read_dtcs":

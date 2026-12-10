@@ -21,23 +21,26 @@ public struct DiagnosticTroubleCode: Identifiable, Hashable, Sendable {
 public enum DTCDecoder {
     private static let prefixes = ["P", "C", "B", "U"]
 
+    public static let databaseVersion: String = {
+        loadDatabase(named: "dtcdb_hyundai_kia").version
+    }()
+
     private static let hyundaiKiaTable: [String: String] = {
-        guard let url = CarOBDResources.bundle.url(forResource: "dtcdb_hyundai_kia", withExtension: "json"),
-              let data = try? Data(contentsOf: url),
-              let dict = try? JSONDecoder().decode([String: String].self, from: data) else {
-            return [:]
-        }
-        return dict
+        loadDatabase(named: "dtcdb_hyundai_kia").descriptions
     }()
 
     private static let lookupTable: [String: String] = {
-        guard let url = CarOBDResources.bundle.url(forResource: "dtcdb_obdii", withExtension: "json"),
-              let data = try? Data(contentsOf: url),
-              let dict = try? JSONDecoder().decode([String: String].self, from: data) else {
-            return [:]
-        }
-        return dict
+        loadDatabase(named: "dtcdb_obdii").descriptions
     }()
+
+    private static func loadDatabase(named name: String) -> VersionedDTCDatabase {
+        guard let url = CarOBDResources.bundle.url(forResource: name, withExtension: "json"),
+              let data = try? Data(contentsOf: url),
+              let database = DTCDatabaseLoader.decode(data, version: name) else {
+            return VersionedDTCDatabase(version: "unavailable", descriptions: [:])
+        }
+        return database
+    }
 
     public static func description(for code: String) -> String {
         hyundaiKiaTable[code] ?? lookupTable[code] ?? "Manufacturer / generic diagnostic trouble code"

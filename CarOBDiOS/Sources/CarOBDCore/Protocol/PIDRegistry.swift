@@ -146,6 +146,30 @@ public enum PIDRegistry {
         },
         OBDPIDDefinition(id: 0x56, name: "Long term secondary oxygen sensor trim Bank 1", unit: "%", byteLength: 2) { b in
             b.first.map { (Double($0) - 128.0) * 100.0 / 128.0 }
+        },
+        OBDPIDDefinition(id: 0x5B, name: "Hybrid Battery Pack Remaining Life", unit: "%") { b in
+            b.first.map { Double($0) * 100.0 / 255.0 }
+        },
+        OBDPIDDefinition(id: 0x5C, name: "Engine Oil Temperature", unit: "°C") { b in
+            b.first.map { Double($0) - 40.0 }
+        },
+        OBDPIDDefinition(id: 0x5D, name: "Fuel Injection Timing", unit: "°", byteLength: 2) { b in
+            guard b.count >= 2 else { return nil }
+            return (Double(b[0]) * 256 + Double(b[1])) / 128.0 - 210.0
+        },
+        OBDPIDDefinition(id: 0x5E, name: "Engine Fuel Rate", unit: "L/h", byteLength: 2) { b in
+            guard b.count >= 2 else { return nil }
+            return (Double(b[0]) * 256 + Double(b[1])) / 20.0
+        },
+        OBDPIDDefinition(id: 0x61, name: "Driver's Demand Engine Percent Torque", unit: "%") { b in
+            b.first.map { Double($0) - 125.0 }
+        },
+        OBDPIDDefinition(id: 0x62, name: "Actual Engine Percent Torque", unit: "%") { b in
+            b.first.map { Double($0) - 125.0 }
+        },
+        OBDPIDDefinition(id: 0x63, name: "Engine Reference Torque", unit: "Nm", byteLength: 2) { b in
+            guard b.count >= 2 else { return nil }
+            return Double(b[0]) * 256 + Double(b[1])
         }
     ]
 

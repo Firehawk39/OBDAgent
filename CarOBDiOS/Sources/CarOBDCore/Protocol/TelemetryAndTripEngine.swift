@@ -28,11 +28,13 @@ public struct TelemetrySample: Codable, Sendable {
 public final class TelemetryRecorder {
     public private(set) var isRecording: Bool = false
     public private(set) var samples: [TelemetrySample] = []
+    public private(set) var columnOrder: [String] = []
 
     public init() {}
 
     public func start() {
         samples.removeAll()
+        columnOrder.removeAll()
         isRecording = true
     }
 
@@ -49,6 +51,8 @@ public final class TelemetryRecorder {
         at timestamp: Date = Date()
     ) {
         guard isRecording, !values.isEmpty || (latitude != nil && longitude != nil) else { return }
+        let newColumns = values.keys.filter { !columnOrder.contains($0) }.sorted()
+        columnOrder.append(contentsOf: newColumns)
         samples.append(TelemetrySample(
             timestamp: timestamp,
             values: values,
@@ -72,7 +76,8 @@ public final class TelemetryRecorder {
         if let provided = columns, !provided.isEmpty {
             cols = provided
         } else {
-            cols = Array(Set(samples.flatMap { $0.values.keys })).sorted()
+            let recordedColumns = Array(Set(samples.flatMap { $0.values.keys }))
+            cols = columnOrder.isEmpty ? recordedColumns.sorted() : columnOrder
         }
         let hasGPS = samples.contains { $0.latitude != nil && $0.longitude != nil }
         let fmt = ISO8601DateFormatter()
@@ -168,7 +173,7 @@ public final class TelemetryRecorder {
 
     /// Saves recorded telemetry in standard `.csv` format (`time` + `"Sensor Name (unit)"` columns).
     public func saveTelemetryCSVToDocuments(date: Date = Date()) -> URL? {
-        let csv = TelemetryCSVCodec.exportTelemetryCSV(samples: samples)
+        let csv = TelemetryCSVCodec.exportTelemetryCSV(samples: samples, columns: columnOrder)
         let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first
             ?? FileManager.default.temporaryDirectory
         let dir = docs.appendingPathComponent("CarOBD/Recordings", isDirectory: true)

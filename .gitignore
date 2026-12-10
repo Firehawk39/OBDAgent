@@ -13,6 +13,8 @@ tools/rea/node_modules/
 exported_records/
 local_data/
 .agents/
+.devin/
+.kiro/
 common.md
 
 # Swift / Xcode / Build artifacts

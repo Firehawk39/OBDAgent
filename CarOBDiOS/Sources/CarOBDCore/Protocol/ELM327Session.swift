@@ -71,13 +71,51 @@ public struct ECUProbeResult: Identifiable, Sendable, Hashable {
     public var id: String { header }
 }
 
+private actor AdapterCommandPermit {
+    private var occupied = false
+    private var waiters: [CheckedContinuation<Void, Never>] = []
+
+    func acquire() async {
+        if !occupied {
+            occupied = true
+            return
+        }
+        await withCheckedContinuation { waiters.append($0) }
+    }
+
+    func release() {
+        if waiters.isEmpty {
+            occupied = false
+        } else {
+            waiters.removeFirst().resume()
+        }
+    }
+}
+
+public struct CustomPIDTextChanges: Sendable {
+    public let current: [String: String]
+    public let updated: [String: String]
+    public let removed: Set<String>
+}
+
 public actor ELM327Session {
     private let transport: OBDTransport
-    private var currentHeader: String = "7DF"
+    private let commandPermit = AdapterCommandPermit()
+    public nonisolated let traceRecorder = SessionTraceRecorder()
+    public nonisolated let profile: SessionProfile
+    private var currentHeader: String
     private var currentFlowControlHeader: String = ""
+    private var flowControlDataConfigured = false
+    private var currentReceiveFilter: String?
+    private var lastCustomTextValues: [String: String] = [:]
+    private var customTextUpdates: [String: String] = [:]
+    private var customTextRemovals: Set<String> = []
+    private var lastTesterPresentAt: Date?
 
-    public init(transport: OBDTransport) {
+    public init(transport: OBDTransport, profile: SessionProfile = .hyundaiI20BC3) {
         self.transport = transport
+        self.profile = profile
+        self.currentHeader = profile.defaultHeader
     }
 
     public func connect() async throws {
@@ -86,79 +124,167 @@ public actor ELM327Session {
 
     public func disconnect() async {
         await transport.disconnect()
-        currentHeader = "7DF"
+        currentHeader = profile.defaultHeader
         currentFlowControlHeader = ""
+        flowControlDataConfigured = false
+        currentReceiveFilter = nil
+        lastTesterPresentAt = nil
         AppLogger.shared.info(.obd, "Session disconnected")
     }
 
-    /// Initializes the ELM327 / STN adapter with Chinese clone resilience (`ATAL`, `ATCAF1`, `ATSP6` -> `ATSP0` fallback).
+    /// Initializes the adapter using the selected session profile.
     @discardableResult
     public func initialize() async throws -> String {
         try await connect()
         let z = try await sendRaw("ATZ", timeout: 3.0)
-        for cmd in ["ATE0", "ATL0", "ATS0", "ATH1", "ATAL", "ATCAF1", "ATAT1"] {
-            _ = try? await sendRaw(cmd, timeout: 2.0)
+        for cmd in profile.adapter.initializationCommands {
+            _ = try? await sendRaw(cmd, timeout: profile.adapter.defaultTimeoutSeconds)
         }
-        // Hyundai i20 BC3 uses ISO 15765-4 CAN 11-bit 500 kbps (ATSP6). Fall back to ATSP0 if unsupported.
-        let sp6 = (try? await sendRaw("ATSP6", timeout: 2.0)) ?? ""
-        if sp6.uppercased().contains("?") || sp6.uppercased().contains("ERROR") {
-            _ = try? await sendRaw("ATSP0", timeout: 2.0)
-            AppLogger.shared.warn(.obd, "ATSP6 rejected (\(sp6)); fell back to ATSP0")
+        let protocolResponse = (try? await sendRaw(
+            "ATSP\(profile.adapter.preferredProtocol)", timeout: profile.adapter.defaultTimeoutSeconds
+        )) ?? ""
+        if protocolResponse.uppercased().contains("?") || protocolResponse.uppercased().contains("ERROR") {
+            if let fallback = profile.adapter.fallbackProtocol {
+                _ = try? await sendRaw("ATSP\(fallback)", timeout: profile.adapter.defaultTimeoutSeconds)
+                AppLogger.shared.warn(.obd, "ATSP\(profile.adapter.preferredProtocol) rejected (\(protocolResponse)); fell back to ATSP\(fallback)")
+            }
         }
-        currentHeader = "7DF"
+        currentHeader = profile.defaultHeader
         currentFlowControlHeader = ""
-        AppLogger.shared.info(.obd, "ELM initialized: \(z)")
+        flowControlDataConfigured = false
+        currentReceiveFilter = nil
+        lastTesterPresentAt = nil
+        AppLogger.shared.info(.obd, "ELM initialized for \(profile.displayName): \(z)")
         return z
     }
 
-    public func sendRaw(_ command: String, timeout: TimeInterval = 2.0) async throws -> String {
-        try OBDSafetyGuard.validateRawCommand(
-            command,
-            context: OBDSafetyContext(safeReadOnlyMode: false, vehicleSpeedKmh: 0, batteryVoltage: nil)
-        )
-        return try await transport.sendAndReceive(command, timeout: timeout)
+    public func sendRaw(_ command: String, timeout: TimeInterval = 2.0,
+                        header: String? = nil, receiveFilter: String? = nil,
+                        safetyContext: OBDSafetyContext = OBDSafetyContext(
+                            safeReadOnlyMode: true, vehicleSpeedKmh: 0, batteryVoltage: nil
+                        )) async throws -> String {
+        await commandPermit.acquire()
+        do {
+            if let header {
+                try await setTargetECUUnlocked(header: header, receiveFilter: receiveFilter)
+            }
+            let response = try await sendRawUnlocked(command, timeout: timeout, safetyContext: safetyContext)
+            await commandPermit.release()
+            return response
+        } catch {
+            await commandPermit.release()
+            throw error
+        }
+    }
+
+    private func sendRawUnlocked(_ command: String, timeout: TimeInterval,
+                                 safetyContext: OBDSafetyContext = OBDSafetyContext(
+                                    safeReadOnlyMode: true, vehicleSpeedKmh: 0, batteryVoltage: nil
+                                 )) async throws -> String {
+        try OBDSafetyGuard.validateRawCommand(command, context: safetyContext)
+        if Task.isCancelled { throw CancellationError() }
+        let response = try await transport.sendAndReceive(command, timeout: timeout)
+        traceRecorder.append(SessionTraceEntry(
+            profileID: profile.id,
+            transport: String(describing: type(of: transport)),
+            header: currentHeader,
+            command: command,
+            response: response
+        ))
+        return response
     }
 
     /// Configures transmit CAN header + ISO-TP manual flow control (`ATFCSH`/`ATFCSD300000`/`ATFCSM1`)
     /// matching ISO-TP 11-bit CAN flow-control header mapping.
     public func setTargetECU(header: String, receiveFilter: String? = nil) async throws {
+        await commandPermit.acquire()
+        do {
+            try await setTargetECUUnlocked(header: header, receiveFilter: receiveFilter)
+            await commandPermit.release()
+        } catch {
+            await commandPermit.release()
+            throw error
+        }
+    }
+
+    private func setTargetECUUnlocked(header: String, receiveFilter: String?) async throws {
         let targetHeader = header.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
-        let normalized = targetHeader.isEmpty ? "7DF" : targetHeader
+        let normalized = targetHeader.isEmpty ? profile.defaultHeader : targetHeader
+        let configuredReceiveFilter = receiveFilter
+            ?? profile.ecuProfiles.first(where: { $0.header.uppercased() == normalized })?.receiveFilter
 
         if normalized != currentHeader {
-            _ = try await sendRaw("ATSH\(normalized)", timeout: 2.0)
+            _ = try await sendRawUnlocked("ATSH\(normalized)", timeout: 2.0)
             currentHeader = normalized
         }
 
-        if normalized == "7DF" {
-            if !currentFlowControlHeader.isEmpty {
-                _ = try? await sendRaw("ATFCSM0", timeout: 1.5)
-                _ = try? await sendRaw("ATAR", timeout: 1.5)
+        if normalized == profile.defaultHeader {
+            if !currentFlowControlHeader.isEmpty || currentReceiveFilter != nil {
+                if !currentFlowControlHeader.isEmpty {
+                    _ = try? await sendRawUnlocked("ATFCSM0", timeout: 1.5)
+                    flowControlDataConfigured = false
+                }
+                _ = try? await sendRawUnlocked("ATAR", timeout: 1.5)
                 currentFlowControlHeader = ""
             }
+            currentReceiveFilter = nil
         } else {
             if currentFlowControlHeader != normalized {
-                _ = try? await sendRaw("ATFCSH\(normalized)", timeout: 1.5)
-                _ = try? await sendRaw("ATFCSD300000", timeout: 1.5)
-                _ = try? await sendRaw("ATFCSM1", timeout: 1.5)
-                if let rx = receiveFilter, !rx.isEmpty {
-                    _ = try? await sendRaw("ATCRA\(rx.uppercased())", timeout: 1.5)
+                if profile.adapter.supportsManualFlowControl {
+                    // ATFCSD/ATFCSM are global adapter settings — send them once
+                    // per session instead of on every header switch. Only
+                    // ATFCSH<hdr> must track the active transmit header.
+                    if !flowControlDataConfigured {
+                        _ = try? await sendRawUnlocked("ATFCSD\(profile.adapter.flowControlData)", timeout: 1.5)
+                        _ = try? await sendRawUnlocked("ATFCSM\(profile.adapter.flowControlMode)", timeout: 1.5)
+                        flowControlDataConfigured = true
+                    }
+                    _ = try? await sendRawUnlocked("ATFCSH\(normalized)", timeout: 1.5)
                 }
                 currentFlowControlHeader = normalized
+            }
+            if profile.adapter.supportsReceiveFiltering {
+                let newFilter = configuredReceiveFilter?.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+                if newFilter != currentReceiveFilter {
+                    if let newFilter, !newFilter.isEmpty {
+                        _ = try? await sendRawUnlocked("ATCRA\(newFilter)", timeout: 1.5)
+                        currentReceiveFilter = newFilter
+                    } else {
+                        if currentReceiveFilter != nil { _ = try? await sendRawUnlocked("ATAR", timeout: 1.5) }
+                        currentReceiveFilter = nil
+                    }
+                }
             }
         }
     }
 
     /// Queries a standard OBD-II or AT-backed hex command, returning full response bytes INCLUDING positive-response SID/PID.
-    public func queryHexBytes(_ command: String, expectedHeaderByte: UInt8? = nil, header: String = "7DF") async throws -> [UInt8] {
-        try await setTargetECU(header: header)
-        let resp = try await sendRaw(command, timeout: 3.0)
+    public func queryHexBytes(_ command: String, expectedHeaderByte: UInt8? = nil, header: String = "",
+                              receiveFilter: String? = nil,
+                              timeoutSeconds: TimeInterval? = nil,
+                              safetyContext: OBDSafetyContext = OBDSafetyContext(
+                                safeReadOnlyMode: true, vehicleSpeedKmh: 0, batteryVoltage: nil
+                              )) async throws -> [UInt8] {
+        let targetHeader = header.isEmpty ? profile.defaultHeader : header
+        await commandPermit.acquire()
+        let resp: String
+        do {
+            try await setTargetECUUnlocked(header: targetHeader, receiveFilter: receiveFilter)
+            resp = try await sendRawUnlocked(
+                command, timeout: timeoutSeconds ?? profile.polling.requestTimeoutSeconds,
+                safetyContext: safetyContext
+            )
+            await commandPermit.release()
+        } catch {
+            await commandPermit.release()
+            throw error
+        }
         if resp.uppercased().contains("NO DATA") {
             throw ELM327Error.noData(command)
         }
 
         // Prefer ATH1 CAN 11-bit frame assembly when headers are present
-        let canFrames = ISOTPAssembler.assembleCANFrames(resp, requestHeader: header)
+        let canFrames = ISOTPAssembler.assembleCANFrames(resp, requestHeader: targetHeader)
         if let matching = canFrames.first(where: { frame in
             guard let expected = expectedHeaderByte else { return true }
             return frame.payload.first == expected
@@ -186,19 +312,32 @@ public actor ELM327Session {
     }
 
     /// Sends a command and returns the response payload with echoed service/PID bytes ALREADY stripped.
-    public func queryStrippedPayload(command: String, header: String = "7DF", expectedPositiveSID: UInt8? = nil) async throws -> [UInt8] {
-        let full = try await queryHexBytes(command, expectedHeaderByte: expectedPositiveSID, header: header)
+    public func queryStrippedPayload(command: String, header: String = "", expectedPositiveSID: UInt8? = nil,
+                                     receiveFilter: String? = nil,
+                                     timeoutSeconds: TimeInterval? = nil,
+                                     safetyContext: OBDSafetyContext = OBDSafetyContext(
+                                        safeReadOnlyMode: true, vehicleSpeedKmh: 0, batteryVoltage: nil
+                                     )) async throws -> [UInt8] {
+        let full = try await queryHexBytes(command, expectedHeaderByte: expectedPositiveSID,
+                                           header: header, receiveFilter: receiveFilter,
+                                           timeoutSeconds: timeoutSeconds,
+                                           safetyContext: safetyContext)
         return ISOTPAssembler.stripEcho(from: full, command: command)
     }
 
     public func queryCustomPID(_ pid: CustomPIDDefinition) async throws -> Double? {
         let payload = try await queryStrippedPayload(command: pid.command, header: pid.effectiveHeader)
-        return pid.decode(payload)
+        let value = pid.decode(payload)
+        traceRecorder.annotateLatest(profileID: profile.id, header: pid.effectiveHeader,
+                                     command: pid.command, decoder: "CustomPIDDefinition[\(pid.name)]", value: value)
+        return value
     }
 
     /// Polls a list of CustomPIDDefinitions efficiently by grouping identical `(Header, Command)` requests
     /// (groups PIDs by header and command to minimize bus requests).
     public func queryCustomPIDs(_ pids: [CustomPIDDefinition]) async -> [String: Double] {
+        customTextUpdates = [:]
+        customTextRemovals = []
         var results: [String: Double] = [:]
         var order: [String] = []
         var buckets: [String: (header: String, command: String, pids: [CustomPIDDefinition])] = [:]
@@ -218,17 +357,47 @@ public actor ELM327Session {
         for key in order {
             if Task.isCancelled { break }
             guard let group = buckets[key] else { continue }
-            guard let payload = try? await queryStrippedPayload(command: group.command, header: group.header) else {
+            var payload: [UInt8]?
+            for attempt in 0...profile.polling.retryCount {
+                if Task.isCancelled { break }
+                if let response = try? await queryStrippedPayload(
+                    command: group.command, header: group.header,
+                    timeoutSeconds: profile.polling.requestTimeoutSeconds
+                ) {
+                    payload = response
+                    break
+                }
+                if attempt < profile.polling.retryCount && profile.polling.retryBackoffMilliseconds > 0 {
+                    try? await Task.sleep(nanoseconds: UInt64(profile.polling.retryBackoffMilliseconds) * 1_000_000)
+                }
+            }
+            guard let payload else {
                 continue
             }
             for pid in group.pids {
-                if let value = pid.decode(payload) {
-                    results[pid.id] = value
+                if let decoded = pid.decodeValue(payload) {
+                    switch decoded {
+                    case .number(let value):
+                        results[pid.id] = value
+                        if lastCustomTextValues.removeValue(forKey: pid.id) != nil {
+                            customTextRemovals.insert(pid.id)
+                        }
+                    case .text(let value):
+                        lastCustomTextValues[pid.id] = value
+                        customTextUpdates[pid.id] = value
+                    }
                 }
+                traceRecorder.annotateLatest(profileID: profile.id, header: group.header,
+                                             command: group.command, decoder: "CustomPIDDefinition[\(pid.name)]",
+                                             value: pid.decode(payload))
             }
         }
 
         return results
+    }
+
+    public func customTextChanges() -> CustomPIDTextChanges {
+        CustomPIDTextChanges(current: lastCustomTextValues, updated: customTextUpdates, removed: customTextRemovals)
     }
 
     /// Reads Mode 02 Freeze Frame values for all standard PIDs (frame 00).
@@ -277,8 +446,11 @@ public actor ELM327Session {
     }
 
     /// Scans both generic OBD-II (`7DF` Mode `03`) and Hyundai/Kia UDS ECUs (`7E0`, `7E1`, `7D1`, `7C6`, `7A0`) via `190209`.
-    public func readMultiECUDTCs(headers: [String] = ["7E0", "7E1", "7D1", "7C6", "7A0"]) async -> [ECUDTCResult] {
+    public func readMultiECUDTCs(headers: [String]? = nil) async -> [ECUDTCResult] {
         var ecuResults: [ECUDTCResult] = []
+        let dtcSequence = profile.diagnosticSequences.first(where: { $0.id == "uds_dtcs" })
+        let targets = headers ?? dtcSequence?.ecuHeaders ?? ["7E0", "7E1", "7D1", "7C6", "7A0"]
+        let dtcCommand = dtcSequence?.commands.first ?? "190209"
 
         if let mode03 = try? await queryHexBytes("03", expectedHeaderByte: 0x43, header: "7DF") {
             let dtcs = DTCDecoder.decode(bytes: Array(mode03.dropFirst(2)))
@@ -287,8 +459,11 @@ public actor ELM327Session {
             }
         }
 
-        for hdr in headers {
-            guard let bytes = try? await queryHexBytes("190209", expectedHeaderByte: 0x59, header: hdr) else {
+        for hdr in targets {
+            guard let bytes = try? await queryHexBytes(
+                dtcCommand, expectedHeaderByte: dtcSequence?.expectedPositiveSID ?? 0x59, header: hdr,
+                receiveFilter: dtcSequence?.receiveFilter
+            ) else {
                 continue
             }
             let dtcs = DTCDecoder.decodeUDS1902(bytes: bytes)
@@ -299,13 +474,23 @@ public actor ELM327Session {
         return ecuResults
     }
 
-    public func clearAllECUDTCs(headers: [String] = ["7E0", "7E1", "7D1", "7C6", "7A0"]) async {
-        _ = try? await queryHexBytes("04", header: "7DF")
-        for hdr in headers {
-            _ = try? await setTargetECU(header: hdr)
-            _ = try? await sendRaw("14FFFFFF", timeout: 2.0)
+    public func clearAllECUDTCs(
+        headers: [String] = ["7E0", "7E1", "7D1", "7C6", "7A0"],
+        safetyContext: OBDSafetyContext = OBDSafetyContext(
+            safeReadOnlyMode: true, vehicleSpeedKmh: 0, batteryVoltage: nil
+        )
+    ) async {
+        do {
+            try OBDSafetyGuard.validateWriteOperation(named: "Clear diagnostic trouble codes", context: safetyContext)
+            _ = try await queryHexBytes("04", header: profile.defaultHeader, safetyContext: safetyContext)
+        } catch {
+            AppLogger.shared.warn(.safety, "DTC clear blocked: \(error.localizedDescription)")
+            return
         }
-        try? await setTargetECU(header: "7DF")
+        for hdr in headers {
+            _ = try? await sendRaw("14FFFFFF", timeout: 2.0, header: hdr, safetyContext: safetyContext)
+        }
+        try? await setTargetECU(header: profile.defaultHeader)
     }
 
     /// Reads Mode 01 PID 01 (Monitor status since DTCs cleared) per SAE J1979.
@@ -387,13 +572,28 @@ public actor ELM327Session {
     }
 
     /// Queries Mode 01 supported PID bitmasks (`0100`, `0120`, `0140`).
-    /// Targets `7E0` (ECM) first so multi-ECU responses from `7E1` (TCM) don't shadow the ECM bitmask,
-    /// then merges `7E1` and falls back to `7DF` broadcast if needed.
+    /// Targets the configured engine ECU (7E0 for the i20 profile), then falls
+    /// back to 7DF broadcast if the direct engine scan returns no supported PIDs.
     public func scanSupportedMode01PIDs() async -> Set<UInt8> {
         var supported = Set<UInt8>()
-        for hdr in ["7E0", "7E1"] {
+        let configuredEngineHeaders = profile.ecuProfiles
+            .filter { $0.supportedRequests.isEmpty || $0.supportedRequests.contains("0100") }
+            .map(\.header)
+        // Mode 01 support is vehicle/engine data. Scanning the iMT TCU as if
+        // it were a second engine ECU adds several no-data transactions before
+        // the first dashboard update; use the configured engine ECU or 7E0.
+        let targetHeaders = configuredEngineHeaders.isEmpty ? ["7E0"] : configuredEngineHeaders
+        for hdr in targetHeaders {
             var ecuPIDs = Set<UInt8>()
-            for (cmd, base) in [("0100", UInt8(0x00)), ("0120", UInt8(0x20)), ("0140", UInt8(0x40))] {
+            let configured = profile.ecuProfiles.first(where: { $0.header == hdr })?.supportedRequests ?? []
+            let requests: [(String, UInt8)] = (configured.isEmpty ? ["0100", "0120", "0140"] : configured)
+                .compactMap { command in
+                    let normalized = command.filter { !$0.isWhitespace }.uppercased()
+                    guard normalized.count == 4, normalized.hasPrefix("01"),
+                          let base = UInt8(normalized.suffix(2), radix: 16) else { return nil }
+                    return (normalized, base)
+                }
+            for (cmd, base) in requests {
                 guard let bytes = try? await queryHexBytes(cmd, expectedHeaderByte: 0x41, header: hdr),
                       bytes.count >= 6 else {
                     AppLogger.shared.debug(.scan, "\(hdr) \(cmd) -> no bitmask")
@@ -410,7 +610,7 @@ public actor ELM327Session {
         if supported.isEmpty {
             AppLogger.shared.warn(.scan, "7E0/7E1 scan empty; falling back to 7DF broadcast")
             for (cmd, base) in [("0100", UInt8(0x00)), ("0120", UInt8(0x20)), ("0140", UInt8(0x40))] {
-                guard let bytes = try? await queryHexBytes(cmd, expectedHeaderByte: 0x41, header: "7DF"),
+                guard let bytes = try? await queryHexBytes(cmd, expectedHeaderByte: 0x41, header: profile.defaultHeader),
                       bytes.count >= 6 else {
                     continue
                 }
@@ -418,13 +618,13 @@ public actor ELM327Session {
                 supported.formUnion(PIDRegistry.parseSupportedBitmask(basePID: base, dataBytes: maskBytes))
             }
         }
-        try? await setTargetECU(header: "7DF")
+        try? await setTargetECU(header: profile.defaultHeader)
         return supported
     }
 
     /// Probes Hyundai i20 BC3 / BI3 CAN ECUs (`7E0` ECM, `7E1` TCM/iMT, `7D1` ABS/ESC, `7C6` Cluster, `7A0` BCM/TPMS, `7D4` MDPS, `7B3` A/C).
     public func probeECUs() async -> [ECUProbeResult] {
-        let targets: [(String, String)] = [
+        let defaults: [(String, String)] = [
             ("7E0", "ECM (Engine 1.0 T-GDI)"),
             ("7E1", "TCM / iMT Clutch"),
             ("7D1", "ABS / ESC / VSM"),
@@ -433,21 +633,31 @@ public actor ELM327Session {
             ("7D4", "MDPS (Power Steering)"),
             ("7B3", "FATC (Climate Control)"),
         ]
+        let probeSequence = profile.diagnosticSequences.first(where: { $0.id == "ecu_probe" })
+        let configuredTargets = probeSequence?.ecuHeaders ?? defaults.map(\.0)
+        let targets: [(String, String)] = profile.ecuProfiles.isEmpty
+            ? defaults.filter { configuredTargets.contains($0.0) }
+            : profile.ecuProfiles.map { ($0.header, $0.name) }
         var results: [ECUProbeResult] = []
         for (hdr, name) in targets {
-            _ = try? await setTargetECU(header: hdr)
-            let resp = (try? await sendRaw("1001", timeout: 1.5)) ?? ""
+            let ecu = profile.ecuProfiles.first(where: { $0.header == hdr })
+            let probeCommand = ecu?.probeCommand ?? probeSequence?.commands.first ?? "1001"
+            let resp = (try? await sendRaw(probeCommand, timeout: 1.5, header: hdr,
+                                           receiveFilter: ecu?.receiveFilter)) ?? ""
             let upper = resp.uppercased()
             let ok = !upper.contains("NO DATA") && !upper.contains("ERROR") && !upper.isEmpty && !upper.contains("?")
             var detail = ok ? "Online" : "No response"
-            if ok, let partBytes = try? await queryHexBytes("22F187", expectedHeaderByte: 0x62, header: hdr), partBytes.count > 3 {
+            let identityCommand = ecu?.identityCommand ?? probeSequence?.commands.dropFirst().first ?? "22F187"
+            if ok, !identityCommand.isEmpty,
+               let partBytes = try? await queryHexBytes(identityCommand, expectedHeaderByte: 0x62, header: hdr),
+               partBytes.count > 3 {
                 let ascii = String(bytes: partBytes.dropFirst(3).filter { $0 >= 0x20 && $0 <= 0x7E }, encoding: .ascii) ?? ""
                 if !ascii.isEmpty { detail = "Part: \(ascii)" }
             }
             results.append(ECUProbeResult(header: hdr, ecuName: name, responded: ok, summary: detail))
             AppLogger.shared.info(.scan, "ECU probe \(hdr) (\(name)): \(detail)")
         }
-        try? await setTargetECU(header: "7DF")
+        try? await setTargetECU(header: profile.defaultHeader)
         return results
     }
 
@@ -457,6 +667,16 @@ public actor ELM327Session {
         _ = try? await sendRaw(profile.timeoutCmd, timeout: 1.5)
     }
 
+    public func sendTesterPresentIfDue(at date: Date = Date()) async {
+        guard let command = profile.polling.testerPresentCommand,
+              let interval = profile.polling.testerPresentIntervalSeconds,
+              interval > 0 else { return }
+        if let last = lastTesterPresentAt, date.timeIntervalSince(last) < interval { return }
+        lastTesterPresentAt = date
+        let header = profile.polling.testerPresentHeader ?? profile.ecuProfiles.first?.header
+        _ = try? await sendRaw(command, timeout: profile.polling.requestTimeoutSeconds, header: header)
+    }
+
     /// Queries multiple Mode 01 PIDs in batches of up to 6 PIDs per CAN frame (`01 0C 0D 05 ...`),
     /// targeting `7E0` (ECM) by default so `7E9` (TCM) cannot shadow or abort engine PIDs,
     /// with automatic fallback to single-frame hinted (`01xx1`) or standard (`01xx`) queries.
@@ -464,9 +684,10 @@ public actor ELM327Session {
         _ pids: [OBDPIDDefinition],
         useBatch: Bool = true,
         singleFrameHint: Bool = true,
-        header: String = "7E0"
+        header: String = ""
     ) async -> [UInt8: Double] {
         guard !pids.isEmpty else { return [:] }
+        let targetHeader = header.isEmpty ? (profile.ecuProfiles.first?.header ?? "7E0") : header
         var out: [UInt8: Double] = [:]
 
         if useBatch && pids.count > 1 {
@@ -476,11 +697,17 @@ public actor ELM327Session {
                 if Task.isCancelled { break }
                 let chunk = Array(pids[idx..<min(idx + chunkSize, pids.count)])
                 let cmd = "01" + chunk.map { String(format: "%02X", $0.id) }.joined()
-                if let bytes = try? await queryHexBytes(cmd, expectedHeaderByte: 0x41, header: header),
+                if let bytes = try? await queryHexBytes(cmd, expectedHeaderByte: 0x41, header: targetHeader),
                    bytes.count > 2 {
                     let parsed = Self.decodeBatchMode01Response(bytes: bytes, expectedPIDs: chunk)
                     if !parsed.isEmpty {
-                        for (k, v) in parsed { out[k] = v }
+                        for (k, v) in parsed {
+                            out[k] = v
+                            traceRecorder.annotateLatest(
+                                profileID: profile.id, header: targetHeader, command: cmd,
+                                decoder: "Mode01PID[\(String(format: "%02X", k))]", value: v
+                            )
+                        }
                         idx += chunkSize
                         continue
                     }
@@ -488,7 +715,7 @@ public actor ELM327Session {
                 // Fallback for clones/ECUs that reject multi-PID Mode 01
                 for pid in chunk {
                     if Task.isCancelled { break }
-                    if let val = await querySingleMode01(pid, singleFrameHint: singleFrameHint, header: header) {
+                    if let val = await querySingleMode01(pid, singleFrameHint: singleFrameHint, header: targetHeader) {
                         out[pid.id] = val
                     }
                 }
@@ -499,7 +726,7 @@ public actor ELM327Session {
 
         for pid in pids {
             if Task.isCancelled { break }
-            if let val = await querySingleMode01(pid, singleFrameHint: singleFrameHint, header: header) {
+            if let val = await querySingleMode01(pid, singleFrameHint: singleFrameHint, header: targetHeader) {
                 out[pid.id] = val
             }
         }
@@ -512,12 +739,17 @@ public actor ELM327Session {
             if let bytes = try? await queryHexBytes(hintedCmd, expectedHeaderByte: 0x41, header: header),
                bytes.count >= 2 + pid.byteLength,
                let val = pid.decode(Array(bytes.dropFirst(2))) {
+                traceRecorder.annotateLatest(profileID: profile.id, header: header, command: hintedCmd,
+                                             decoder: "Mode01PID[\(String(format: "%02X", pid.id))]", value: val)
                 return val
             }
         }
         if let bytes = try? await queryHexBytes(pid.command, expectedHeaderByte: 0x41, header: header),
            bytes.count >= 2 + pid.byteLength {
-            return pid.decode(Array(bytes.dropFirst(2)))
+            let value = pid.decode(Array(bytes.dropFirst(2)))
+            traceRecorder.annotateLatest(profileID: profile.id, header: header, command: pid.command,
+                                         decoder: "Mode01PID[\(String(format: "%02X", pid.id))]", value: value)
+            return value
         }
         return nil
     }

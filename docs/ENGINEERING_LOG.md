@@ -44,6 +44,26 @@
 
 ## Changelog & Verified Fixes
 
+### 2026-12-10 14:30 IST — Smart Sensor Polling (Visible-Sensors-Only) + Header-Switch Latency Fix — author: Devin
+- **Symptom**: Severe live-value lag vs. Car Scanner on ELM327 v2.1 clone; user requested Car Scanner-style polling of only on-screen sensors.
+- **Changes** (full revert notes in `common.md` §5):
+  - `ELM327Session.swift`: `ATFCSD`/`ATFCSM1` sent once per session (`flowControlDataConfigured`); only `ATFCSH<hdr>` per header switch (4→2 round-trips).
+  - `CarOBDApp.swift`: `customServiceStride` (custom group every other tick when `lastPollCycleMs > 350`); `SensorPollDemand` + `sensorDemand` + `reportSensorDemand`; `coreStandardPollIDs` always-on set; poll-loop filtering of secondary std PIDs and `eligibleCustom`.
+  - `DashboardView.swift`: `reportSensorDemand()` per `selectedPage` (pages 0–3) + `.onAppear`/`.onDisappear`/`.onChange` reporting; `ChartMetricOption.requiredStandardIDs`.
+  - `AppSettingsAndUnits.swift` + `SettingsAndToolsView.swift`: `smartSensorPolling` setting (default ON) + Settings toggle.
+- **Behavior**: Only visible dashboard sensors + core calc/trip inputs poll every cycle; off-screen sensors age to stale. Recording CSV or setting OFF → poll all. Non-Live tabs → core set only.
+- **Status**: Implemented; NOT build-validated (Windows host) — pending Codemagic build + on-device MCP metrics check.
+
+### 2026-12-10 — Live Polling Latency Fix (Header-Switch & Custom-Queue Throttling) — author: Devin
+- **Symptom**: Severe live-value lag after connecting to the ELM327 v2.1 clone; Car Scanner on the same adapter updated smoothly.
+- **Root causes**:
+  1. `ELM327Session.setTargetECUUnlocked` sent `ATSH` + `ATFCSH` + `ATFCSD` + `ATFCSM1` (4 round-trips) on every ECU header switch; with custom PIDs spanning `7E0`/`7E1`/`7C6`, the fast Mode 01 batch paid this tax nearly every cycle.
+  2. The dashboard loop serviced one custom PID group every tick, stretching slow-adapter cycles to ~600ms–1s and halving fast-value publish rate.
+- **Fix**:
+  - `ELM327Session.swift`: `ATFCSD`/`ATFCSM1` are global adapter settings — now sent once per session via `flowControlDataConfigured` (reset on `disconnect()`, `initialize()`, and return to default header). Only `ATFCSH<hdr>` is re-sent per header switch (4→2 round-trips).
+  - `CarOBDApp.swift`: custom group service is skipped on alternating ticks when `lastPollCycleMs > 350` (`customServiceStride`); fast Mode 01 publishes ~2× more often on slow clones.
+- **Status**: Implemented; pending on-device validation via MCP diagnostics (`priority_response_ms`, `priority_interval_ms`, `full_cycle_ms`).
+
 ### 2026-12-08 — Multi-ECU PID/RPM Fix, Native iPad Support, Enterprise Logging & Dashboard UX
 - **39 ECM PIDs & Live RPM Fix (`ELM327Session.swift`)**
   - *Root cause*: Broadcasting Mode 01 (`7DF`) allowed `7E9` (TCM) to reply first with `7F 01 12` or its 7-PID bitmap, shadowing `7E8` (ECM) and breaking `batchMode01` / RPM (`010C`) updates.

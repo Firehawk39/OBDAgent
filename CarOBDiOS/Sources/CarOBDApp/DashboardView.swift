@@ -64,6 +64,11 @@ struct DashboardView: View {
                     .onTapGesture(count: 2) {
                         onToggleFullscreen?()
                     }
+                    .onAppear { reportSensorDemand() }
+                    .onDisappear { vm.reportSensorDemand(SensorPollDemand()) }
+                    .onChange(of: selectedPage) { _ in reportSensorDemand() }
+                    .onChange(of: canvasWidgets) { _ in reportSensorDemand() }
+                    .onChange(of: chartSlots) { _ in reportSensorDemand() }
                 }
             }
         }
@@ -80,7 +85,6 @@ struct DashboardView: View {
         let coolantConv = vm.formattedValue(vm.liveValues[0x05] ?? 0, unitCode: 15)
         let voltage = vm.liveValues[0x42] ?? customVal(matching: "Battery voltage") ?? 0
         let oilTempConv = vm.formattedValue(customVal(matching: "Engine oil temperature") ?? vm.liveValues[0x5C] ?? 0, unitCode: 15)
-        let odoConv = vm.formattedValue(vm.effectiveOdometerKm, unitCode: 3)
         let iatConv = vm.formattedValue(vm.liveValues[0x0F] ?? 0, unitCode: 15)
         let baroRawKpa = vm.liveValues[0x33] ?? 101.325
         let baroConv = vm.formattedValue(baroRawKpa, unitCode: 5)
@@ -99,7 +103,6 @@ struct DashboardView: View {
         let tVoltage = WRRadialGaugeTile(title: "Voltage", value: voltage, minValue: 9, maxValue: 16, unit: "V", format: "%.1f", iconName: "bolt.fill")
 
         let tOilTemp = WRRadialGaugeTile(title: "Oil Temp", value: oilTempConv.value, minValue: 0, maxValue: vm.settings.temperatureUnit == .celsius ? 150 : 300, unit: oilTempConv.unit, format: "%.0f", iconName: "drop.fill")
-        let tOdo = WROdometerTile(valueText: String(format: "%.0f", odoConv.value), unit: odoConv.unit)
         let tFuelBars = WRGroupedBarTile(title: "Fuel", headerIcon: "fuelpump.fill", items: [
             WRBarMetricItem(icon: "drop.fill", valueText: String(format: "%.1f", fuelRate), unit: "L/h", ratio: fuelRate / 18.0),
             WRBarMetricItem(icon: "leaf.fill", valueText: String(format: "%.1f", econKmL), unit: "km/L", ratio: econKmL / 28.0),
@@ -117,7 +120,7 @@ struct DashboardView: View {
             let gap: CGFloat = size.height <= 360 ? 5 : 8
             VStack(spacing: gap) {
                 HStack(spacing: gap) { tSpeed; tRPM; tLoad; tThrottle; tCoolant; tVoltage }
-                HStack(spacing: gap) { tOilTemp; tOdo; tFuelBars; tAirBars; tIntake; tBoost }
+                HStack(spacing: gap) { tOilTemp; tFuelBars; tAirBars; tIntake; tBoost }
             }
         } else {
             ScrollView {
@@ -129,7 +132,6 @@ struct DashboardView: View {
                     tCoolant.frame(height: 155)
                     tVoltage.frame(height: 155)
                     tOilTemp.frame(height: 155)
-                    tOdo.frame(height: 155)
                     tFuelBars.frame(height: 155)
                     tAirBars.frame(height: 155)
                     tIntake.frame(height: 155)
@@ -156,16 +158,6 @@ struct DashboardView: View {
         let gearLabel = gearNum <= 0 ? "N" : "\(gearNum)"
         let wide = isLandscape || size.width > size.height
 
-        let timerText: String = {
-            if let t100 = vm.accelTimer.time0To100 {
-                return String(format: "%05.2f", t100)
-            }
-            let elapsed = vm.activeTrip.isActive ? Date().timeIntervalSince(vm.activeTrip.startTime ?? Date()) : 0
-            let mins = Int(elapsed) / 60
-            let secs = elapsed.truncatingRemainder(dividingBy: 60)
-            return String(format: "%02d:%05.2f", mins, secs)
-        }()
-
         let leftCol = VStack(spacing: 8) {
             nTrackCard(title: "Throttle", value: String(format: "%.0f", throttle), unit: "%", ratio: throttle / 100.0)
             nTrackCard(title: "Oil Temp.", value: String(format: "%.0f", oilTempConv.value), unit: oilTempConv.unit, ratio: oilTempConv.value / 150.0)
@@ -180,11 +172,32 @@ struct DashboardView: View {
             gearNum: gearNum
         )
 
-        let centerBottom = nTrackCard(
-            title: vm.accelTimer.time0To100 != nil ? "0–100 Best" : "Drive timer",
-            value: timerText,
-            unit: "s"
-        )
+        let centerBottom = TimelineView(.periodic(from: .now, by: 0.1)) { context in
+            let elapsed = vm.currentDriveTimerElapsed(at: context.date)
+            let mins = Int(elapsed) / 60
+            let secs = elapsed.truncatingRemainder(dividingBy: 60)
+            let formatted = String(format: "%02d:%05.2f", mins, secs)
+            let title: String = {
+                if vm.driveTimerUserPaused { return "Drive timer • Paused" }
+                if !vm.isEngineRunning { return "Drive timer • Engine Off" }
+                return "Drive timer"
+            }()
+
+            nTrackCard(
+                title: title,
+                value: formatted,
+                unit: "s"
+            )
+            .contentShape(Rectangle())
+            .onTapGesture {
+                CSHaptics.tap()
+                vm.toggleDriveTimerPause()
+            }
+            .onLongPressGesture(minimumDuration: 0.5) {
+                CSHaptics.medium()
+                vm.resetDriveTimer()
+            }
+        }
 
         let rightTop = nTrackNShowcaseCard()
 
@@ -234,15 +247,18 @@ struct DashboardView: View {
     private func nTrackBackground() -> some View {
         ZStack {
             CSTheme.isLight ? CSTheme.surface : Color(red: 0.03, green: 0.035, blue: 0.05)
-            RadialGradient(
-                colors: [
-                    CSTheme.amber.opacity(CSTheme.isLight ? 0.16 : 0.34),
-                    Color.clear
-                ],
-                center: .bottom,
-                startRadius: 4,
-                endRadius: 160
-            )
+            VStack(spacing: 0) {
+                Spacer(minLength: 0)
+                LinearGradient(
+                    colors: [
+                        Color.clear,
+                        CSTheme.amber.opacity(CSTheme.isLight ? 0.16 : 0.34)
+                    ],
+                    startPoint: .top,
+                    endPoint: .bottom
+                )
+                .frame(height: 160)
+            }
         }
     }
 
@@ -516,6 +532,42 @@ struct DashboardView: View {
         }
         return vm.customValues[pid.id]
     }
+
+    /// Reports which sensors the currently visible dashboard page consumes so
+    /// the polling loop can skip everything else (smart sensor polling).
+    private func reportSensorDemand() {
+        var stdIDs: Set<UInt8> = []
+        var customIDs: Set<String> = []
+        func addCustomMatching(_ needles: [String]) {
+            for pid in vm.customPIDs {
+                for needle in needles where pid.name.localizedCaseInsensitiveContains(needle) {
+                    customIDs.insert(pid.id)
+                }
+            }
+        }
+        switch selectedPage {
+        case 0:
+            stdIDs = [0x0D, 0x0C, 0x04, 0x11, 0x05, 0x42, 0x0F, 0x33, 0x0B]
+            addCustomMatching(["Engine oil temperature", "Battery voltage"])
+        case 1:
+            stdIDs = [0x0C, 0x0D, 0x11, 0x05, 0x04, 0x33, 0x0B]
+            addCustomMatching(["Engine oil temperature", "Current Gear"])
+        case 2:
+            for metric in chartSlots { stdIDs.formUnion(metric.requiredStandardIDs) }
+            addCustomMatching(["Engine oil temperature"])
+        default:
+            for widget in canvasWidgets {
+                if widget.isStandardPID, let byte = UInt8(widget.pidKey, radix: 16) {
+                    stdIDs.insert(byte)
+                } else if !widget.isStandardPID && !widget.pidKey.hasPrefix("CALC_") {
+                    // CALC_* widgets read calculated sensors whose inputs are
+                    // already covered by the core always-on poll set.
+                    customIDs.insert(widget.pidKey)
+                }
+            }
+        }
+        vm.reportSensorDemand(SensorPollDemand(standardIDs: stdIDs, customIDs: customIDs))
+    }
 }
 
 private enum ChartMetricOption: String, CaseIterable, Identifiable {
@@ -546,6 +598,22 @@ private enum ChartMetricOption: String, CaseIterable, Identifiable {
         case .coolant, .oilTemp, .intake: return vm.settings.temperatureUnit.rawValue
         case .throttle, .load: return "%"
         case .voltage: return "V"
+        }
+    }
+
+    /// Standard Mode 01 PIDs this chart metric reads (custom/virtual metrics
+    /// return an empty set — their inputs are covered by the core poll set).
+    var requiredStandardIDs: Set<UInt8> {
+        switch self {
+        case .rpm: return [0x0C]
+        case .speed: return [0x0D]
+        case .boost: return [0x0B, 0x33]
+        case .coolant: return [0x05]
+        case .oilTemp: return []
+        case .throttle: return [0x11]
+        case .load: return [0x04]
+        case .intake: return [0x0F]
+        case .voltage: return [0x42]
         }
     }
 

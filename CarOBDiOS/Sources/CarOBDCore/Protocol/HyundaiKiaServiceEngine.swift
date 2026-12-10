@@ -189,20 +189,32 @@ public struct ServiceExecutionResult: Sendable {
 public enum HyundaiKiaServiceEngine {
     public static func loadRoutines() -> [ServiceRoutine] {
         guard let url = CarOBDResources.bundle.url(forResource: "hyundai_kia_service_routines", withExtension: "json"),
-              let data = try? Data(contentsOf: url),
-              let items = try? JSONDecoder().decode([ServiceRoutine].self, from: data) else {
+              let data = try? Data(contentsOf: url) else {
             return []
         }
-        return items
+        return decodeRoutines(data)
     }
 
-    public static func readState(for routine: ServiceRoutine, session: ELM327Session) async -> (hex: String, decodedLabel: String?) {
+    public static func decodeRoutines(_ data: Data) -> [ServiceRoutine] {
+        (try? JSONDecoder().decode([ServiceRoutine].self, from: data)) ?? []
+    }
+
+    public static func readState(
+        for routine: ServiceRoutine,
+        session: ELM327Session,
+        safetyContext: OBDSafetyContext = OBDSafetyContext(
+            safeReadOnlyMode: true, vehicleSpeedKmh: 0, batteryVoltage: nil
+        )
+    ) async -> (hex: String, decodedLabel: String?) {
         guard !routine.readCommand.isEmpty else { return ("", nil) }
         do {
             try await session.setTargetECU(header: routine.requestHeader, receiveFilter: routine.responseHeader)
             if !routine.openSession.isEmpty {
                 for cmd in routine.openSession.split(separator: ";").map(String.init) where !cmd.isEmpty {
-                    _ = try? await session.sendRaw(cmd, timeout: 2.0)
+                    try OBDSafetyGuard.validateRawCommand(cmd, context: safetyContext)
+                    _ = try? await session.sendRaw(cmd, timeout: 2.0,
+                                                   header: routine.requestHeader, receiveFilter: routine.responseHeader,
+                                                   safetyContext: safetyContext)
                 }
             }
             let payload = try await session.queryStrippedPayload(command: routine.readCommand, header: routine.requestHeader)
@@ -242,10 +254,17 @@ public enum HyundaiKiaServiceEngine {
         routine: ServiceRoutine,
         option: ServiceOption?,
         customValueHex: String? = nil,
-        session: ELM327Session
+        session: ELM327Session,
+        safetyContext: OBDSafetyContext = OBDSafetyContext(
+            safeReadOnlyMode: true, vehicleSpeedKmh: 0, batteryVoltage: nil
+        )
     ) async -> ServiceExecutionResult {
         var logs: [String] = []
         do {
+            guard !routine.isReadOnly else {
+                throw ELM327Error.unexpectedResponse("Read-only service routine cannot be executed as a write operation.")
+            }
+            try OBDSafetyGuard.validateWriteOperation(named: "Service: \(routine.name)", context: safetyContext)
             logs.append("Target ECU \(routine.requestHeader) (\(CAN11bitHelper.ecuName(forHeader: routine.requestHeader)))")
             try await session.setTargetECU(header: routine.requestHeader, receiveFilter: routine.responseHeader)
             if !routine.timingATST.isEmpty {
@@ -254,13 +273,21 @@ public enum HyundaiKiaServiceEngine {
 
             if !routine.openSession.isEmpty {
                 for cmd in routine.openSession.split(separator: ";").map(String.init) where !cmd.isEmpty {
-                    let resp = try await session.sendRaw(cmd, timeout: 2.5)
+                    try OBDSafetyGuard.validateRawCommand(cmd, context: safetyContext)
+                    let resp = try await session.sendRaw(cmd, timeout: 2.5,
+                                                         header: routine.requestHeader, receiveFilter: routine.responseHeader,
+                                                         safetyContext: safetyContext)
                     logs.append("> \(cmd) => \(compactResp(resp))")
                 }
             }
 
             if !routine.preWrite.isEmpty {
-                try await performPreWriteSecurityIfNeeded(routine: routine, logs: &logs, session: session)
+                for cmd in routine.preWrite.split(separator: ";").map(String.init) where !cmd.isEmpty {
+                    try OBDSafetyGuard.validateRawCommand(cmd, context: safetyContext)
+                }
+                try await performPreWriteSecurityIfNeeded(
+                    routine: routine, logs: &logs, session: session, safetyContext: safetyContext
+                )
             }
 
             let writeCmd: String
@@ -304,7 +331,10 @@ public enum HyundaiKiaServiceEngine {
                 logs.append("Backup saved: \(orig)")
             }
 
-            let writeResp = try await session.sendRaw(writeCmd, timeout: 4.0)
+            try OBDSafetyGuard.validateRawCommand(writeCmd, context: safetyContext)
+            let writeResp = try await session.sendRaw(writeCmd, timeout: 4.0,
+                                                      header: routine.requestHeader, receiveFilter: routine.responseHeader,
+                                                      safetyContext: safetyContext)
             logs.append("> \(writeCmd) => \(compactResp(writeResp))")
 
             if let frames = ISOTPAssembler.assembleCANFrames(writeResp, requestHeader: routine.requestHeader).first?.payload ?? ISOTPAssembler.assembleHexLines(writeResp),
@@ -316,13 +346,19 @@ public enum HyundaiKiaServiceEngine {
 
             if !routine.postWrite.isEmpty {
                 for cmd in routine.postWrite.split(separator: ";").map(String.init) where !cmd.isEmpty {
-                    let resp = try? await session.sendRaw(cmd, timeout: 2.5)
+                    try OBDSafetyGuard.validateRawCommand(cmd, context: safetyContext)
+                    let resp = try? await session.sendRaw(cmd, timeout: 2.5,
+                                                          header: routine.requestHeader, receiveFilter: routine.responseHeader,
+                                                          safetyContext: safetyContext)
                     logs.append("> \(cmd) => \(compactResp(resp ?? ""))")
                 }
             }
 
             if !routine.closeSession.isEmpty {
-                _ = try? await session.sendRaw(routine.closeSession, timeout: 2.0)
+                try OBDSafetyGuard.validateRawCommand(routine.closeSession, context: safetyContext)
+                _ = try? await session.sendRaw(routine.closeSession, timeout: 2.0,
+                                                header: routine.requestHeader, receiveFilter: routine.responseHeader,
+                                                safetyContext: safetyContext)
             }
             try? await session.setTargetECU(header: "7DF")
             return ServiceExecutionResult(succeeded: true, summary: "Routine completed: \(option?.title ?? routine.name)", log: logs)
@@ -336,7 +372,8 @@ public enum HyundaiKiaServiceEngine {
     private static func performPreWriteSecurityIfNeeded(
         routine: ServiceRoutine,
         logs: inout [String],
-        session: ELM327Session
+        session: ELM327Session,
+        safetyContext: OBDSafetyContext
     ) async throws {
         let steps = routine.preWrite.split(separator: ";").map { String($0).uppercased() }.filter { !$0.isEmpty }
         var lastSeed: [UInt8] = []
@@ -345,7 +382,10 @@ public enum HyundaiKiaServiceEngine {
         for step in steps {
             if step == "2701" || step == "2711" {
                 lastSeedLevel = UInt8(step.suffix(2), radix: 16) ?? 0x01
-                let payload = try await session.queryHexBytes(step, expectedHeaderByte: 0x67, header: routine.requestHeader)
+                let payload = try await session.queryHexBytes(
+                    step, expectedHeaderByte: 0x67, header: routine.requestHeader,
+                    safetyContext: safetyContext
+                )
                 lastSeed = Array(payload.dropFirst(2))
                 let seedHex = lastSeed.map { String(format: "%02X", $0) }.joined()
                 logs.append("> \(step) Seed = \(seedHex)")
@@ -355,14 +395,18 @@ public enum HyundaiKiaServiceEngine {
                 }
                 let keyHex = keyBytes.map { String(format: "%02X", $0) }.joined()
                 let cmd = "\(step)\(keyHex)"
-                let resp = try await session.sendRaw(cmd, timeout: 2.5)
+                let resp = try await session.sendRaw(cmd, timeout: 2.5,
+                                                     header: routine.requestHeader, receiveFilter: routine.responseHeader,
+                                                     safetyContext: safetyContext)
                 logs.append("> \(cmd) => \(compactResp(resp))")
                 if let bytes = ISOTPAssembler.assembleCANFrames(resp, requestHeader: routine.requestHeader).first?.payload ?? ISOTPAssembler.assembleHexLines(resp),
                    let neg = CAN11bitHelper.negativeResponseDescription(from: bytes) {
                     throw ELM327Error.negativeResponse(neg)
                 }
             } else {
-                let resp = try await session.sendRaw(step, timeout: 2.0)
+                let resp = try await session.sendRaw(step, timeout: 2.0,
+                                                     header: routine.requestHeader, receiveFilter: routine.responseHeader,
+                                                     safetyContext: safetyContext)
                 logs.append("> \(step) => \(compactResp(resp))")
             }
         }

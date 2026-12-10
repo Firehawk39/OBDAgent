@@ -84,12 +84,13 @@ struct ContentView: View {
                         }
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .animation(.easeInOut(duration: 0.18), value: activeTab)
+                    .animation(nil, value: activeTab)
 
                     if !isWide {
                         portraitBottomBar
                     }
                 }
+                .animation(nil, value: activeTab)
             }
             .font(CSTheme.textFont(size: 14))
             .accentColor(CSTheme.amber)
@@ -166,7 +167,7 @@ struct ContentView: View {
 
                 Spacer(minLength: 4)
 
-                // Right: Live Mode Dropdown (only on Live tab) + Power Circle + Theme Circle
+                // Right: Live Mode Dropdown (only on Live tab) + Theme Circle
                 HStack(spacing: isPad ? 10 : 8) {
                     if activeTab == .live {
                         Menu {
@@ -201,24 +202,6 @@ struct ContentView: View {
                     }
 
                     Button {
-                        CSHaptics.medium()
-                        if vm.isConnected {
-                            vm.disconnect()
-                        } else if !vm.isConnecting {
-                            vm.connectSelectedAdapter()
-                        }
-                    } label: {
-                        Image(systemName: "power")
-                            .font(CSTheme.textFont(size: isPad ? 15 : 12.5, weight: .semibold))
-                            .foregroundColor((vm.isConnected || vm.isConnecting) ? CSTheme.amber : CSTheme.textSecondary)
-                            .frame(width: btnSize, height: btnSize)
-                            .background(CSTheme.surface)
-                            .clipShape(Circle())
-                            .overlay(Circle().stroke(CSTheme.border, lineWidth: 1))
-                    }
-                    .accessibilityLabel(vm.isConnected ? "Disconnect" : "Connect")
-
-                    Button {
                         CSHaptics.tap()
                         vm.setLightTheme(!vm.useLightTheme)
                     } label: {
@@ -231,6 +214,7 @@ struct ContentView: View {
                             .overlay(Circle().stroke(CSTheme.border, lineWidth: 1))
                     }
                 }
+                .animation(nil, value: activeTab)
             }
 
             // Center: Dead-center fixed Icon-Only Floating Pill Tabs in Landscape (Velora style)
@@ -240,12 +224,10 @@ struct ContentView: View {
                         let selected = activeTab == tab
                         Button {
                             CSHaptics.tap()
-                            withAnimation(.spring(response: 0.32, dampingFraction: 0.82)) {
-                                if tab == .live && activeTab == .live {
-                                    selectedLivePage = 0
-                                }
-                                activeTab = tab
+                            if tab == .live && activeTab == .live {
+                                selectedLivePage = 0
                             }
+                            activeTab = tab
                         } label: {
                             Image(systemName: tab.icon)
                                 .font(CSTheme.textFont(size: isPad ? 18 : 15, weight: selected ? .bold : .medium))
@@ -273,8 +255,8 @@ struct ContentView: View {
             }
         }
         .padding(.horizontal, isPad ? 20 : (isWide ? 14 : 12))
-        .padding(.top, isPad ? 8 : (isWide ? 4 : 6))
-        .padding(.bottom, isPad ? 14 : (isWide ? 10 : 12))
+        .padding(.top, isWide ? 0 : 4)
+        .padding(.bottom, isPad ? 6 : (isWide ? 4 : 8))
         .background(CSTheme.background)
     }
 
@@ -335,175 +317,189 @@ struct ContentView: View {
     }
 }
 
-// MARK: - Quick Adapter Sheet (BLE Device Selector / Wi-Fi)
+// MARK: - Quick Bluetooth Adapter Sheet (Bluetooth-Only)
 
 struct AdapterQuickSheet: View {
     @EnvironmentObject var vm: OBDViewModel
     @Environment(\.dismiss) private var dismiss
-    @State private var hostInput: String = ""
-    @State private var portInput: String = ""
-    @State private var showBLEScanner = false
+    @StateObject private var scanner = BLEDiscoveryScanner()
+    @State private var includeAll = false
 
     var body: some View {
         NavigationView {
             ZStack {
                 CSTheme.background.ignoresSafeArea()
-                VStack(spacing: 14) {
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text("CONNECTION TYPE")
-                            .font(CSTheme.textFont(size: 11, weight: .bold))
-                            .foregroundColor(CSTheme.textSecondary)
-
-                        ForEach(AdapterConnectionType.allCases, id: \.self) { type in
-                            Button {
-                                vm.setConnectionType(type)
-                            } label: {
-                                HStack {
-                                    Image(systemName: type == .ble ? "wave.3.right" : "wifi")
-                                        .foregroundColor(CSTheme.amber)
-                                    Text(type.rawValue)
+                ScrollView {
+                    VStack(spacing: 12) {
+                        // Current Connection / Quick Connect Card
+                        VStack(alignment: .leading, spacing: 10) {
+                            HStack(spacing: 10) {
+                                Circle()
+                                    .fill(vm.isConnected ? CSTheme.connectGreen : (vm.isConnecting ? CSTheme.amber : CSTheme.disconnectRed))
+                                    .frame(width: 10, height: 10)
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(vm.isConnected ? "Connected" : (vm.isConnecting ? "Connecting..." : "Bluetooth OBD-II"))
+                                        .font(CSTheme.textFont(size: 15, weight: .bold))
                                         .foregroundColor(CSTheme.textPrimary)
-                                        .font(CSTheme.textFont(size: 15, weight: .medium))
-                                    Spacer()
-                                    if vm.connectionType == type {
-                                        Image(systemName: "checkmark.circle.fill")
-                                            .foregroundColor(CSTheme.connectGreen)
-                                    }
+                                    Text(vm.selectedBLEDeviceName.isEmpty ? "Auto (First Matching ELM327)" : vm.selectedBLEDeviceName)
+                                        .font(CSTheme.textFont(size: 12, weight: .medium))
+                                        .foregroundColor(CSTheme.textSecondary)
+                                        .lineLimit(1)
                                 }
-                                .padding(12)
-                                .csCard(borderColor: vm.connectionType == type ? CSTheme.amber : CSTheme.border)
-                            }
-                        }
-                    }
-
-                    if vm.connectionType == .ble {
-                        VStack(alignment: .leading, spacing: 8) {
-                            Text("BLUETOOTH LE ADAPTER")
-                                .font(CSTheme.textFont(size: 11, weight: .bold))
-                                .foregroundColor(CSTheme.textSecondary)
-
-                            Button {
-                                showBLEScanner = true
-                            } label: {
-                                HStack {
-                                    Image(systemName: "dot.radiowaves.left.and.right")
-                                        .foregroundColor(CSTheme.amber)
-                                    VStack(alignment: .leading, spacing: 2) {
-                                        Text(vm.selectedBLEDeviceName.isEmpty ? "Auto (First Matching ELM327)" : vm.selectedBLEDeviceName)
-                                            .font(CSTheme.textFont(size: 14, weight: .semibold))
-                                            .foregroundColor(CSTheme.textPrimary)
-                                        Text(vm.selectedBLEDeviceID?.uuidString ?? "Tap to scan nearby BLE devices")
-                                            .font(CSTheme.textFont(size: 10))
-                                            .monospacedDigit()
-                                            .foregroundColor(CSTheme.textSecondary)
-                                            .lineLimit(1)
+                                Spacer()
+                                if vm.isConnected {
+                                    Button {
+                                        CSHaptics.medium()
+                                        scanner.stopScanning()
+                                        vm.disconnect()
+                                        dismiss()
+                                    } label: {
+                                        Text("Disconnect")
+                                            .font(CSTheme.textFont(size: 13, weight: .bold))
+                                            .foregroundColor(.white)
+                                            .padding(.horizontal, 14)
+                                            .padding(.vertical, 8)
+                                            .background(CSTheme.disconnectRed)
+                                            .cornerRadius(10)
                                     }
-                                    Spacer()
-                                    Text("Scan")
-                                        .font(CSTheme.textFont(size: 12, weight: .bold))
-                                        .foregroundColor(CSTheme.amber)
+                                } else {
+                                    Button {
+                                        CSHaptics.medium()
+                                        scanner.stopScanning()
+                                        vm.setConnectionType(.ble)
+                                        dismiss()
+                                        vm.connectBLE()
+                                    } label: {
+                                        Text(vm.isConnecting ? "Connecting..." : "Connect")
+                                            .font(CSTheme.textFont(size: 13, weight: .bold))
+                                            .foregroundColor(.black)
+                                            .padding(.horizontal, 16)
+                                            .padding(.vertical, 8)
+                                            .background(CSTheme.amber)
+                                            .cornerRadius(10)
+                                    }
+                                    .disabled(vm.isConnecting)
                                 }
-                                .padding(12)
-                                .csCard()
                             }
 
-                            if vm.selectedBLEDeviceID != nil {
-                                Button("Clear Selected Device (Use Auto)") {
+                            if vm.selectedBLEDeviceID != nil && !vm.isConnected {
+                                Button("Reset to Auto-Detect") {
                                     vm.selectBLEDevice(id: nil, name: "")
                                 }
-                                .font(CSTheme.textFont(size: 12, weight: .regular))
+                                .font(CSTheme.textFont(size: 11.5, weight: .medium))
                                 .foregroundColor(CSTheme.textSecondary)
                             }
                         }
-                    }
+                        .padding(12)
+                        .csCard(borderColor: vm.isConnected ? CSTheme.connectGreen.opacity(0.6) : CSTheme.border)
 
-                    if vm.connectionType == .wifi {
+                        // Inline Bluetooth Scanner
                         VStack(alignment: .leading, spacing: 8) {
-                            Text("WI-FI ELM327 ENDPOINT")
-                                .font(CSTheme.textFont(size: 11, weight: .bold))
-                                .foregroundColor(CSTheme.textSecondary)
+                            HStack {
+                                Text("NEARBY BLUETOOTH ADAPTERS")
+                                    .font(CSTheme.textFont(size: 11, weight: .bold))
+                                    .foregroundColor(CSTheme.textSecondary)
+                                Spacer()
+                                Toggle("", isOn: $includeAll)
+                                    .labelsHidden()
+                                Text("All BLE")
+                                    .font(CSTheme.textFont(size: 11.5, weight: .medium))
+                                    .foregroundColor(CSTheme.textSecondary)
+                                Button {
+                                    if scanner.isScanning {
+                                        scanner.stopScanning()
+                                    } else {
+                                        scanner.startScanning(includeAll: includeAll)
+                                    }
+                                } label: {
+                                    Text(scanner.isScanning ? "Stop" : "Scan")
+                                        .font(CSTheme.textFont(size: 12, weight: .bold))
+                                        .foregroundColor(CSTheme.amber)
+                                        .padding(.horizontal, 8)
+                                        .padding(.vertical, 4)
+                                        .background(CSTheme.surfaceElevated)
+                                        .cornerRadius(6)
+                                }
+                            }
+                            .onChange(of: includeAll) { newVal in
+                                scanner.startScanning(includeAll: newVal)
+                            }
 
-                            HStack(spacing: 10) {
-                                TextField("192.168.0.10", text: $hostInput)
-                                    .padding(10)
-                                    .background(CSTheme.surface)
-                                    .cornerRadius(8)
-                                    .foregroundColor(CSTheme.textPrimary)
-                                    .keyboardType(.decimalPad)
-                                TextField("35000", text: $portInput)
-                                    .frame(width: 84)
-                                    .padding(10)
-                                    .background(CSTheme.surface)
-                                    .cornerRadius(8)
-                                    .foregroundColor(CSTheme.textPrimary)
-                                    .keyboardType(.numberPad)
+                            if scanner.devices.isEmpty {
+                                HStack(spacing: 10) {
+                                    if scanner.isScanning {
+                                        ProgressView()
+                                    }
+                                    Text(scanner.isScanning
+                                         ? "Scanning for Bluetooth LE OBD-II adapters..."
+                                         : scanner.bluetoothStateText)
+                                        .font(CSTheme.textFont(size: 12.5, weight: .regular))
+                                        .foregroundColor(CSTheme.textSecondary)
+                                }
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .padding(14)
+                                .csCard()
+                            } else {
+                                ForEach(scanner.devices) { dev in
+                                    Button {
+                                        CSHaptics.medium()
+                                        scanner.stopScanning()
+                                        vm.setConnectionType(.ble)
+                                        vm.selectBLEDevice(id: dev.id, name: dev.name)
+                                        dismiss()
+                                        vm.connectBLE(deviceID: dev.id, deviceName: dev.name)
+                                    } label: {
+                                        HStack(spacing: 10) {
+                                            Image(systemName: "wave.3.right")
+                                                .foregroundColor(CSTheme.amber)
+                                            VStack(alignment: .leading, spacing: 2) {
+                                                Text(dev.name)
+                                                    .font(CSTheme.textFont(size: 14, weight: .semibold))
+                                                    .foregroundColor(CSTheme.textPrimary)
+                                                Text(dev.id.uuidString)
+                                                    .font(CSTheme.textFont(size: 10))
+                                                    .monospacedDigit()
+                                                    .foregroundColor(CSTheme.textSecondary)
+                                                    .lineLimit(1)
+                                            }
+                                            Spacer()
+                                            Text("\(dev.rssi) dBm")
+                                                .font(CSTheme.textFont(size: 11.5, weight: .medium))
+                                                .monospacedDigit()
+                                                .foregroundColor(dev.rssi > -70 ? CSTheme.connectGreen : CSTheme.amber)
+                                            Image(systemName: "chevron.right")
+                                                .font(CSTheme.textFont(size: 11, weight: .semibold))
+                                                .foregroundColor(CSTheme.textSecondary)
+                                        }
+                                        .padding(12)
+                                        .csCard(borderColor: vm.selectedBLEDeviceID == dev.id ? CSTheme.amber : CSTheme.border)
+                                    }
+                                }
                             }
                         }
                     }
-
-                    Spacer()
-
-                    HStack(spacing: 10) {
-                        if vm.isConnected {
-                            Button {
-                                vm.disconnect()
-                                dismiss()
-                            } label: {
-                                Text("Disconnect")
-                                    .font(CSTheme.textFont(size: 15, weight: .bold))
-                                    .foregroundColor(.white)
-                                    .frame(maxWidth: .infinity, minHeight: 48)
-                                    .background(CSTheme.disconnectRed)
-                                    .cornerRadius(12)
-                            }
-                        } else {
-                            Button {
-                                vm.saveWiFiEndpoint(host: hostInput, port: portInput)
-                                dismiss()
-                                vm.connectSelectedAdapter()
-                            } label: {
-                                Text("Connect Adapter")
-                                    .font(CSTheme.textFont(size: 15, weight: .bold))
-                                    .foregroundColor(.black)
-                                    .frame(maxWidth: .infinity, minHeight: 48)
-                                    .background(CSTheme.amber)
-                                    .cornerRadius(12)
-                            }
-
-                            Button {
-                                dismiss()
-                                vm.connectMock()
-                            } label: {
-                                Text("Demo")
-                                    .font(CSTheme.textFont(size: 15, weight: .bold))
-                                    .foregroundColor(CSTheme.amber)
-                                    .frame(width: 88, height: 48)
-                                    .csCard(cornerRadius: 12, borderColor: CSTheme.amber)
-                            }
-                        }
-                    }
+                    .padding()
                 }
-                .padding()
             }
-            .navigationTitle("Connection")
+            .navigationTitle("Bluetooth Connection")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("Close") { dismiss() }
+                    Button("Close") {
+                        scanner.stopScanning()
+                        dismiss()
+                    }
                 }
             }
             .onAppear {
-                hostInput = vm.wifiHost
-                portInput = vm.wifiPort
+                vm.setConnectionType(.ble)
+                scanner.startScanning(includeAll: includeAll)
             }
-            .sheet(isPresented: $showBLEScanner) {
-                BLEDeviceSelectorSheet { device in
-                    vm.selectBLEDevice(id: device.id, name: device.name)
-                }
+            .onDisappear {
+                scanner.stopScanning()
             }
         }
     }
-
 }
 
 struct BLEDeviceSelectorSheet: View {

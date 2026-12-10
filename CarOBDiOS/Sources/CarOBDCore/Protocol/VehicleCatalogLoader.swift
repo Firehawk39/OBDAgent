@@ -16,28 +16,41 @@ public struct HyundaiKiaActuator: Codable, Identifiable, Hashable, Sendable {
 public enum VehicleCatalogLoader {
     public static func loadActuators() -> [HyundaiKiaActuator] {
         guard let url = CarOBDResources.bundle.url(forResource: "hyundai_kia_actuators", withExtension: "json"),
-              let data = try? Data(contentsOf: url),
-              let items = try? JSONDecoder().decode([HyundaiKiaActuator].self, from: data) else {
+              let data = try? Data(contentsOf: url) else {
             return []
         }
-        return items
+        return decodeActuators(data)
+    }
+
+    public static func decodeActuators(_ data: Data) -> [HyundaiKiaActuator] {
+        (try? JSONDecoder().decode([HyundaiKiaActuator].self, from: data)) ?? []
     }
 
     public static func executeActuator(
         _ actuator: HyundaiKiaActuator,
         start: Bool,
-        session: ELM327Session
+        session: ELM327Session,
+        safetyContext: OBDSafetyContext = OBDSafetyContext(
+            safeReadOnlyMode: true, vehicleSpeedKmh: 0, batteryVoltage: nil
+        )
     ) async -> ServiceExecutionResult {
         var logs: [String] = []
         let cmd = start ? actuator.startCommand : actuator.stopCommand
         do {
+            try OBDSafetyGuard.validateWriteOperation(named: "Actuator: \(actuator.name)", context: safetyContext)
+            try OBDSafetyGuard.validateRawCommand(cmd, context: safetyContext)
             try await session.setTargetECU(header: actuator.requestHeader, receiveFilter: actuator.responseHeader)
             logs.append("ECU \(actuator.requestHeader) (rx \(actuator.responseHeader))")
             if !actuator.openSession.isEmpty {
-                let s = try await session.sendRaw(actuator.openSession, timeout: 2.0)
+                try OBDSafetyGuard.validateRawCommand(actuator.openSession, context: safetyContext)
+                let s = try await session.sendRaw(actuator.openSession, timeout: 2.0,
+                                                  header: actuator.requestHeader, receiveFilter: actuator.responseHeader,
+                                                  safetyContext: safetyContext)
                 logs.append("> \(actuator.openSession)\n< \(s)")
             }
-            let resp = try await session.sendRaw(cmd, timeout: 3.0)
+            let resp = try await session.sendRaw(cmd, timeout: 3.0,
+                                                 header: actuator.requestHeader, receiveFilter: actuator.responseHeader,
+                                                 safetyContext: safetyContext)
             logs.append("> \(cmd)\n< \(resp)")
             try? await session.setTargetECU(header: "7DF")
             let ok = !resp.localizedCaseInsensitiveContains("ERROR")

@@ -59,6 +59,7 @@ public enum OBDSafetyGuard {
         "27",   // UDS Security Access (Seed-Key)
         "2E",   // UDS Write Data By Identifier
         "2F",   // UDS Input Output Control (Actuators)
+        "30",   // Hyundai/Kia proprietary actuator control command family
         "31",   // UDS Routine Control (Service Routines)
         "1003"  // UDS Extended Diagnostic Session
     ]

@@ -1,5 +1,10 @@
 import Foundation
 
+public enum CustomPIDDecodedValue: Hashable, Sendable {
+    case number(Double)
+    case text(String)
+}
+
 public struct CustomPIDDefinition: Codable, Identifiable, Hashable, Sendable {
     public let customId: Int?
     public let header: String?
@@ -21,6 +26,9 @@ public struct CustomPIDDefinition: Codable, Identifiable, Hashable, Sendable {
     public let rbs: Bool?
     public let rl: Int?
     public let tp: Int?
+    public let textValueTable: [String: String]?
+    public let bcm: ProfileJSONValue?
+    public let acm: ProfileJSONValue?
 
     public var id: String { "\(header ?? "7DF"):\(command):\(name)" }
 
@@ -65,7 +73,10 @@ public struct CustomPIDDefinition: Codable, Identifiable, Hashable, Sendable {
         bit: Int? = nil,
         rbs: Bool? = nil,
         rl: Int? = nil,
-        tp: Int? = nil
+        tp: Int? = nil,
+        textValueTable: [String: String]? = nil,
+        bcm: ProfileJSONValue? = nil,
+        acm: ProfileJSONValue? = nil
     ) {
         self.customId = customId
         self.header = header
@@ -87,6 +98,9 @@ public struct CustomPIDDefinition: Codable, Identifiable, Hashable, Sendable {
         self.rbs = rbs
         self.rl = rl
         self.tp = tp
+        self.textValueTable = textValueTable
+        self.bcm = bcm
+        self.acm = acm
     }
 
     enum CodingKeys: String, CodingKey {
@@ -110,6 +124,9 @@ public struct CustomPIDDefinition: Codable, Identifiable, Hashable, Sendable {
         case rbs = "RBS"
         case rl = "RL"
         case tp = "TP"
+        case textValueTable = "TVV"
+        case bcm = "BCM"
+        case acm = "ACM"
     }
 
     public var unitLabel: String {
@@ -280,6 +297,18 @@ public struct CustomPIDDefinition: Codable, Identifiable, Hashable, Sendable {
         default:
             return nil
         }
+    }
+
+    public func decodeValue(_ payload: [UInt8]) -> CustomPIDDecodedValue? {
+        guard let numericValue = decode(payload), numericValue.isFinite else { return nil }
+        if let table = textValueTable {
+            let exactKey = String(numericValue)
+            let integerKey = numericValue.isFinite && numericValue.rounded(.towardZero) == numericValue
+                && numericValue >= Double(Int.min) && numericValue < Double(Int.max)
+                ? String(Int(numericValue)) : ""
+            if let text = table[exactKey] ?? table[integerKey] { return .text(text) }
+        }
+        return .number(numericValue)
     }
 
     private static func extractInteger(bytes: [UInt8], start: Int, length: Int, littleEndian: Bool, signed: Bool) -> Double {

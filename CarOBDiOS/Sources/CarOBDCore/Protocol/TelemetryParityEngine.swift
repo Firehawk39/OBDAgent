@@ -39,6 +39,8 @@ public final class CalculatedSensorEngine {
 
     private var lastTimestamp: Date?
     private var lastSpeedKmh: Double?
+    private var lastGPSSpeedKmh: Double?
+    private var gpsDistanceKm: Double = 0
     private var rolling10SecSamples: [(time: Date, distKm: Double, fuelL: Double)] = []
 
     public private(set) var tripBucket = FuelDistanceBucket()
@@ -89,6 +91,8 @@ public final class CalculatedSensorEngine {
         elapsedSeconds = 0
         lastTimestamp = nil
         lastSpeedKmh = nil
+        lastGPSSpeedKmh = nil
+        gpsDistanceKm = 0
     }
 
     /// Computes all virtual/calculated sensors from live standard + custom PIDs.
@@ -97,6 +101,8 @@ public final class CalculatedSensorEngine {
         standardValues: [UInt8: Double],
         obdModuleVoltage: Double? = nil,
         speedCorrectionFactor: Double = 1.0,
+        gpsSpeedKmh: Double? = nil,
+        gpsAltitudeMeters: Double? = nil,
         at timestamp: Date = Date()
     ) -> CalculatedSensorSnapshot {
         let rpm = standardValues[0x0C] ?? 0
@@ -135,6 +141,8 @@ public final class CalculatedSensorEngine {
         let fuelRateLh: Double
         if isFuelCut || rpm <= 50 {
             fuelRateLh = 0
+        } else if let obdFuelRate = standardValues[0x5E], obdFuelRate.isFinite, obdFuelRate >= 0 {
+            fuelRateLh = obdFuelRate
         } else {
             let safeLambda = max(0.65, min(1.5, lambda))
             let gramsFuelPerSec = effectiveMAF / (14.7 * safeLambda)
@@ -171,6 +179,9 @@ public final class CalculatedSensorEngine {
                 elapsedSeconds += dt
                 let deltaDistKm = speedKmh * (dt / 3600.0)
                 let deltaFuelL = fuelRateLh * (dt / 3600.0)
+                if let gpsSpeedKmh, let lastGPSSpeedKmh {
+                    gpsDistanceKm += max(0, (gpsSpeedKmh + lastGPSSpeedKmh) / 2) * (dt / 3600.0)
+                }
 
                 if let prevSpd = lastSpeedKmh {
                     let dvMs = (speedKmh - prevSpd) / 3.6
@@ -196,6 +207,7 @@ public final class CalculatedSensorEngine {
         }
         lastTimestamp = timestamp
         lastSpeedKmh = speedKmh
+        lastGPSSpeedKmh = gpsSpeedKmh
 
         let dist10s = rolling10SecSamples.reduce(0.0) { $0 + $1.distKm }
         let fuel10s = rolling10SecSamples.reduce(0.0) { $0 + $1.fuelL }
@@ -210,6 +222,16 @@ public final class CalculatedSensorEngine {
         snap.valuesByName["Calculated instant fuel rate (L/h)"] = fuelRateLh
         snap.valuesByName["Calculated instant fuel consumption (km/L)"] = instantKmPerL
         snap.valuesByName["Instant engine power (based on fuel consumption) (hp)"] = instantPowerHp
+        if rpm > 50 {
+            snap.valuesByName["Estimated engine torque (Nm, fuel model)"] =
+                instantPowerHp * 745.699872 / (rpm * (2 * Double.pi / 60))
+        }
+        if let torquePercent = standardValues[0x62], let referenceTorqueNm = standardValues[0x63] {
+            let reportedTorqueNm = referenceTorqueNm * torquePercent / 100.0
+            snap.valuesByName["Reported engine torque (Nm)"] = reportedTorqueNm
+            snap.valuesByName["Reported engine power (kW)"] =
+                reportedTorqueNm * rpm * (2 * Double.pi / 60) / 1000.0
+        }
         snap.valuesByName["Fuel economizer (based on fuel system status and throttle position) ()"] = economizer
         snap.valuesByName["Vehicle acceleration (g)"] = accelG
         snap.valuesByName["Average speed (km/h)"] = avgSpeedKmh
@@ -235,6 +257,9 @@ public final class CalculatedSensorEngine {
         snap.valuesByName["Fuel used price (Today) ($)"] = todayBucket.fuelCost(pricePerLiter: fuelPricePerLiter)
         snap.valuesByName["Fuel used price (Week) ($)"] = weekBucket.fuelCost(pricePerLiter: fuelPricePerLiter)
         snap.valuesByName["Fuel used price (total) ($)"] = totalBucket.fuelCost(pricePerLiter: fuelPricePerLiter)
+        if let gpsSpeedKmh { snap.valuesByName["GPS speed (km/h)"] = max(0, gpsSpeedKmh) }
+        if let gpsAltitudeMeters { snap.valuesByName["GPS altitude (m)"] = gpsAltitudeMeters }
+        snap.valuesByName["GPS distance (km)"] = gpsDistanceKm
 
         // Map virtual PID_Id (used by dashboard.json)
         if let ect = standardValues[0x05] { snap.valuesByPIDId[5] = ect }
