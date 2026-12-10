@@ -22,8 +22,8 @@ public struct SessionProfile: Codable, Hashable, Sendable {
         ecuProfiles: [ECUProfile] = [],
         polling: PollingPolicy = .default,
         freshness: FreshnessPolicy = .default,
-        requestPolicies: [RequestSchedulePolicy] = .hyundaiI20Default,
-        diagnosticSequences: [DiagnosticSequence] = .hyundaiI20Default
+        requestPolicies: [RequestSchedulePolicy] = RequestSchedulePolicy.hyundaiI20Default,
+        diagnosticSequences: [DiagnosticSequence] = DiagnosticSequence.hyundaiI20Default
     ) {
         self.id = id
         self.displayName = displayName
