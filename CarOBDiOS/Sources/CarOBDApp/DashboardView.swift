@@ -123,11 +123,13 @@ struct DashboardView: View {
         // responds. Show "--" instead of a fake 0.0 so the tile stays honest.
         let fuelRateText = fuelRate > 0.05 ? String(format: "%.1f", fuelRate) : "--"
         let econKmLText = econKmL > 0.05 ? String(format: "%.1f", econKmL) : "--"
-        let avgL100Text = vm.tripComputer.avgLPer100Km > 0.05 ? String(format: "%.1f", vm.tripComputer.avgLPer100Km) : "--"
+        let avgL100 = vm.tripComputer.avgLPer100Km
+        let avgKmL = avgL100 > 0.05 ? 100.0 / avgL100 : 0
+        let avgKmLText = avgL100 > 0.05 ? String(format: "%.1f", avgKmL) : "--"
         let tFuelBars = WRGroupedBarTile(title: "Fuel", headerIcon: "fuelpump.fill", items: [
             WRBarMetricItem(icon: "drop.fill", valueText: fuelRateText, unit: "L/h", ratio: fuelRate / 18.0),
             WRBarMetricItem(icon: "leaf.fill", valueText: econKmLText, unit: "km/L", ratio: econKmL / 28.0),
-            WRBarMetricItem(icon: "gauge", valueText: avgL100Text, unit: "L/100", ratio: vm.tripComputer.avgLPer100Km / 20.0)
+            WRBarMetricItem(icon: "gauge", valueText: avgKmLText, unit: "km/L", ratio: avgKmL / 28.0)
         ])
         let mapRawKpa = vm.liveValues[0x0B] ?? 0
         let mapConv = vm.formattedValue(mapRawKpa, unitCode: 5)

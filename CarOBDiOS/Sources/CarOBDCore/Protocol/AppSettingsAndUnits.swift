@@ -52,7 +52,7 @@ public struct AppSettings: Codable, Equatable, Sendable {
     public var temperatureUnit: TemperatureUnitPref = .celsius
     public var speedUnit: SpeedUnitPref = .kmh
     public var pressureUnit: PressureUnitPref = .psi
-    public var fuelEconomyUnit: FuelEconomyUnitPref = .lPer100Km
+    public var fuelEconomyUnit: FuelEconomyUnitPref = .kmPerL
     public var speedCorrectionFactor: Double = 1.0
     public var pollingIntervalMs: Int = 150
     public var elmSpeedProfile: ELMSpeedProfile = .fast
@@ -70,6 +70,8 @@ public struct AppSettings: Codable, Equatable, Sendable {
     /// Set once the pressure-unit migration to psi has run — users who
     /// deliberately picked kPa afterwards keep it.
     public var pressureUnitMigrated: Bool = false
+    /// Same one-time migration pattern for fuel economy → km/L.
+    public var fuelEconomyUnitMigrated: Bool = false
 
     public init() {}
 
@@ -78,7 +80,7 @@ public struct AppSettings: Codable, Equatable, Sendable {
         temperatureUnit = try c.decodeIfPresent(TemperatureUnitPref.self, forKey: .temperatureUnit) ?? .celsius
         speedUnit = try c.decodeIfPresent(SpeedUnitPref.self, forKey: .speedUnit) ?? .kmh
         pressureUnit = try c.decodeIfPresent(PressureUnitPref.self, forKey: .pressureUnit) ?? .psi
-        fuelEconomyUnit = try c.decodeIfPresent(FuelEconomyUnitPref.self, forKey: .fuelEconomyUnit) ?? .lPer100Km
+        fuelEconomyUnit = try c.decodeIfPresent(FuelEconomyUnitPref.self, forKey: .fuelEconomyUnit) ?? .kmPerL
         speedCorrectionFactor = try c.decodeIfPresent(Double.self, forKey: .speedCorrectionFactor) ?? 1.0
         pollingIntervalMs = try c.decodeIfPresent(Int.self, forKey: .pollingIntervalMs) ?? 150
         elmSpeedProfile = try c.decodeIfPresent(ELMSpeedProfile.self, forKey: .elmSpeedProfile) ?? .fast
@@ -97,6 +99,11 @@ public struct AppSettings: Codable, Equatable, Sendable {
         if !pressureUnitMigrated {
             if pressureUnit == .kpa { pressureUnit = .psi }
             pressureUnitMigrated = true
+        }
+        fuelEconomyUnitMigrated = try c.decodeIfPresent(Bool.self, forKey: .fuelEconomyUnitMigrated) ?? false
+        if !fuelEconomyUnitMigrated {
+            if fuelEconomyUnit == .lPer100Km { fuelEconomyUnit = .kmPerL }
+            fuelEconomyUnitMigrated = true
         }
     }
 }
