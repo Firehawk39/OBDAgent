@@ -26,7 +26,6 @@ struct ContentView: View {
     @State private var selectedLivePage: Int = 0
     @State private var hideLandscapeChrome = false
     @State private var showConnectionSheet = false
-    @Namespace private var tabNamespace
 
     private let livePageTitles = ["Cockpit", "Track", "Charts", "Custom"]
     private var isLandscape: Bool { verticalSizeClass == .compact }
@@ -235,13 +234,8 @@ struct ContentView: View {
                                 .padding(.horizontal, isPad ? 18 : 14)
                                 .padding(.vertical, isPad ? 9 : 7)
                                 .background(
-                                    ZStack {
-                                        if selected {
-                                            RoundedRectangle(cornerRadius: 16)
-                                                .fill(CSTheme.surfaceElevated)
-                                                .matchedGeometryEffect(id: "landscapeTabPill", in: tabNamespace)
-                                        }
-                                    }
+                                    RoundedRectangle(cornerRadius: 16)
+                                        .fill(selected ? CSTheme.surfaceElevated : Color.clear)
                                 )
                         }
                         .accessibilityLabel(tab.rawValue)
@@ -264,8 +258,8 @@ struct ContentView: View {
 
     private func livePageIcon(_ idx: Int) -> String {
         switch idx {
-        case 0: return "dial.high.fill"
-        case 1: return "flag.checkered"
+        case 0: return "speedometer"
+        case 1: return "flag.fill"
         case 2: return "chart.xyaxis.line"
         default: return "square.grid.2x2"
         }
@@ -295,13 +289,8 @@ struct ContentView: View {
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 7)
                     .background(
-                        ZStack {
-                            if selected {
-                                RoundedRectangle(cornerRadius: 18)
-                                    .fill(CSTheme.surfaceElevated)
-                                    .matchedGeometryEffect(id: "portraitTabPill", in: tabNamespace)
-                            }
-                        }
+                        RoundedRectangle(cornerRadius: 18)
+                            .fill(selected ? CSTheme.surfaceElevated : Color.clear)
                     )
                 }
                 .buttonStyle(ScalePressButtonStyle())
@@ -422,7 +411,9 @@ struct AdapterQuickSheet: View {
                                 }
                             }
                             .onChange(of: includeAll) { newVal in
-                                scanner.startScanning(includeAll: newVal)
+                                if !vm.isConnected {
+                                    scanner.startScanning(includeAll: newVal)
+                                }
                             }
 
                             if scanner.devices.isEmpty {
@@ -493,7 +484,11 @@ struct AdapterQuickSheet: View {
             }
             .onAppear {
                 vm.setConnectionType(.ble)
-                scanner.startScanning(includeAll: includeAll)
+                // Already linked? Don't hunt for another adapter — the radio
+                // scan competes with the live BLE link for airtime.
+                if !vm.isConnected {
+                    scanner.startScanning(includeAll: includeAll)
+                }
             }
             .onDisappear {
                 scanner.stopScanning()

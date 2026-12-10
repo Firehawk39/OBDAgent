@@ -221,10 +221,10 @@ public actor ELM327Session {
         if normalized == profile.defaultHeader {
             if !currentFlowControlHeader.isEmpty || currentReceiveFilter != nil {
                 if !currentFlowControlHeader.isEmpty {
-                    _ = try? await sendRawUnlocked("ATFCSM0", timeout: 1.5)
+                    await sendAdapterCommand("ATFCSM0")
                     flowControlDataConfigured = false
                 }
-                _ = try? await sendRawUnlocked("ATAR", timeout: 1.5)
+                await sendAdapterCommand("ATAR")
                 currentFlowControlHeader = ""
             }
             currentReceiveFilter = nil
@@ -235,11 +235,11 @@ public actor ELM327Session {
                     // per session instead of on every header switch. Only
                     // ATFCSH<hdr> must track the active transmit header.
                     if !flowControlDataConfigured {
-                        _ = try? await sendRawUnlocked("ATFCSD\(profile.adapter.flowControlData)", timeout: 1.5)
-                        _ = try? await sendRawUnlocked("ATFCSM\(profile.adapter.flowControlMode)", timeout: 1.5)
+                        await sendAdapterCommand("ATFCSD\(profile.adapter.flowControlData)")
+                        await sendAdapterCommand("ATFCSM\(profile.adapter.flowControlMode)")
                         flowControlDataConfigured = true
                     }
-                    _ = try? await sendRawUnlocked("ATFCSH\(normalized)", timeout: 1.5)
+                    await sendAdapterCommand("ATFCSH\(normalized)")
                 }
                 currentFlowControlHeader = normalized
             }
@@ -247,14 +247,24 @@ public actor ELM327Session {
                 let newFilter = configuredReceiveFilter?.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
                 if newFilter != currentReceiveFilter {
                     if let newFilter, !newFilter.isEmpty {
-                        _ = try? await sendRawUnlocked("ATCRA\(newFilter)", timeout: 1.5)
+                        await sendAdapterCommand("ATCRA\(newFilter)")
                         currentReceiveFilter = newFilter
                     } else {
-                        if currentReceiveFilter != nil { _ = try? await sendRawUnlocked("ATAR", timeout: 1.5) }
+                        if currentReceiveFilter != nil { await sendAdapterCommand("ATAR") }
                         currentReceiveFilter = nil
                     }
                 }
             }
+        }
+    }
+
+    /// Sends an adapter configuration command without throwing; failures are
+    /// logged so stale flow-control/filter state is observable instead of silent.
+    private func sendAdapterCommand(_ command: String) async {
+        do {
+            _ = try await sendRawUnlocked(command, timeout: 1.5)
+        } catch {
+            AppLogger.shared.warn(.obd, "\(command) failed: \(error.localizedDescription)")
         }
     }
 
@@ -417,7 +427,7 @@ public actor ELM327Session {
     /// Reads OBD-II Mode 06 On-Board Monitoring test results (`0601`..`0602` or `0600`).
     public func readMode06Tests() async -> [Mode06Result] {
         var out: [Mode06Result] = []
-        for cmd in ["0601", "0602", "0621", "0631", "0641"] {
+        for cmd in ["0600", "0601", "0602", "0621", "0631", "0641"] {
             guard let bytes = try? await queryHexBytes(cmd, expectedHeaderByte: 0x46, header: "7DF") else {
                 continue
             }
@@ -440,6 +450,13 @@ public actor ELM327Session {
                     passed: val >= minV && val <= maxV
                 ))
                 idx += 9
+            }
+            if out.isEmpty, !body.isEmpty {
+                // ECU answered with a sparse/non-standard layout (e.g. 5-byte
+                // records) — log the raw payload so it's diagnosable instead
+                // of silently reporting 0 tests.
+                AppLogger.shared.debug(.obd,
+                    "Mode06 \(cmd) unparsed (\(body.count)B): \(body.map { String(format: "%02X", $0) }.joined(separator: " "))")
             }
         }
         return out
@@ -594,8 +611,17 @@ public actor ELM327Session {
                     return (normalized, base)
                 }
             for (cmd, base) in requests {
-                guard let bytes = try? await queryHexBytes(cmd, expectedHeaderByte: 0x41, header: hdr),
-                      bytes.count >= 6 else {
+                // The first request after ATSH/ATFCSH setup can be eaten by the
+                // adapter (NO DATA). Retry so a single transient loss cannot
+                // permanently hide an entire PID range for the session.
+                var bytes: [UInt8]?
+                for attempt in 0..<3 where bytes == nil {
+                    bytes = try? await queryHexBytes(cmd, expectedHeaderByte: 0x41, header: hdr)
+                    if bytes == nil, attempt < 2 {
+                        try? await Task.sleep(nanoseconds: 150_000_000)
+                    }
+                }
+                guard let bytes, bytes.count >= 6 else {
                     AppLogger.shared.debug(.scan, "\(hdr) \(cmd) -> no bitmask")
                     continue
                 }
@@ -610,8 +636,14 @@ public actor ELM327Session {
         if supported.isEmpty {
             AppLogger.shared.warn(.scan, "7E0/7E1 scan empty; falling back to 7DF broadcast")
             for (cmd, base) in [("0100", UInt8(0x00)), ("0120", UInt8(0x20)), ("0140", UInt8(0x40))] {
-                guard let bytes = try? await queryHexBytes(cmd, expectedHeaderByte: 0x41, header: profile.defaultHeader),
-                      bytes.count >= 6 else {
+                var bytes: [UInt8]?
+                for attempt in 0..<3 where bytes == nil {
+                    bytes = try? await queryHexBytes(cmd, expectedHeaderByte: 0x41, header: profile.defaultHeader)
+                    if bytes == nil, attempt < 2 {
+                        try? await Task.sleep(nanoseconds: 150_000_000)
+                    }
+                }
+                guard let bytes, bytes.count >= 6 else {
                     continue
                 }
                 let maskBytes = Array(bytes[2..<6])

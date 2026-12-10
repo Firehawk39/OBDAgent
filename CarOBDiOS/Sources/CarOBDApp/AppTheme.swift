@@ -343,7 +343,13 @@ struct WRAreaSparkTile: View {
             .padding(.top, 8)
 
             GeometryReader { geo in
-                let pts = history.count >= 2 ? history : [0.3, 0.35, 0.32, 0.4]
+                if history.count < 2 {
+                    Text("No data")
+                        .font(CSTheme.textFont(size: 10, weight: .medium))
+                        .foregroundColor(CSTheme.textSecondary.opacity(0.6))
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else {
+                let pts = history
                 let minV = pts.min() ?? 0
                 let maxV = pts.max() ?? 1
                 let span = max(1e-3, maxV - minV)
@@ -376,6 +382,7 @@ struct WRAreaSparkTile: View {
                         }
                     }
                     .stroke(activeColor, lineWidth: 2)
+                }
                 }
             }
             .clipped()

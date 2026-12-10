@@ -57,6 +57,7 @@ struct DashboardView: View {
                             FreeformDashboardCanvas(widgets: $canvasWidgets, theme: $theme)
                                 .padding(10)
                         }
+                        .simultaneousGesture(pageSwipeGesture)
                         .tag(3)
                     }
                     .tabViewStyle(.page(indexDisplayMode: .never))
@@ -72,6 +73,21 @@ struct DashboardView: View {
                 }
             }
         }
+    }
+
+    /// Horizontal swipe that advances the live-page TabView. Needed on pages
+    /// whose inner ScrollView would otherwise swallow the paging gesture.
+    private var pageSwipeGesture: some Gesture {
+        DragGesture(minimumDistance: 40)
+            .onEnded { value in
+                let h = value.translation.width
+                let v = value.translation.height
+                guard abs(h) > 60, abs(h) > abs(v) * 1.6 else { return }
+                let next = selectedPage + (h < 0 ? 1 : -1)
+                guard (0...3).contains(next) else { return }
+                CSHaptics.tap()
+                withAnimation(.easeInOut(duration: 0.22)) { selectedPage = next }
+            }
     }
 
     // MARK: - Page 0: 6x2 Landscape / 2x6 Portrait Infotainment Grid
@@ -108,13 +124,15 @@ struct DashboardView: View {
             WRBarMetricItem(icon: "leaf.fill", valueText: String(format: "%.1f", econKmL), unit: "km/L", ratio: econKmL / 28.0),
             WRBarMetricItem(icon: "gauge", valueText: String(format: "%.1f", vm.tripComputer.avgLPer100Km), unit: "L/100", ratio: vm.tripComputer.avgLPer100Km / 20.0)
         ])
+        let mapRawKpa = vm.liveValues[0x0B] ?? 0
+        let mapConv = vm.formattedValue(mapRawKpa, unitCode: 5)
         let tAirBars = WRGroupedBarTile(title: "Air", headerIcon: "wind", items: [
-            WRBarMetricItem(icon: "gauge", valueText: String(format: "%.1f", boostConv.value), unit: boostConv.unit, ratio: (boostConv.value + 15) / 40.0),
+            WRBarMetricItem(icon: "gauge", valueText: String(format: "%.1f", mapConv.value), unit: mapConv.unit, ratio: mapRawKpa / 120.0),
             WRBarMetricItem(icon: "barometer", valueText: String(format: "%.0f", baroConv.value), unit: baroConv.unit, ratio: baroRawKpa / 120.0),
             WRBarMetricItem(icon: "thermometer", valueText: String(format: "%.0f", iatConv.value), unit: iatConv.unit, ratio: (iatConv.value + 10) / 80.0)
         ])
-        let tIntake = WRAreaSparkTile(title: "Intake", valueText: String(format: "%.0f", iatConv.value), unit: iatConv.unit, iconName: "thermometer.sun", history: vm.sensorHistories["STD_0F"] ?? vm.coolantHistory)
-        let tBoost = WRRadialGaugeTile(title: "Manifold", value: boostConv.value, minValue: vm.settings.pressureUnit == .psi ? -15 : -100, maxValue: vm.settings.pressureUnit == .psi ? 26 : 180, unit: boostConv.unit, format: "%.1f", iconName: "gauge")
+        let tIntake = WRAreaSparkTile(title: "Intake", valueText: String(format: "%.0f", iatConv.value), unit: iatConv.unit, iconName: "thermometer.sun", history: vm.sensorHistories["STD_0F"] ?? [])
+        let tBoost = WRRadialGaugeTile(title: "Boost", value: boostConv.value, minValue: vm.settings.pressureUnit == .psi ? -15 : -100, maxValue: vm.settings.pressureUnit == .psi ? 26 : 180, unit: boostConv.unit, format: "%.1f", iconName: "gauge")
 
         if wide {
             let gap: CGFloat = size.height <= 360 ? 5 : 8
@@ -494,6 +512,11 @@ struct DashboardView: View {
                 }
             }
         }
+        // Pages embedding a vertical ScrollView (Charts, Custom canvas) have
+        // their pan gesture swallow the TabView's horizontal page-swipe.
+        // Handle clearly-horizontal drags here (simultaneously, so vertical
+        // scrolling still works) and advance the page selection manually.
+        .simultaneousGesture(pageSwipeGesture)
         .confirmationDialog("Replace Chart", isPresented: $showChartPicker, titleVisibility: .visible) {
             ForEach(ChartMetricOption.allCases.filter { !chartSlots.contains($0) }) { opt in
                 Button(opt.title) {
@@ -513,7 +536,7 @@ struct DashboardView: View {
         CSLineChartCard(
             title: opt.title,
             values: opt.values(vm: vm),
-            secondaryValues: opt == .coolant ? vm.oilTempHistory : [],
+            secondaryValues: [],
             color: CSTheme.amber,
             secondaryColor: CSTheme.amber.opacity(0.45),
             unit: opt.unit(vm: vm)
@@ -527,7 +550,13 @@ struct DashboardView: View {
     }
 
     private func customVal(matching substring: String) -> Double? {
-        guard let pid = vm.customPIDs.first(where: { $0.name.localizedCaseInsensitiveContains(substring) }) else {
+        // "Engine oil temperature for variable oil pump" is a different sensor
+        // that decodes to -273.15 when unsupported — never let it satisfy an
+        // "Engine oil temperature" lookup.
+        guard let pid = vm.customPIDs.first(where: {
+            $0.name.localizedCaseInsensitiveContains(substring)
+                && !$0.name.localizedCaseInsensitiveContains("variable oil pump")
+        }) else {
             return nil
         }
         return vm.customValues[pid.id]

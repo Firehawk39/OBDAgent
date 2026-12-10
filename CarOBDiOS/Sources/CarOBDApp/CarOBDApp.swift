@@ -328,7 +328,17 @@ final class OBDViewModel: ObservableObject, MCPToolDelegate {
         let targetID = deviceID ?? selectedBLEDeviceID
         let label = (deviceName?.isEmpty == false ? deviceName! : (selectedBLEDeviceName.isEmpty ? "BLE Adapter" : selectedBLEDeviceName))
         #if canImport(CoreBluetooth)
-        connect(using: BLETransport(targetPeripheralUUID: targetID), label: label)
+        let ble = BLETransport(targetPeripheralUUID: targetID)
+        // Adapter pulled / out of range / powered off → drop the session
+        // immediately instead of polling a dead link until the watchdog fires.
+        ble.onUnexpectedDisconnect = { [weak self] in
+            Task { @MainActor [weak self] in
+                guard let self, self.isConnected else { return }
+                self.disconnect()
+                self.logEvent("BLE link lost — adapter disconnected")
+            }
+        }
+        connect(using: ble, label: label)
         #endif
     }
 
@@ -360,6 +370,7 @@ final class OBDViewModel: ObservableObject, MCPToolDelegate {
         isECUDiscoveryComplete = false
         ecuProbeResults = []
         isConnecting = true
+        clearTelemetryState()
         statusText = "Connecting to ELM (\(label))..."
         logEvent("connect(\(label)) started")
         let adapterProfile: AdapterProfile
@@ -382,8 +393,17 @@ final class OBDViewModel: ObservableObject, MCPToolDelegate {
                 adapterInfo = try await newSession.initialize()
                 guard connectionGeneration == connectGeneration else { return }
                 isConnected = true
-                statusText = "ELM Connected (\(adapterInfo)) • Scanning supported PIDs..."
-                supportedStandardPIDs = await newSession.scanSupportedMode01PIDs()
+                // A vehicle's supported-PID set is effectively static. Use the
+                // cached set for instant first paint, then refresh the scan in
+                // the background — a stale cache or different vehicle self-corrects.
+                let cachedPIDs = Self.loadCachedSupportedPIDs()
+                if cachedPIDs.isEmpty {
+                    statusText = "ELM Connected (\(adapterInfo)) • Scanning supported PIDs..."
+                    supportedStandardPIDs = await newSession.scanSupportedMode01PIDs()
+                    Self.saveCachedSupportedPIDs(supportedStandardPIDs)
+                } else {
+                    supportedStandardPIDs = cachedPIDs
+                }
                 guard connectionGeneration == connectGeneration else { return }
                 // Start live Mode 01 updates as soon as the primary ECU is
                 // identified. The slower all-ECU probe and VIN queries follow
@@ -392,6 +412,17 @@ final class OBDViewModel: ObservableObject, MCPToolDelegate {
                 statusText = "Connected • \(supportedStandardPIDs.count) PIDs • Discovering ECUs..."
                 logEvent("Primary ECU ready; starting live polling before full ECU discovery")
                 toggleDashboardPolling()
+                if !cachedPIDs.isEmpty {
+                    Task { [weak self] in
+                        let fresh = await newSession.scanSupportedMode01PIDs()
+                        guard let self, self.connectionGeneration == connectGeneration else { return }
+                        if fresh != self.supportedStandardPIDs {
+                            self.supportedStandardPIDs = fresh
+                            Self.saveCachedSupportedPIDs(fresh)
+                            self.logEvent("Supported PID refresh: \(fresh.count) PIDs")
+                        }
+                    }
+                }
                 try? await Task.sleep(nanoseconds: 300_000_000)
                 guard connectionGeneration == connectGeneration else { return }
                 ecuProbeResults = await newSession.probeECUs()
@@ -411,6 +442,51 @@ final class OBDViewModel: ObservableObject, MCPToolDelegate {
                 logEvent("connect(\(label)) failed: \(error.localizedDescription)")
             }
         }
+    }
+
+    private static let supportedPIDsCacheKey = "CarOBD.SupportedMode01PIDs.v1"
+
+    private static func loadCachedSupportedPIDs() -> Set<UInt8> {
+        let raw = UserDefaults.standard.array(forKey: supportedPIDsCacheKey) as? [Int] ?? []
+        return Set(raw.compactMap { UInt8(exactly: $0) })
+    }
+
+    private static func saveCachedSupportedPIDs(_ pids: Set<UInt8>) {
+        UserDefaults.standard.set(pids.map { Int($0) }, forKey: supportedPIDsCacheKey)
+    }
+
+    /// Drops all live telemetry so gauges/sparklines/MCP never present values
+    /// from a previous session after the adapter or vehicle goes away.
+    private func clearTelemetryState() {
+        liveValues = [:]
+        customValues = [:]
+        customTextValues = [:]
+        rpmHistory = []
+        speedHistory = []
+        boostHistory = []
+        coolantHistory = []
+        oilTempHistory = []
+        throttleHistory = []
+        sensorHistories = [:]
+        calculatedSnapshot = CalculatedSensorSnapshot()
+        snapshotValues = [:]
+        snapshotTextValues = [:]
+        snapshotStatuses = [:]
+        obdSnapshot = .empty
+        ecuProbeResults = []
+        supportedStandardPIDs = []
+        lastPriorityUpdateAt = nil
+    }
+
+    /// Canonical engine-oil-temperature PID: exact "[ECM] Engine oil
+    /// temperature" first, then any "Engine oil temperature" name that is not
+    /// the unrelated "variable oil pump" sensor (which decodes to -273°C).
+    private func engineOilTempPID() -> CustomPIDDefinition? {
+        customPIDs.first { $0.name == "[ECM] Engine oil temperature" }
+            ?? customPIDs.first {
+                $0.name.localizedCaseInsensitiveContains("Engine oil temperature")
+                    && !$0.name.localizedCaseInsensitiveContains("variable oil pump")
+            }
     }
 
     func disconnect() {
@@ -435,6 +511,7 @@ final class OBDViewModel: ObservableObject, MCPToolDelegate {
         isConnected = false
         adapterInfo = ""
         statusText = "Disconnected"
+        clearTelemetryState()
         Task {
             await sessionToDisconnect?.disconnect()
             // A fast reconnect may already own the view model. Do not let the
@@ -502,6 +579,12 @@ final class OBDViewModel: ObservableObject, MCPToolDelegate {
             //                       GPF differential pressure (22E002),
             //                       injector pulse widths (22E002) — ~1 Hz.
             // ─────────────────────────────────────────────────────────────────
+
+            // Watchdog: cheap ELM327 clones + iOS BLE can wedge into multi-second
+            // stalls (measured up to 15s with zero traffic). If every request in
+            // a cycle fails repeatedly, the link is likely dead — reconnect.
+            var consecutiveDeadCycles = 0
+            var lastWatchdogReconnect = Date.distantPast
 
             while !Task.isCancelled {
                 let cycleStart = Date()
@@ -581,6 +664,12 @@ final class OBDViewModel: ObservableObject, MCPToolDelegate {
                 lastPriorityUpdateAt = priorityUpdateAt
                 var nextLiveValues = liveValues
                 for (k, v) in fastStdVals { nextLiveValues[k] = v }
+                // PIDs that were polled but returned no data must not keep
+                // showing their last value — drop them so gauges reflect the
+                // real link state instead of freezing on stale readings.
+                for pid in fastStandardToPoll where fastStdVals[pid.id] == nil {
+                    nextLiveValues.removeValue(forKey: pid.id)
+                }
                 // Publish the latency-sensitive standard OBD values before the
                 // slower custom PID queue begins. A missing custom ECU response
                 // must not hold RPM/speed/throttle updates hostage.
@@ -660,10 +749,15 @@ final class OBDViewModel: ObservableObject, MCPToolDelegate {
                 guard !Task.isCancelled, dashboardPollingGeneration == generation else { break }
                 var stdVals = fastStdVals
                 for (pid, value) in secondaryStdVals { stdVals[pid] = value }
-                if !secondaryStdVals.isEmpty {
-                    var updatedLiveValues = liveValues
-                    for (pid, value) in secondaryStdVals { updatedLiveValues[pid] = value }
+                var updatedLiveValues = liveValues
+                for (pid, value) in secondaryStdVals { updatedLiveValues[pid] = value }
+                for pid in secondaryStandardToPoll where secondaryStdVals[pid.id] == nil {
+                    updatedLiveValues.removeValue(forKey: pid.id)
+                }
+                if updatedLiveValues != liveValues {
                     liveValues = updatedLiveValues
+                }
+                if !secondaryStdVals.isEmpty {
                     let secondaryCommitTime = Date()
                     for (pid, value) in secondaryStdVals {
                         let key = "STD_\(String(format: "%02X", pid))"
@@ -683,7 +777,7 @@ final class OBDViewModel: ObservableObject, MCPToolDelegate {
                 for pid in secondaryStandardToPoll where secondaryStdVals[pid.id] == nil {
                     snapshotStatuses["STD_\(String(format: "%02X", pid.id))"] = .error
                 }
-                let standardCommitTime = secondaryStdVals.isEmpty ? commitTime : Date()
+                let standardCommitTime = Date()
                 obdSnapshot = OBDDataSnapshot(
                     generation: generation, committedAt: standardCommitTime, values: snapshotValues,
                     textValues: snapshotTextValues, statuses: snapshotStatuses
@@ -693,9 +787,7 @@ final class OBDViewModel: ObservableObject, MCPToolDelegate {
                 let offlineECUHeaders = Set(ecuProbeResults.filter { !$0.responded }.map(\.header))
                 // Engine oil temperature feeds the active-trip tracker and
                 // most dashboard pages, so it stays in the always-on set.
-                let alwaysCustomPollIDs = Set(customPIDs.filter {
-                    $0.name.localizedCaseInsensitiveContains("Engine oil temperature")
-                }.map(\.id))
+                let alwaysCustomPollIDs: Set<String> = engineOilTempPID().map { [$0.id] } ?? []
                 let eligibleCustom = isECUDiscoveryComplete
                     ? customPIDs.filter {
                         !offlineECUHeaders.contains($0.effectiveHeader)
@@ -765,6 +857,12 @@ final class OBDViewModel: ObservableObject, MCPToolDelegate {
                 var nextCustomValues = customValues
                 for (k, v) in batch { nextCustomValues[k] = v }
                 for id in textChanges.current.keys { nextCustomValues.removeValue(forKey: id) }
+                let successfulCustomIDs = Set(batch.keys).union(textChanges.updated.keys)
+                // Drop values for custom PIDs that were attempted but unanswered
+                // so widgets don't freeze on stale readings when the link drops.
+                for pid in customToPoll where !successfulCustomIDs.contains(pid.id) {
+                    nextCustomValues.removeValue(forKey: pid.id)
+                }
 
                 // Extend the fast immutable snapshot with custom results. Each
                 // request group keeps its own response timestamp; unanswered
@@ -793,7 +891,6 @@ final class OBDViewModel: ObservableObject, MCPToolDelegate {
                     )
                     snapshotStatuses.removeValue(forKey: "CUST_\(id)")
                 }
-                let successfulCustomIDs = Set(batch.keys).union(textChanges.updated.keys)
                 for pid in customToPoll where !successfulCustomIDs.contains(pid.id) {
                     snapshotStatuses["CUST_\(pid.id)"] = .error
                 }
@@ -825,7 +922,7 @@ final class OBDViewModel: ObservableObject, MCPToolDelegate {
                 updateDriveTimerForEngineState(at: now)
 
                 if activeTrip.isActive {
-                    let oilPid = customPIDs.first(where: { $0.name == "[ECM] Engine oil temperature" })
+                    let oilPid = engineOilTempPID()
                     let oilC = oilPid.flatMap { customValues[$0.id] }
                     activeTrip.update(
                         obdSpeedKmh: liveValues[0x0D].map { $0 * settings.speedCorrectionFactor },
@@ -843,7 +940,7 @@ final class OBDViewModel: ObservableObject, MCPToolDelegate {
                     )
                 }
 
-                if let oilPid = customPIDs.first(where: { $0.name.localizedCaseInsensitiveContains("Engine oil temperature") }),
+                if let oilPid = engineOilTempPID(),
                    let oilVal = batch[oilPid.id] {
                     appendHistory(&oilTempHistory, value: oilVal)
                     appendSensorHistory(key: "CUST_\(oilPid.id)", value: oilVal)
@@ -879,6 +976,26 @@ final class OBDViewModel: ObservableObject, MCPToolDelegate {
                         at: now
                     )
                     recordedSampleCount = telemetryRecorder.samples.count
+                }
+
+                // Watchdog: a cycle where every request lane came back empty
+                // means the adapter link is likely wedged (BLE stall) or the
+                // car's OBD port is unplugged. Reconnect after enough dead
+                // cycles, with a cooldown so an unplugged car can't flap.
+                if fastStdVals.isEmpty && secondaryStdVals.isEmpty && batch.isEmpty {
+                    consecutiveDeadCycles += 1
+                } else {
+                    consecutiveDeadCycles = 0
+                }
+                if consecutiveDeadCycles >= 5,
+                   Date().timeIntervalSince(lastWatchdogReconnect) > 120 {
+                    lastWatchdogReconnect = Date()
+                    consecutiveDeadCycles = 0
+                    AppLogger.shared.warn(.app,
+                        "Watchdog: adapter unresponsive for 5 cycles — forcing reconnect")
+                    disconnect()
+                    connectSelectedAdapter()
+                    return
                 }
 
                 // Only sleep the remainder needed to reach the target interval.
@@ -1365,6 +1482,18 @@ final class OBDViewModel: ObservableObject, MCPToolDelegate {
         }
         let strictReadOnly = OBDSafetyContext(safeReadOnlyMode: true, vehicleSpeedKmh: safetyContext.vehicleSpeedKmh, batteryVoltage: safetyContext.batteryVoltage)
         try OBDSafetyGuard.validateRawCommand(command, context: strictReadOnly)
+        // Adapter-state commands (ATSH/ATCRA/ATAR/ATFCS*/ATSP/ATAT/ATST/...) sent
+        // over MCP change the physical adapter without updating the session's
+        // cached header/filter, desyncing app and adapter until the next organic
+        // header switch. Only allow read-only AT queries through this path.
+        if command.uppercased().hasPrefix("AT") {
+            let readOnlyAT: Set<String> = ["ATI", "ATRV", "ATDP", "ATDPN", "ATH", "ATL", "ATE", "ATS", "ATRD"]
+            guard readOnlyAT.contains(command.uppercased()) else {
+                throw ELM327Error.negativeResponse(
+                    "Blocked: '\(command)' changes adapter state and would desync the session. Use the app's ECU/header controls instead."
+                )
+            }
+        }
         let resp = try await session.sendRaw(command, safetyContext: strictReadOnly)
         logEvent("MCP query \(command) -> \(resp.replacingOccurrences(of: "\r", with: "\\r"))")
         return resp

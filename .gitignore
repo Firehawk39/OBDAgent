@@ -31,3 +31,15 @@ OBDAgent-unsigned.ipa
 # Font source files and raw assets
 font/
 hyundai-n-1.png
+
+# Secrets / local env / logs
+.env
+.env.*
+*.pem
+*.key
+*.p12
+*.mobileprovision
+secrets.json
+credentials.json
+*.log
+hikari-debug*.log

@@ -210,8 +210,13 @@ public final class MCPRouter: @unchecked Sendable {
                 return makeToolText(id: id, text: "Missing 'command' argument.", isError: true)
             }
             let normalized = cmd.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
-            if normalized == "04" || normalized.hasPrefix("04 ") {
+            if normalized.hasPrefix("04") {
                 return makeToolText(id: id, text: "Blocked: clearing DTCs (04) must be triggered manually in the app.", isError: true)
+            }
+            // Mode 05 (O2 sensor test) and Mode 08 (control operation) actively
+            // command the ECU — they are not read-only and stay app-side only.
+            if normalized.hasPrefix("05") || normalized.hasPrefix("08") {
+                return makeToolText(id: id, text: "Blocked: '\(normalized)' is an active test command, not a read. Use the app's service routines instead.", isError: true)
             }
             do {
                 let raw = try await delegate.mcpQueryOBD(normalized)

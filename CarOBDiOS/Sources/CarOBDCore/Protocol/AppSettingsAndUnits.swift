@@ -51,7 +51,7 @@ public enum ELMSpeedProfile: String, Codable, CaseIterable, Sendable {
 public struct AppSettings: Codable, Equatable, Sendable {
     public var temperatureUnit: TemperatureUnitPref = .celsius
     public var speedUnit: SpeedUnitPref = .kmh
-    public var pressureUnit: PressureUnitPref = .kpa
+    public var pressureUnit: PressureUnitPref = .psi
     public var fuelEconomyUnit: FuelEconomyUnitPref = .lPer100Km
     public var speedCorrectionFactor: Double = 1.0
     public var pollingIntervalMs: Int = 150
@@ -67,6 +67,9 @@ public struct AppSettings: Codable, Equatable, Sendable {
     public var gpsTrackingEnabled: Bool = true
     public var backgroundLoggingEnabled: Bool = true
     public var smartSensorPolling: Bool = true
+    /// Set once the pressure-unit migration to psi has run — users who
+    /// deliberately picked kPa afterwards keep it.
+    public var pressureUnitMigrated: Bool = false
 
     public init() {}
 
@@ -74,7 +77,7 @@ public struct AppSettings: Codable, Equatable, Sendable {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         temperatureUnit = try c.decodeIfPresent(TemperatureUnitPref.self, forKey: .temperatureUnit) ?? .celsius
         speedUnit = try c.decodeIfPresent(SpeedUnitPref.self, forKey: .speedUnit) ?? .kmh
-        pressureUnit = try c.decodeIfPresent(PressureUnitPref.self, forKey: .pressureUnit) ?? .kpa
+        pressureUnit = try c.decodeIfPresent(PressureUnitPref.self, forKey: .pressureUnit) ?? .psi
         fuelEconomyUnit = try c.decodeIfPresent(FuelEconomyUnitPref.self, forKey: .fuelEconomyUnit) ?? .lPer100Km
         speedCorrectionFactor = try c.decodeIfPresent(Double.self, forKey: .speedCorrectionFactor) ?? 1.0
         pollingIntervalMs = try c.decodeIfPresent(Int.self, forKey: .pollingIntervalMs) ?? 150
@@ -90,6 +93,11 @@ public struct AppSettings: Codable, Equatable, Sendable {
         gpsTrackingEnabled = try c.decodeIfPresent(Bool.self, forKey: .gpsTrackingEnabled) ?? true
         backgroundLoggingEnabled = try c.decodeIfPresent(Bool.self, forKey: .backgroundLoggingEnabled) ?? true
         smartSensorPolling = try c.decodeIfPresent(Bool.self, forKey: .smartSensorPolling) ?? true
+        pressureUnitMigrated = try c.decodeIfPresent(Bool.self, forKey: .pressureUnitMigrated) ?? false
+        if !pressureUnitMigrated {
+            if pressureUnit == .kpa { pressureUnit = .psi }
+            pressureUnitMigrated = true
+        }
     }
 }
 

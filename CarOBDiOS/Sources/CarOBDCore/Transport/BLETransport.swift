@@ -137,6 +137,11 @@ public final class BLETransport: NSObject, OBDTransport {
 
     public private(set) var isConnected: Bool = false
 
+    /// Fired on the BLE queue when the peripheral drops unexpectedly
+    /// (adapter pulled, out of range, powered off). Not fired on a clean
+    /// `disconnect()` since the peripheral is cleared first.
+    public var onUnexpectedDisconnect: (@Sendable () -> Void)?
+
     public init(targetNameSubstring: String? = nil, targetPeripheralUUID: UUID? = nil) {
         self.targetNameSubstring = targetNameSubstring
         self.targetPeripheralUUID = targetPeripheralUUID
@@ -266,6 +271,11 @@ extension BLETransport: CBCentralManagerDelegate, CBPeripheralDelegate {
     public func centralManager(_ central: CBCentralManager, didDisconnectPeripheral peripheral: CBPeripheral, error: Error?) {
         isConnected = false
         finishResponse(with: .failure(OBDTransportError.notConnected))
+        let handler = onUnexpectedDisconnect
+        self.peripheral = nil
+        self.readChar = nil
+        self.writeChar = nil
+        handler?()
     }
 
     public func peripheral(_ peripheral: CBPeripheral, didDiscoverServices error: Error?) {
