@@ -41,20 +41,18 @@ public final class WiFiTransport: OBDTransport {
         self.connection = conn
 
         try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Void, Error>) in
-            var resumed = false
+            let resumeOnce = ResumeOnce()
             conn.stateUpdateHandler = { [weak self] state in
                 switch state {
                 case .ready:
-                    if !resumed {
-                        resumed = true
+                    if resumeOnce.claim() {
                         self?.isConnected = true
                         cont.resume(returning: ())
                     }
                 case .failed(let err):
                     let wasConnected = self?.isConnected ?? false
                     self?.isConnected = false
-                    if !resumed {
-                        resumed = true
+                    if resumeOnce.claim() {
                         cont.resume(throwing: OBDTransportError.connectionFailed(err.localizedDescription))
                     } else if wasConnected {
                         self?.onUnexpectedDisconnect?()
@@ -62,8 +60,7 @@ public final class WiFiTransport: OBDTransport {
                 case .cancelled:
                     let wasConnected = self?.isConnected ?? false
                     self?.isConnected = false
-                    if !resumed {
-                        resumed = true
+                    if resumeOnce.claim() {
                         cont.resume(throwing: OBDTransportError.connectionFailed("Cancelled"))
                     } else if wasConnected {
                         self?.onUnexpectedDisconnect?()
@@ -134,7 +131,7 @@ public final class WiFiTransport: OBDTransport {
         let sleepNs = UInt64(max(0.001, timeout) * 1_000_000_000)
         return try await withThrowingTaskGroup(of: String.self) { group in
             defer { group.cancelAll() }
-            group.addTask { try await receiveOneChunk(conn: conn) }
+            group.addTask { try await self.receiveOneChunk(conn: conn) }
             group.addTask {
                 try await Task.sleep(nanoseconds: sleepNs)
                 throw OBDTransportError.timeout
