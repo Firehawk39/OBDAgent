@@ -18,6 +18,16 @@ local_data/
 common.md
 OpenCode.md
 
+# Internal AI/agent working docs (not part of the product)
+docs/AI_HANDOFF.md
+docs/AUDIT_2026-12-10.md
+docs/CAR_SESSION_CHECKLIST.md
+docs/PLAN_FACTORY_GRADE.md
+docs/PHASE4_FACTORY_FEEL_PLAN.md
+docs/OBDAGENT_CARSCANNER_PARITY_IMPLEMENTATION_PLAN.md
+docs/CARSCANNER_IPA_REVERSE_ENGINEERING.md
+docs/IPA_DECOMPILATION_EXECUTION_RECORD.md
+
 # Swift / Xcode / Build artifacts
 CarOBDiOS/.build/
 CarOBDiOS/build/
