@@ -18,7 +18,12 @@ public struct RingBuffer<Element>: Sendable where Element: Sendable {
 
     public var last: Element? {
         guard count > 0 else { return nil }
-        let idx = (head - 1 + capacity) % capacity
+        let idx: Int
+        if count == capacity {
+            idx = (head + capacity - 1) % capacity
+        } else {
+            idx = head + count - 1
+        }
         return storage[idx]
     }
 

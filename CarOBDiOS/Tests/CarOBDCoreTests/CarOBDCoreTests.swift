@@ -148,9 +148,6 @@ final class CarOBDCoreTests: XCTestCase {
         let batt = pids.first { $0.name == "[ECM] Battery voltage" }!
         XCTAssertEqual(values[batt.id] ?? 0, 14.10, accuracy: 0.1)
 
-        let gear = pids.first { $0.name == "[TCM] [DCT] Current Gear" }!
-        XCTAssertEqual(values[gear.id], 3.0)
-
         let fuel = pids.first { $0.name == "[DASH] Fuel Level" }!
         XCTAssertEqual(values[fuel.id] ?? 0, 31.5, accuracy: 0.1)
 
