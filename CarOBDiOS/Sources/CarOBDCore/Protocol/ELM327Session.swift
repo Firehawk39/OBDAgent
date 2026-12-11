@@ -71,16 +71,27 @@ public struct ECUProbeResult: Identifiable, Sendable, Hashable {
     public var id: String { header }
 }
 
+/// Serialises access to the single adapter. Requests may be tagged `latency`
+/// (the dashboard fast lane) so they preempt already-queued `bulk` work
+/// (slow-lane tier reads, custom UDS groups) instead of waiting behind it —
+/// measured: an untagged FIFO permit let one 0.61s `22E001` slow-lane read
+/// push the fast lane's ~0.4s cycle past 7s.
 private actor AdapterCommandPermit {
     private var occupied = false
-    private var waiters: [CheckedContinuation<Void, Never>] = []
+    private var latencyWaiters: [CheckedContinuation<Void, Never>] = []
+    private var bulkWaiters: [CheckedContinuation<Void, Never>] = []
 
-    func acquire() async {
+    func acquire(priority: ELM327Session.RequestPriority = .bulk) async {
         if !occupied {
             occupied = true
             return
         }
-        await withCheckedContinuation { waiters.append($0) }
+        await withCheckedContinuation { continuation in
+            switch priority {
+            case .latency: latencyWaiters.append(continuation)
+            case .bulk: bulkWaiters.append(continuation)
+            }
+        }
     }
 
     /// Attempts to take the permit without joining the waiting queue.
@@ -94,10 +105,12 @@ private actor AdapterCommandPermit {
     var isHeld: Bool { occupied }
 
     func release() {
-        if waiters.isEmpty {
-            occupied = false
+        if !latencyWaiters.isEmpty {
+            latencyWaiters.removeFirst().resume()
+        } else if !bulkWaiters.isEmpty {
+            bulkWaiters.removeFirst().resume()
         } else {
-            waiters.removeFirst().resume()
+            occupied = false
         }
     }
 }
@@ -129,6 +142,11 @@ private final class MonitorLineBox: @unchecked Sendable {
 }
 
 public actor ELM327Session {
+    /// Adapter access priority. `.latency` marks the dashboard fast lane so it
+    /// preempts queued bulk work on the single adapter permit; `.bulk` (the
+    /// default) covers slow-lane tier reads, custom UDS groups and diagnostics.
+    public enum RequestPriority: Sendable { case bulk, latency }
+
     private let transport: OBDTransport
     private let commandPermit = AdapterCommandPermit()
     public nonisolated let traceRecorder = SessionTraceRecorder()
@@ -308,11 +326,12 @@ public actor ELM327Session {
     public func queryHexBytes(_ command: String, expectedHeaderByte: UInt8? = nil, header: String = "",
                               receiveFilter: String? = nil,
                               timeoutSeconds: TimeInterval? = nil,
+                              priority: RequestPriority = .bulk,
                               safetyContext: OBDSafetyContext = OBDSafetyContext(
                                 safeReadOnlyMode: true, vehicleSpeedKmh: 0, batteryVoltage: nil
                               )) async throws -> [UInt8] {
         let targetHeader = header.isEmpty ? profile.defaultHeader : header
-        await commandPermit.acquire()
+        await commandPermit.acquire(priority: priority)
         let resp: String
         do {
             try await setTargetECUUnlocked(header: targetHeader, receiveFilter: receiveFilter)
@@ -381,12 +400,21 @@ public actor ELM327Session {
 
     /// Polls a list of CustomPIDDefinitions efficiently by grouping identical `(Header, Command)` requests
     /// (groups PIDs by header and command to minimize bus requests).
-    public func queryCustomPIDs(_ pids: [CustomPIDDefinition]) async -> [String: Double] {
+    ///
+    /// `requestTimeoutSeconds` defaults to the profile's full request timeout and
+    /// enables retries (correct for one-shot diagnostics). The polling lanes pass
+    /// a short timeout instead, which also disables retries: holding the single
+    /// adapter permit for `timeout × (retryCount + 1)` — up to ~6s with the
+    /// profile defaults — stalls the fast lane behind one unanswered PID.
+    public func queryCustomPIDs(_ pids: [CustomPIDDefinition],
+                                requestTimeoutSeconds: TimeInterval? = nil) async -> [String: Double] {
         customTextUpdates = [:]
         customTextRemovals = []
         var results: [String: Double] = [:]
         var order: [String] = []
         var buckets: [String: (header: String, command: String, pids: [CustomPIDDefinition])] = [:]
+        let timeout = requestTimeoutSeconds ?? profile.polling.requestTimeoutSeconds
+        let retryCount = requestTimeoutSeconds == nil ? profile.polling.retryCount : 0
 
         for pid in pids {
             let hdr = pid.effectiveHeader
@@ -404,16 +432,16 @@ public actor ELM327Session {
             if Task.isCancelled { break }
             guard let group = buckets[key] else { continue }
             var payload: [UInt8]?
-            for attempt in 0...profile.polling.retryCount {
+            for attempt in 0...retryCount {
                 if Task.isCancelled { break }
                 if let response = try? await queryStrippedPayload(
                     command: group.command, header: group.header,
-                    timeoutSeconds: profile.polling.requestTimeoutSeconds
+                    timeoutSeconds: timeout
                 ) {
                     payload = response
                     break
                 }
-                if attempt < profile.polling.retryCount && profile.polling.retryBackoffMilliseconds > 0 {
+                if attempt < retryCount && profile.polling.retryBackoffMilliseconds > 0 {
                     try? await Task.sleep(nanoseconds: UInt64(profile.polling.retryBackoffMilliseconds) * 1_000_000)
                 }
             }
@@ -821,31 +849,32 @@ public actor ELM327Session {
     }
 
     /// Timeout for a fast-lane Mode 01 batch, derived from this adapter's own
-    /// recent successful batches: ~2× the p95 latency, clamped to 0.8–2.0s.
-    /// Fewer than four samples falls back to 1.2s. This gives a slow clone
-    /// enough room for six PIDs without letting a wedged link stall the
-    /// dashboard for the profile's 3s request timeout.
+    /// recent successful batches: ~2× the p95 latency, clamped to 0.6–2.0s.
+    /// Fewer than four samples falls back to 0.8s. Measured on a BI3 clone, a
+    /// 3-PID batch succeeds in ~0.2s, so the 0.6s floor is still ~3× p95 while
+    /// keeping a rare miss from costing a full second of fast-lane budget.
     public var adaptiveBatchTimeoutSeconds: TimeInterval {
-        guard recentMode01BatchDurations.count >= 4 else { return 1.2 }
+        guard recentMode01BatchDurations.count >= 4 else { return 0.8 }
         let sorted = recentMode01BatchDurations.sorted()
         let index = min(sorted.count - 1, Int(Double(sorted.count) * 0.95))
-        return min(2.0, max(0.8, sorted[index] * 2.0))
+        return min(2.0, max(0.6, sorted[index] * 2.0))
     }
 
-    /// Queries multiple Mode 01 PIDs in batches of up to 6 PIDs per CAN frame (`01 0C 0D 05 ...`),
+    /// Queries multiple Mode 01 PIDs in batches of up to 3 PIDs per request (`01 0C 0D 05`),
     /// targeting `7E0` (ECM) by default so `7E9` (TCM) cannot shadow or abort engine PIDs,
     /// with automatic fallback to single-frame hinted (`01xx1`) or standard (`01xx`) queries.
     ///
     /// `requestTimeoutSeconds` bounds the batched request; `fallbackTimeoutSeconds`
     /// bounds each single-PID retry. Keeping the fallback shorter means a bad
-    /// batch costs `batch + 6 × fallback` at worst instead of 7 × the batch budget.
+    /// batch costs `batch + n × fallback` at worst instead of 7 × the batch budget.
     public func queryMode01Batch(
         _ pids: [OBDPIDDefinition],
         useBatch: Bool = true,
         singleFrameHint: Bool = true,
         header: String = "",
         requestTimeoutSeconds: TimeInterval? = nil,
-        fallbackTimeoutSeconds: TimeInterval? = nil
+        fallbackTimeoutSeconds: TimeInterval? = nil,
+        priority: RequestPriority = .bulk
     ) async -> [UInt8: Double] {
         guard !pids.isEmpty else { return [:] }
         let targetHeader = header.isEmpty ? (profile.ecuProfiles.first?.header ?? "7E0") : header
@@ -855,7 +884,11 @@ public actor ELM327Session {
         let fallbackTimeout = fallbackTimeoutSeconds ?? min(batchTimeout, 0.8)
 
         if useBatch && pids.count > 1 {
-            let chunkSize = 6
+            // Cap at 3 PIDs per request. Measured on a BI3 + ELM327 v2.1 clone:
+            // 3-PID requests succeed; 4+ PIDs time out and force per-PID reads.
+            // Whether a 3-PID reply itself needs ISO-TP multi-frame reassembly
+            // depends on PID payload lengths; it is not always a single frame.
+            let chunkSize = 3
             var idx = 0
             while idx < pids.count {
                 if Task.isCancelled { break }
@@ -867,7 +900,7 @@ public actor ELM327Session {
                 let batchStartedAt = Date()
                 do {
                     bytes = try await queryHexBytes(cmd, expectedHeaderByte: 0x41, header: targetHeader,
-                                                    timeoutSeconds: batchTimeout)
+                                                    timeoutSeconds: batchTimeout, priority: priority)
                 } catch let error as OBDTransportError {
                     switch error {
                     case .timeout: transportDead = true
@@ -897,7 +930,7 @@ public actor ELM327Session {
                             if Task.isCancelled { break }
                             if let val = await querySingleMode01(
                                 pid, singleFrameHint: singleFrameHint, header: targetHeader,
-                                requestTimeoutSeconds: fallbackTimeout
+                                requestTimeoutSeconds: fallbackTimeout, priority: priority
                             ) {
                                 out[pid.id] = val
                             }
@@ -906,30 +939,21 @@ public actor ELM327Session {
                         continue
                     }
                 }
-                if transportDead {
-                    // A batch-level transport failure (timeout / not connected)
-                    // means the adapter or link is under strain, NOT that each
-                    // PID was individually rejected. Retrying 6 PIDs at
-                    // fallbackTimeout each just compounds the stall (a 1.2s
-                    // batch timeout + 6 × 0.4s fallback = 3.6s per chunk).
-                    // Skip the fallback and let the next cycle retry — the
-                    // fast lane recovers in one batchTimeout instead of
-                    // batchTimeout + n × fallbackTimeout. (Partial responses
-                    // already retry only their missing PIDs above.)
-                    AppLogger.shared.debug(.poll, "Mode01 batch \(cmd) transport timeout; skipping per-PID fallback this cycle")
-                    idx += chunkSize
-                    continue
-                }
-                // A dead link cannot answer six single PIDs either: skip the
-                // fallback so the fast lane recovers in ~batchTimeout rather
-                // than batchTimeout + 6 × fallbackTimeout.
                 if linkGone { break }
+                // A timed-out batch does NOT mean each PID was rejected — on
+                // cheap ELM327 clones multi-PID requests routinely time out
+                // while single-PID reads succeed. Fall back to single reads so
+                // the dashboard still gets data (verified: skipping this
+                // fallback left the fast lane empty on a BI3 clone).
+                if transportDead {
+                    AppLogger.shared.debug(.poll, "Mode01 batch \(cmd) timed out; retrying \(chunk.count) PIDs individually")
+                }
                 // Fallback for clones/ECUs that reject multi-PID Mode 01
                 for pid in chunk {
                     if Task.isCancelled { break }
                     if let val = await querySingleMode01(
                         pid, singleFrameHint: singleFrameHint, header: targetHeader,
-                        requestTimeoutSeconds: fallbackTimeout
+                        requestTimeoutSeconds: fallbackTimeout, priority: priority
                     ) {
                         out[pid.id] = val
                     }
@@ -942,7 +966,7 @@ public actor ELM327Session {
         for pid in pids {
             if Task.isCancelled { break }
             if let val = await querySingleMode01(pid, singleFrameHint: singleFrameHint, header: targetHeader,
-                                               requestTimeoutSeconds: requestTimeoutSeconds) {
+                                               requestTimeoutSeconds: requestTimeoutSeconds, priority: priority) {
                 out[pid.id] = val
             }
         }
@@ -958,11 +982,13 @@ public actor ELM327Session {
     }
 
     private func querySingleMode01(_ pid: OBDPIDDefinition, singleFrameHint: Bool, header: String = "7E0",
-                                   requestTimeoutSeconds: TimeInterval? = nil) async -> Double? {
+                                   requestTimeoutSeconds: TimeInterval? = nil,
+                                   priority: RequestPriority = .bulk) async -> Double? {
+        if Task.isCancelled { return nil }
         if singleFrameHint {
             let hintedCmd = pid.command + "1"
             if let bytes = try? await queryHexBytes(hintedCmd, expectedHeaderByte: 0x41, header: header,
-                                                    timeoutSeconds: requestTimeoutSeconds),
+                                                    timeoutSeconds: requestTimeoutSeconds, priority: priority),
                bytes.count >= 2 + pid.byteLength,
                let val = pid.decode(Array(bytes.dropFirst(2))) {
                 traceRecorder.annotateLatest(profileID: profile.id, header: header, command: hintedCmd,
@@ -970,8 +996,9 @@ public actor ELM327Session {
                 return val
             }
         }
+        if Task.isCancelled { return nil }
         if let bytes = try? await queryHexBytes(pid.command, expectedHeaderByte: 0x41, header: header,
-                                                timeoutSeconds: requestTimeoutSeconds),
+                                                timeoutSeconds: requestTimeoutSeconds, priority: priority),
            bytes.count >= 2 + pid.byteLength {
             let value = pid.decode(Array(bytes.dropFirst(2)))
             traceRecorder.annotateLatest(profileID: profile.id, header: header, command: pid.command,

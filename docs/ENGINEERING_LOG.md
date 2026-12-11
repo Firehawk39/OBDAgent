@@ -44,6 +44,17 @@
 
 ## Changelog & Verified Fixes
 
+### 2026-12-11 21:23 IST — Hero/Secondary Fast Lane + Adapter Latency Tuning (source-only, not build-validated) — author: OpenCode AI agent
+- **Symptom**: Cockpit updates at ~5–6s / ~10s; a single adapter FIFO let slow custom + tier reads starve RPM/speed/throttle; fast Mode 01 requests asked for too many PIDs; unanswered custom PIDs held the adapter too long.
+- **Changes**:
+  - `ELM327Session.swift`: `AdapterCommandPermit` `.latency` + `.bulk` queues, `.latency` preempts already-queued `.bulk`; `queryMode01Batch` `chunkSize = 3`, `.timeout` per-PID retry, retry only missing PIDs, batch-level `.notConnected` / cancellation stops; cancellation checked inside individual reads; adaptive timeout `2×p95`, `0.6–2.0s`, starts `0.8s`; `queryCustomPIDs(requestTimeoutSeconds:)` disables retries when short timeout supplied.
+  - `CarOBDApp.swift`: hero `[RPM 0x0C, speed 0x0D, throttle 0x11]` every fast cycle; remaining fast + demanded PIDs every 2nd cycle; total `maxFastLanePIDs = 6`; only `polledThisCycle` can be cleared/marked errored; fast total-cap + hero fallback; `.latency` passed; custom `0.8s` no retry; slow `0.8s/0.4s`; `fastFallbackRequestTimeout = 0.4`; `demandedCustomTickInterval = 3`.
+  - `CarOBDCoreTests.swift`: adaptive timeout test updated `1.2s/0.8s → 0.8s/0.6s`.
+  - Docs: `AI_HANDOFF.md`, `COCKPIT_THROTTLE_SUPPORTING_DATA.md`.
+- **Measured baseline (before)**: fast p50 ~10.6s; p95 ~15.4s; clean adapter single PIDs ~0.15–0.19s; clean 3-PID batches ~0.2s; 4+ PID batches time out; `22E001` ~0.61s.
+- **Predicted, not measured after**: rebuilt app + same `stop_polling` sweep required. No Swift/Xcode on this Windows host; no compile/test; no hardware verification. Actual hero/secondary Hz must be measured; do not claim 5 Hz from source alone.
+- **Hardware limits remain**: ~0.15–0.19s per CAN round-trip; 4+ PID batches unreliable on this ELM327 clone; in-flight `.bulk` is not preempted; `.latency` only preempts queued work.
+
 ### 2026-12-10 14:30 IST — Smart Sensor Polling (Visible-Sensors-Only) + Header-Switch Latency Fix — author: Devin
 - **Symptom**: Severe live-value lag vs. Car Scanner on ELM327 v2.1 clone; user requested Car Scanner-style polling of only on-screen sensors.
 - **Changes** (full revert notes in `common.md` §5):

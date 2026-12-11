@@ -221,16 +221,31 @@ final class OBDViewModel: ObservableObject, MCPToolDelegate {
     /// MAF PIDs are not polled because this engine does not expose them.
     /// Fast-tier PIDs are unioned in at poll time.
     private static let coreStandardPollIDs: Set<UInt8> = [0x05, 0x0F, 0x33, 0x42, 0x44]
-    /// Upper bound on fast-lane Mode 01 PIDs. Capped at one CAN frame (6) so
-    /// the fast lane is always a single batch — smart sensor polling previously
-    /// pushed every cockpit-visible PID in here (up to 10 → 2 chunks), and a
-    /// timed-out chunk then fell back to 6× per-PID retries, producing the
-    /// 5–6s cockpit update stalls.
+    /// Upper bound on fast-lane Mode 01 PIDs (hero + secondary together).
+    /// Capped so the fast lane never grows past two ≤3-PID frames — smart
+    /// sensor polling previously pushed every cockpit-visible PID in here (up
+    /// to 10 → 4 frames), and a timed-out frame then fell back to per-PID
+    /// retries, producing the 5–6s cockpit update stalls.
     private static let maxFastLanePIDs = 6
+    /// Hero PIDs — the values a driver watches for instant feedback. Polled as
+    /// one ≤3-PID frame *every* fast cycle. Order = poll order.
+    private static let heroFastPIDIDs: [UInt8] = [0x0C, 0x0D, 0x11] // RPM, speed, throttle
+    /// Non-hero fast-lane PIDs (the remaining fast tier plus any demanded
+    /// sensor) go out on every Nth cycle only, so a large demanded set can
+    /// never steal the hero frame's round-trip. Higher = faster hero,
+    /// slower secondary. Actual Hz depends on measured cycle time; verify on
+    /// the adapter rather than assuming the hardware ceiling.
+    private static let heroSecondaryEveryCycles = 2
     /// Per-PID budget for the fast lane's single-PID retry after a bad batch.
     /// Short enough that a wedged link cannot lock the dashboard, long enough
     /// for one Mode 01 reply on a slow ELM327 clone.
     private static let fastFallbackRequestTimeout: TimeInterval = 0.4
+    /// Slow-tick divider for an on-screen ("demanded") custom PID. Previously
+    /// demanded custom sensors polled every tick (~2.5 Hz), but the always-on
+    /// engine oil temp (`22E001`) is an 0.61s 8-frame UDS read — polling it that
+    /// often monopolised the adapter. Every 3rd tick (~0.9s) is still well
+    /// inside these gauges' staleness window.
+    private static let demandedCustomTickInterval = 3
 
     func reportSensorDemand(_ demand: SensorPollDemand?) {
         if sensorDemand != demand { sensorDemand = demand }
@@ -778,10 +793,12 @@ final class OBDViewModel: ObservableObject, MCPToolDelegate {
             // ── Fast lane timing ────────────────────────────────────────────
             // Two separate budgets keep the dashboard responsive:
             //   • batch timeout: adaptive, ~2× this adapter's p95 batch latency,
-            //     clamped to 0.8–2.0s (1.2s until enough samples exist).
-            //   • per-PID fallback: 0.8s, so a bad six-PID batch costs at most
-            //     ~1.2s + 6 × 0.8s ≈ 6s instead of 7 × 3s ≈ 21s.
-            // The slow lane keeps the profile's 3s request timeout.
+            //     clamped to 0.6–2.0s (0.8s until enough samples exist).
+            //   • per-PID fallback: 0.4s per missing PID; only PIDs missing
+            //     from a partial response, or reads after a failed 3-PID
+            //     batch, are retried. `.notConnected` / cancellation stops.
+            // The slow lane uses shorter bounded timeouts; custom reads do not
+            // retry when a short per-request timeout is supplied.
 
             while !Task.isCancelled {
                 let cycleStart = Date()
@@ -802,10 +819,10 @@ final class OBDViewModel: ObservableObject, MCPToolDelegate {
                 // recording, or smart polling disabled) means fast tier only;
                 // the slow lane covers everything else on its tier schedule.
                 let pollDemand = (settings.smartSensorPolling && !isRecordingCSV) ? sensorDemand : nil
-                var fastStandardToPoll = allStd.filter { pid in
+                var fastStandardToPoll = Array(allStd.filter { pid in
                     let requestID = String(format: "STD_%02X", pid.id)
                     return session.profile.schedulePolicy(for: requestID, command: pid.command)?.tier == .fast
-                }
+                }.prefix(Self.maxFastLanePIDs))
                 if let demand = pollDemand {
                     let alreadyFast = Set(fastStandardToPoll.map(\.id))
                     let room = max(0, Self.maxFastLanePIDs - fastStandardToPoll.count)
@@ -814,17 +831,51 @@ final class OBDViewModel: ObservableObject, MCPToolDelegate {
                     }.prefix(room))
                 }
 
+                // ── Hero / secondary split ──────────────────────────────────
+                // Hero PIDs go out every cycle as one ≤3-PID frame. The rest
+                // (remaining fast tier + demanded sensors) share a slower
+                // cadence, so a large demanded set cannot starve the gauges
+                // the driver is actually watching.
+                var heroToPoll = Array(Self.heroFastPIDIDs.compactMap { id in
+                    fastStandardToPoll.first { $0.id == id }
+                }.prefix(3))
+                // Fallback: if none of the hero IDs are supported/demanded the
+                // primary frame must still carry ≤3 real PIDs — an empty primary
+                // would look like a dead cycle to the link watchdog.
+                if heroToPoll.isEmpty {
+                    heroToPoll = Array(fastStandardToPoll.prefix(3))
+                }
+                let heroIDs = Set(heroToPoll.map(\.id))
+                let restToPoll = fastStandardToPoll.filter { !heroIDs.contains($0.id) }
+
                 let batchTimeout = await session.adaptiveBatchTimeoutSeconds
-                let fastStdVals = await session.queryMode01Batch(
-                    fastStandardToPoll,
+                var cycleVals = await session.queryMode01Batch(
+                    heroToPoll,
                     useBatch: settings.batchMode01,
                     singleFrameHint: settings.singleFrameHint,
                     header: mode01Header,
                     requestTimeoutSeconds: batchTimeout,
-                    fallbackTimeoutSeconds: Self.fastFallbackRequestTimeout
+                    fallbackTimeoutSeconds: Self.fastFallbackRequestTimeout,
+                    priority: .latency
                 )
                 guard !Task.isCancelled, dashboardPollingGeneration == generation else { break }
                 let priorityUpdateAt = Date()
+                var polledThisCycle = heroToPoll
+                if !restToPoll.isEmpty && cycleIndex % Self.heroSecondaryEveryCycles == 0 {
+                    let restVals = await session.queryMode01Batch(
+                        restToPoll,
+                        useBatch: settings.batchMode01,
+                        singleFrameHint: settings.singleFrameHint,
+                        header: mode01Header,
+                        requestTimeoutSeconds: batchTimeout,
+                        fallbackTimeoutSeconds: Self.fastFallbackRequestTimeout,
+                        priority: .latency
+                    )
+                    guard !Task.isCancelled, dashboardPollingGeneration == generation else { break }
+                    cycleVals.merge(restVals) { _, new in new }
+                    polledThisCycle.append(contentsOf: restToPoll)
+                }
+                let fastStdVals = cycleVals
                 lastPriorityPollMs = Int(priorityUpdateAt.timeIntervalSince(cycleStart) * 1000)
                 if let previousPriorityUpdateAt = lastPriorityUpdateAt {
                     lastPriorityUpdateIntervalMs = Int(priorityUpdateAt.timeIntervalSince(previousPriorityUpdateAt) * 1000)
@@ -832,10 +883,12 @@ final class OBDViewModel: ObservableObject, MCPToolDelegate {
                 lastPriorityUpdateAt = priorityUpdateAt
                 var nextLiveValues = liveValues
                 for (k, v) in fastStdVals { nextLiveValues[k] = v }
-                // PIDs that were polled but returned no data must not keep
-                // showing their last value — drop them so gauges reflect the
-                // real link state instead of freezing on stale readings.
-                for pid in fastStandardToPoll where fastStdVals[pid.id] == nil {
+                // PIDs that were polled this cycle but returned no data must
+                // not keep showing their last value — drop them so gauges
+                // reflect the real link state instead of freezing on stale
+                // readings. Only this cycle's polled set is touched, so the
+                // secondary PIDs on a skipped cycle keep their prior value.
+                for pid in polledThisCycle where fastStdVals[pid.id] == nil {
                     nextLiveValues.removeValue(forKey: pid.id)
                 }
                 // Publish the latency-sensitive standard OBD values before any
@@ -856,7 +909,7 @@ final class OBDViewModel: ObservableObject, MCPToolDelegate {
                     )
                     snapshotStatuses.removeValue(forKey: key)
                 }
-                for pid in fastStandardToPoll where fastStdVals[pid.id] == nil {
+                for pid in polledThisCycle where fastStdVals[pid.id] == nil {
                     snapshotStatuses["STD_\(String(format: "%02X", pid.id))"] = .error
                 }
                 if !supportedStandardPIDs.isEmpty {
@@ -1136,8 +1189,8 @@ final class OBDViewModel: ObservableObject, MCPToolDelegate {
                     useBatch: settings.batchMode01,
                     singleFrameHint: settings.singleFrameHint,
                     header: mode01Header,
-                    requestTimeoutSeconds: 1.5,
-                    fallbackTimeoutSeconds: 0.5
+                    requestTimeoutSeconds: 0.8,
+                    fallbackTimeoutSeconds: 0.4
                 )
                 guard !Task.isCancelled, dashboardPollingGeneration == generation else { break }
                 var updatedLiveValues = liveValues
@@ -1189,13 +1242,15 @@ final class OBDViewModel: ObservableObject, MCPToolDelegate {
                 let customRequests = eligibleCustom.map { pid in
                     let policy = session.profile.schedulePolicy(for: pid.id, command: pid.command)
                     let tier = policy?.tier ?? .normal
-                    // UI-demanded custom sensors poll every slow tick so a
-                    // visible chart/gauge stays fresh. They stay in this lane
-                    // (not the fast lane) because non-7E0 headers would thrash
-                    // the adapter's ATSH/ATFCSH state between every request.
+                    // UI-demanded custom sensors poll more often than their tier
+                    // so a visible chart/gauge stays fresh. They stay in this
+                    // lane (not the fast lane) because non-7E0 headers would
+                    // thrash the adapter's ATSH/ATFCSH state between requests.
                     let demanded = pollDemand?.customIDs.contains(pid.id) == true
-                    let interval = demanded ? 1 : pollInterval(for: tier, policy: policy, tier2: t2,
-                                                                 tier3: t3, tieringEnabled: settings.fastSlowTiering)
+                    let interval = demanded
+                        ? Self.demandedCustomTickInterval
+                        : pollInterval(for: tier, policy: policy, tier2: t2,
+                                       tier3: t3, tieringEnabled: settings.fastSlowTiering)
                     let command = pid.command.uppercased()
                     return RequestDefinition(id: pid.id, command: command, header: pid.effectiveHeader,
                                              tier: tier, intervalTicks: interval)
@@ -1237,7 +1292,7 @@ final class OBDViewModel: ObservableObject, MCPToolDelegate {
                 } else {
                     customToPoll = []
                 }
-                let batch = await session.queryCustomPIDs(customToPoll)
+                let batch = await session.queryCustomPIDs(customToPoll, requestTimeoutSeconds: 0.8)
                 let textChanges = await session.customTextChanges()
                 guard !Task.isCancelled, dashboardPollingGeneration == generation else { break }
                 let customCommitTime = Date()

@@ -341,7 +341,7 @@ final class CarOBDCoreTests: XCTestCase {
 
         // No successful batch samples yet → conservative default.
         let initial = await session.adaptiveBatchTimeoutSeconds
-        XCTAssertEqual(initial, 1.2, accuracy: 0.001)
+        XCTAssertEqual(initial, 0.8, accuracy: 0.001)
 
         let targets = PIDRegistry.standardPIDs.filter { [0x0C, 0x0D, 0x05, 0x11, 0x0B, 0x42].contains($0.id) }
         for _ in 0..<5 {
@@ -353,7 +353,7 @@ final class CarOBDCoreTests: XCTestCase {
         // Mock replies are instant, so the adaptive value must settle at the
         // lower clamp rather than collapsing toward zero.
         let adapted = await session.adaptiveBatchTimeoutSeconds
-        XCTAssertGreaterThanOrEqual(adapted, 0.8)
+        XCTAssertGreaterThanOrEqual(adapted, 0.6)
         XCTAssertLessThanOrEqual(adapted, 2.0)
     }
 
