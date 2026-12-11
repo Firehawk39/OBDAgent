@@ -112,8 +112,7 @@ public final class CalculatedSensorEngine {
         let baroKpa = standardValues[0x33] ?? 101.325
         let iatC = standardValues[0x0F] ?? 25.0
         let throttlePct = standardValues[0x11] ?? 0
-        let mafGs = standardValues[0x10]
-        let lambda = standardValues[0x24] ?? standardValues[0x44] ?? 1.0
+        let lambda = standardValues[0x44] ?? 1.0
 
         // 1. Calculated boost (psi) — PID_Id 237
         let boostKpa = mapKpa - baroKpa
@@ -123,11 +122,10 @@ public final class CalculatedSensorEngine {
         let rpmX1000 = rpm / 1000.0
 
         // 3. Calculated instant fuel rate (L/h)
-        // Uses MAF if present; otherwise Speed-Density for 0.998L 3-cyl T-GDI
+        // This engine exposes no MAF PID, so air mass is always modelled with
+        // Speed-Density for the 0.998 L 3-cyl T-GDI.
         let effectiveMAF: Double
-        if let maf = mafGs, maf > 0 {
-            effectiveMAF = maf
-        } else if rpm > 100 {
+        if rpm > 100 {
             let iatKelvin = max(200.0, iatC + 273.15)
             let airDensityGramsPerLiter = (mapKpa * 28.97) / (8.31446 * iatKelvin)
             let intakeStrokesPerSec = (rpm / 60.0) / 2.0
@@ -141,8 +139,6 @@ public final class CalculatedSensorEngine {
         let fuelRateLh: Double
         if isFuelCut || rpm <= 50 {
             fuelRateLh = 0
-        } else if let obdFuelRate = standardValues[0x5E], obdFuelRate.isFinite, obdFuelRate >= 0 {
-            fuelRateLh = obdFuelRate
         } else {
             let safeLambda = max(0.65, min(1.5, lambda))
             let gramsFuelPerSec = effectiveMAF / (14.7 * safeLambda)
@@ -225,12 +221,6 @@ public final class CalculatedSensorEngine {
         if rpm > 50 {
             snap.valuesByName["Estimated engine torque (Nm, fuel model)"] =
                 instantPowerHp * 745.699872 / (rpm * (2 * Double.pi / 60))
-        }
-        if let torquePercent = standardValues[0x62], let referenceTorqueNm = standardValues[0x63] {
-            let reportedTorqueNm = referenceTorqueNm * torquePercent / 100.0
-            snap.valuesByName["Reported engine torque (Nm)"] = reportedTorqueNm
-            snap.valuesByName["Reported engine power (kW)"] =
-                reportedTorqueNm * rpm * (2 * Double.pi / 60) / 1000.0
         }
         snap.valuesByName["Fuel economizer (based on fuel system status and throttle position) ()"] = economizer
         snap.valuesByName["Vehicle acceleration (g)"] = accelG

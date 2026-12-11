@@ -230,8 +230,10 @@ public struct TripComputer: Sendable {
         currentSpeedKmh = 0
     }
 
-    /// Updates distance & estimated fuel from live vehicle speed (`km/h`) and optional MAF (`g/s`).
-    public mutating func update(speedKmh: Double, mafGramsPerSec: Double? = nil, at timestamp: Date = Date()) {
+    /// Updates distance & estimated fuel from live vehicle speed (`km/h`).
+    /// The engine exposes no MAF PID, so fuel is estimated from a cruising
+    /// baseline of ~6.5 L/100km.
+    public mutating func update(speedKmh: Double, at timestamp: Date = Date()) {
         currentSpeedKmh = max(0, speedKmh)
         maxSpeedKmh = max(maxSpeedKmh, currentSpeedKmh)
 
@@ -251,12 +253,8 @@ public struct TripComputer: Sendable {
         elapsedSeconds += dt
         distanceKm += currentSpeedKmh * (dt / 3600.0)
 
-        if let maf = mafGramsPerSec, maf > 0 {
-            // Gasoline stoichiometric AFR 14.7:1, density ~0.74 kg/L -> L/sec = maf / (14.7 * 740)
-            let litersPerSec = maf / (14.7 * 740.0)
-            estimatedFuelLiters += litersPerSec * dt
-        } else if currentSpeedKmh > 0 {
-            // Baseline estimation when MAF is absent (~6.5 L/100km cruising)
+        if currentSpeedKmh > 0 {
+            // Baseline estimation (~6.5 L/100km cruising)
             estimatedFuelLiters += (currentSpeedKmh * (dt / 3600.0)) * 0.065
         }
     }

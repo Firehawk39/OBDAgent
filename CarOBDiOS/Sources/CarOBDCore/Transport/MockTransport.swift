@@ -71,7 +71,7 @@ public final class MockTransport: OBDTransport {
 
         // Standard OBD-II (7DF / 7E0)
         switch (currentHeader, cmd) {
-        case (_, "0100"): return formatPayload("7E8", [0x41, 0x00, 0xBE, 0x3F, 0xA8, 0x13])
+        case (_, "0100"): return formatPayload("7E8", [0x41, 0x00, 0xBE, 0x3E, 0xA8, 0x13])
         case (_, "0101"): return formatPayload("7E8", [0x41, 0x01, 0x01, 0x07, 0xE5, 0x00]) // MIL OFF, 1 DTC, Spark, supported ready
         case (_, "010C"): return formatPayload("7E8", [0x41, 0x0C] + mockMode01Bytes(for: 0x0C)!)
         case (_, "010D"): return formatPayload("7E8", [0x41, 0x0D] + mockMode01Bytes(for: 0x0D)!)
@@ -304,15 +304,9 @@ public final class MockTransport: OBDTransport {
         case 0x0F: // Intake Air Temp 28..38 °C
             let iat = 32.0 + sin(t * 0.12) * 5.0
             return [UInt8(min(255, max(0, Int((iat + 40.0).rounded()))))]
-        case 0x10: // MAF 3.5..52 g/s
-            let maf = 3.5 + drive * 48.0
-            let raw = UInt16(min(65535, max(0, Int((maf * 100.0).rounded()))))
-            return [UInt8(raw >> 8), UInt8(raw & 0xFF)]
         case 0x11: // Throttle 12..78%
             let tps = 12.0 + drive * 64.0
             return [UInt8(min(255, max(0, Int((tps * 255.0 / 100.0).rounded()))))]
-        case 0x2F: // Fuel level ~62%
-            return [0xA0]
         case 0x33: // Baro 101 kPa
             return [0x65]
         case 0x42: // Voltage 14.1..14.5 V
@@ -332,9 +326,7 @@ public final class MockTransport: OBDTransport {
         case 0x0C: return [0x1A, 0xF8]       // 1726 rpm
         case 0x0D: return [0x3C]             // 60 km/h
         case 0x0F: return [0x46]             // 30 °C
-        case 0x10: return [0x04, 0xB0]       // 12.0 g/s
         case 0x11: return [0x40]             // ~25% throttle
-        case 0x2F: return [0xA0]             // ~62% fuel
         case 0x42: return [0x37, 0x14]       // 14.10 V
         default: return nil
         }

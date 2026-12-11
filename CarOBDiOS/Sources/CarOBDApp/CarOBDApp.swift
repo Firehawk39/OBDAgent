@@ -862,8 +862,7 @@ final class OBDViewModel: ObservableObject, MCPToolDelegate {
                     }
                 }
                 tripComputer.update(
-                    speedKmh: (liveValues[0x0D] ?? 0) * settings.speedCorrectionFactor,
-                    mafGramsPerSec: liveValues[0x10], at: now
+                    speedKmh: (liveValues[0x0D] ?? 0) * settings.speedCorrectionFactor, at: now
                 )
                 accelTimer.update(speedKmh: (liveValues[0x0D] ?? 0) * settings.speedCorrectionFactor, at: now)
                 let calcSnap = calculatedEngine.update(

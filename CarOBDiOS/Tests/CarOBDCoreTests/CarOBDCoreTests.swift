@@ -273,8 +273,8 @@ final class CarOBDCoreTests: XCTestCase {
         recorder.stop()
 
         var trip = TripComputer()
-        trip.update(speedKmh: 72.0, mafGramsPerSec: 12.0, at: t0)
-        trip.update(speedKmh: 72.0, mafGramsPerSec: 12.0, at: t0.addingTimeInterval(10.0))
+        trip.update(speedKmh: 72.0, at: t0)
+        trip.update(speedKmh: 72.0, at: t0.addingTimeInterval(10.0))
         XCTAssertGreaterThan(trip.distanceKm, 0.15)
         XCTAssertEqual(trip.maxSpeedKmh, 72.0, accuracy: 0.01)
 
