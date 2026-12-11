@@ -130,9 +130,6 @@ final class OBDViewModel: ObservableObject, MCPToolDelegate {
     // dashboard at link rate and defeat the readout coalescer).
     var tripComputer = TripComputer()
     var accelTimer = AccelerationTimer()
-    @Published var driveTimerAccumulated: TimeInterval = 0
-    @Published var driveTimerSegmentStart: Date? = nil
-    @Published var driveTimerUserPaused: Bool = false
     @Published var isRecordingCSV = false
     var recordedSampleCount = 0
     @Published var lastCSVURL: URL?
@@ -168,7 +165,9 @@ final class OBDViewModel: ObservableObject, MCPToolDelegate {
     @Published var maintenanceItems: [MaintenanceItem] = MaintenanceStore.load()
     @Published var manualOdometerKm: Double = UserDefaults.standard.double(forKey: "CarOBD.ManualOdometerKm")
 
-    @Published var mcpEnabled = false
+    /// Persisted so the bridge survives a cold start: if the user left it on,
+    /// it is restarted automatically on launch (see `init`).
+    @Published var mcpEnabled = UserDefaults.standard.bool(forKey: "CarOBD.MCPEnabled")
     @Published var mcpEndpointText = "Off"
     private(set) var uiLayoutInfo: [String: Any] = [:]
     private var lastLoggedLayoutKey: String = ""
@@ -217,13 +216,18 @@ final class OBDViewModel: ObservableObject, MCPToolDelegate {
     @Published private(set) var sensorDemand: SensorPollDemand?
 
     /// Standard PIDs that must stay fresh regardless of the visible page:
-    /// inputs consumed by `CalculatedSensorEngine` (boost needs MAP+baro,
-    /// fuel rate needs MAF/IAT/lambda/0x5E), `TripComputer`, and the
-    /// active-trip tracker. Fast-tier PIDs are unioned in at poll time.
-    private static let coreStandardPollIDs: Set<UInt8> = [0x05, 0x0F, 0x10, 0x24, 0x33, 0x42, 0x44, 0x5E]
+    /// inputs consumed by `CalculatedSensorEngine` (boost needs MAP+baro),
+    /// `TripComputer`, and the active-trip tracker. Unsupported fuel-rate and
+    /// MAF PIDs are not polled because this engine does not expose them.
+    /// Fast-tier PIDs are unioned in at poll time.
+    private static let coreStandardPollIDs: Set<UInt8> = [0x05, 0x0F, 0x33, 0x42, 0x44]
     /// Upper bound on fast-lane Mode 01 PIDs so a busy custom canvas can't
     /// flood the link and starve every other update.
     private static let maxFastLanePIDs = 18
+    /// Per-PID budget for the fast lane's single-PID retry after a bad batch.
+    /// Short enough that a wedged link cannot lock the dashboard, long enough
+    /// for one Mode 01 reply on a slow ELM327 clone.
+    private static let fastFallbackRequestTimeout: TimeInterval = 0.8
 
     func reportSensorDemand(_ demand: SensorPollDemand?) {
         if sensorDemand != demand { sensorDemand = demand }
@@ -267,6 +271,11 @@ final class OBDViewModel: ObservableObject, MCPToolDelegate {
         gpsEnabled = settings.gpsTrackingEnabled
         gpsManager.setBackgroundLogging(settings.backgroundLoggingEnabled)
         AppLogger.shared.info(.app, "OBDViewModel initialized (pack=\(selectedPack), profile=\(settings.elmSpeedProfile.rawValue), batchMode01=\(settings.batchMode01))")
+        // Restore the MCP bridge if the user left it enabled before the last quit.
+        if mcpEnabled {
+            toggleMCPServer(true)
+            AppLogger.shared.info(.app, "MCP bridge restored on launch (\(mcpEndpointText))")
+        }
     }
 
     func scanSupportedPIDsAndECUs() {
@@ -304,6 +313,9 @@ final class OBDViewModel: ObservableObject, MCPToolDelegate {
     }
 
     func toggleMCPServer(_ enabled: Bool) {
+        // Remember the user's intent across launches (the server itself is a
+        // runtime object and cannot be persisted).
+        UserDefaults.standard.set(enabled, forKey: "CarOBD.MCPEnabled")
         #if canImport(Network)
         if enabled {
             let server = mcpServer ?? MCPHttpServer(port: 8765, delegate: self)
@@ -446,8 +458,8 @@ final class OBDViewModel: ObservableObject, MCPToolDelegate {
             adapterProfile = .elm327Default
         }
         let sessionProfile = SessionProfile(
-            id: "hyundai.i20.bc3.\(adapterProfile.kind.rawValue)",
-            displayName: "Hyundai i20 BC3",
+            id: "hyundai.i20.bi3.\(adapterProfile.kind.rawValue)",
+            displayName: "Hyundai i20 BI3",
             adapter: adapterProfile,
             polling: PollingPolicy(
                 testerPresentCommand: "3E00",
@@ -674,7 +686,6 @@ final class OBDViewModel: ObservableObject, MCPToolDelegate {
             lastDisconnectReason = ""
             reconnectBackoff.reset()
         }
-        updateDriveTimerForEngineState(at: Date(), forceStop: true)
         if isRecordingCSV { stopCSVRecording() }
         if activeTrip.isActive { finishAndSaveTrip() }
         let sessionToDisconnect = session
@@ -761,10 +772,13 @@ final class OBDViewModel: ObservableObject, MCPToolDelegate {
                 }
             }
 
-            // Short per-request ceiling for the fast lane: ELM327 returns NO
-            // DATA quickly, so a timeout means the BLE link is wedged — fail
-            // fast instead of holding the lane for seconds per request.
-            let fastRequestTimeout: TimeInterval = 0.3
+            // ── Fast lane timing ────────────────────────────────────────────
+            // Two separate budgets keep the dashboard responsive:
+            //   • batch timeout: adaptive, ~2× this adapter's p95 batch latency,
+            //     clamped to 0.8–2.0s (1.2s until enough samples exist).
+            //   • per-PID fallback: 0.8s, so a bad six-PID batch costs at most
+            //     ~1.2s + 6 × 0.8s ≈ 6s instead of 7 × 3s ≈ 21s.
+            // The slow lane keeps the profile's 3s request timeout.
 
             while !Task.isCancelled {
                 let cycleStart = Date()
@@ -797,12 +811,14 @@ final class OBDViewModel: ObservableObject, MCPToolDelegate {
                     }.prefix(room))
                 }
 
+                let batchTimeout = await session.adaptiveBatchTimeoutSeconds
                 let fastStdVals = await session.queryMode01Batch(
                     fastStandardToPoll,
                     useBatch: settings.batchMode01,
                     singleFrameHint: settings.singleFrameHint,
                     header: mode01Header,
-                    requestTimeoutSeconds: fastRequestTimeout
+                    requestTimeoutSeconds: batchTimeout,
+                    fallbackTimeoutSeconds: Self.fastFallbackRequestTimeout
                 )
                 guard !Task.isCancelled, dashboardPollingGeneration == generation else { break }
                 let priorityUpdateAt = Date()
@@ -888,8 +904,6 @@ final class OBDViewModel: ObservableObject, MCPToolDelegate {
                     appendSensorHistory(key: "STD_\(String(format: "%02X", pidId))", value: value)
                 }
                 flushReadouts()
-
-                updateDriveTimerForEngineState(at: now)
 
                 if activeTrip.isActive {
                     let oilPid = engineOilTempPID()
@@ -1041,12 +1055,12 @@ final class OBDViewModel: ObservableObject, MCPToolDelegate {
             //                       plus any UI-demanded standard PIDs.
 
             // Tier 2 (every tier2Every ticks):  coolant, throttle 2, voltage,
-            //                       oil temp (22E001), boost throttle (22E003),
-            //                       knock/misfire (22E00A, 22E00D) — ~1 Hz.
+            //                       oil temp (22E001), knock/misfire
+            //                       (22E00A, 22E00D) — ~1 Hz.
 
-            // Tier 3 (every tier3Every ticks):  odometer (22E009, 22B002),
-            //                       GPF differential pressure (22E002),
-            //                       injector pulse widths (22E002) — ~0.2 Hz.
+            // Tier 3 (every tier3Every ticks):  GPF data (22E009),
+            //                       GPF differential pressure and injector
+            //                       pulse widths (22E002) — ~0.2 Hz.
             // ─────────────────────────────────────────────────────────────────
 
             while !Task.isCancelled {
@@ -1981,10 +1995,13 @@ final class OBDViewModel: ObservableObject, MCPToolDelegate {
             recs.append("Fast sensors update in \(lastPriorityPollMs)ms but the fast lane cycle is \(lastPollCycleMs)ms; check adapter link quality (slow lane handles tier/custom PIDs separately).")
         }
 
+        let registeredSupportedCount = supportedStandardPIDs.isEmpty
+            ? 0
+            : PIDRegistry.standardPIDs.filter { supportedStandardPIDs.contains($0.id) }.count
         checks.append([
             "name": "Standard Mode 01 PIDs",
             "status": supportedStandardPIDs.isEmpty ? "warn" : "pass",
-            "detail": "\(supportedStandardPIDs.count) supported / \(PIDRegistry.standardPIDs.count) registered"
+            "detail": "\(registeredSupportedCount)/\(PIDRegistry.standardPIDs.count) registered sensor PIDs supported (ECU reports \(supportedStandardPIDs.count) Mode 01 PIDs)"
         ])
         if isConnected && supportedStandardPIDs.isEmpty {
             recs.append("Run scan_pids via carobd_control_monitoring to discover all supported Mode 01 PIDs on this ECU.")
@@ -2085,41 +2102,9 @@ final class OBDViewModel: ObservableObject, MCPToolDelegate {
         }
     }
 
-    // MARK: - Track Drive Timer (Engine-Gated, Single-Tap Pause, Long-Press Reset)
+    // MARK: - Engine State
 
     var isEngineRunning: Bool {
         isConnected && (liveValues[0x0C] ?? 0) > 0
-    }
-
-    func updateDriveTimerForEngineState(at now: Date = Date(), forceStop: Bool = false) {
-        let shouldRun = !forceStop && isEngineRunning && !driveTimerUserPaused
-        if shouldRun {
-            if driveTimerSegmentStart == nil {
-                driveTimerSegmentStart = now
-            }
-        } else if let start = driveTimerSegmentStart {
-            driveTimerAccumulated += max(0, now.timeIntervalSince(start))
-            driveTimerSegmentStart = nil
-        }
-    }
-
-    func currentDriveTimerElapsed(at now: Date = Date()) -> TimeInterval {
-        if let start = driveTimerSegmentStart {
-            return driveTimerAccumulated + max(0, now.timeIntervalSince(start))
-        }
-        return driveTimerAccumulated
-    }
-
-    func toggleDriveTimerPause() {
-        let now = Date()
-        driveTimerUserPaused.toggle()
-        updateDriveTimerForEngineState(at: now)
-    }
-
-    func resetDriveTimer() {
-        driveTimerAccumulated = 0
-        driveTimerSegmentStart = nil
-        driveTimerUserPaused = false
-        updateDriveTimerForEngineState(at: Date())
     }
 }

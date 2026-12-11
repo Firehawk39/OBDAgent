@@ -29,6 +29,9 @@ public struct OBDPIDDefinition: Identifiable, Hashable {
 }
 
 public enum PIDRegistry {
+    /// Numeric Mode 01 PIDs that the Hyundai i20 1.0 T-GDI (BI3) ECM actually
+    /// supports through the ELM327 adapter. PIDs proven unsupported by the car
+    /// or unreadable through the adapter are intentionally omitted.
     public static let standardPIDs: [OBDPIDDefinition] = [
         OBDPIDDefinition(id: 0x04, name: "Engine Load", unit: "%") { b in
             b.first.map { Double($0) * 100.0 / 255.0 }
@@ -58,10 +61,6 @@ public enum PIDRegistry {
         OBDPIDDefinition(id: 0x0F, name: "Intake Air Temp", unit: "°C") { b in
             b.first.map { Double($0) - 40.0 }
         },
-        OBDPIDDefinition(id: 0x10, name: "MAF Air Flow", unit: "g/s", byteLength: 2) { b in
-            guard b.count >= 2 else { return nil }
-            return (Double(b[0]) * 256.0 + Double(b[1])) / 100.0
-        },
         OBDPIDDefinition(id: 0x11, name: "Throttle Position", unit: "%") { b in
             b.first.map { Double($0) * 100.0 / 255.0 }
         },
@@ -80,17 +79,7 @@ public enum PIDRegistry {
             guard b.count >= 2 else { return nil }
             return (Double(b[0]) * 256.0 + Double(b[1])) * 10.0
         },
-        OBDPIDDefinition(id: 0x24, name: "Oxygen sensor 1 Wide Range Equivalence ratio", unit: "", byteLength: 4) { b in
-            guard b.count >= 2 else { return nil }
-            return (Double(b[0]) * 256.0 + Double(b[1])) * 2.0 / 65536.0
-        },
-        OBDPIDDefinition(id: 0x2C, name: "Commanded EGR", unit: "%") { b in
-            b.first.map { Double($0) * 100.0 / 255.0 }
-        },
         OBDPIDDefinition(id: 0x2E, name: "Commanded EVAP Purge", unit: "%") { b in
-            b.first.map { Double($0) * 100.0 / 255.0 }
-        },
-        OBDPIDDefinition(id: 0x2F, name: "Fuel Tank Level", unit: "%") { b in
             b.first.map { Double($0) * 100.0 / 255.0 }
         },
         OBDPIDDefinition(id: 0x30, name: "Warm-ups Since Clear", unit: "") { b in
@@ -146,30 +135,6 @@ public enum PIDRegistry {
         },
         OBDPIDDefinition(id: 0x56, name: "Long term secondary oxygen sensor trim Bank 1", unit: "%", byteLength: 2) { b in
             b.first.map { (Double($0) - 128.0) * 100.0 / 128.0 }
-        },
-        OBDPIDDefinition(id: 0x5B, name: "Hybrid Battery Pack Remaining Life", unit: "%") { b in
-            b.first.map { Double($0) * 100.0 / 255.0 }
-        },
-        OBDPIDDefinition(id: 0x5C, name: "Engine Oil Temperature", unit: "°C") { b in
-            b.first.map { Double($0) - 40.0 }
-        },
-        OBDPIDDefinition(id: 0x5D, name: "Fuel Injection Timing", unit: "°", byteLength: 2) { b in
-            guard b.count >= 2 else { return nil }
-            return (Double(b[0]) * 256 + Double(b[1])) / 128.0 - 210.0
-        },
-        OBDPIDDefinition(id: 0x5E, name: "Engine Fuel Rate", unit: "L/h", byteLength: 2) { b in
-            guard b.count >= 2 else { return nil }
-            return (Double(b[0]) * 256 + Double(b[1])) / 20.0
-        },
-        OBDPIDDefinition(id: 0x61, name: "Driver's Demand Engine Percent Torque", unit: "%") { b in
-            b.first.map { Double($0) - 125.0 }
-        },
-        OBDPIDDefinition(id: 0x62, name: "Actual Engine Percent Torque", unit: "%") { b in
-            b.first.map { Double($0) - 125.0 }
-        },
-        OBDPIDDefinition(id: 0x63, name: "Engine Reference Torque", unit: "Nm", byteLength: 2) { b in
-            guard b.count >= 2 else { return nil }
-            return Double(b[0]) * 256 + Double(b[1])
         }
     ]
 

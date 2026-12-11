@@ -92,9 +92,9 @@ struct ContentView: View {
                 .animation(nil, value: activeTab)
             }
             .font(CSTheme.textFont(size: 14))
-            .accentColor(CSTheme.amber)
+            .accentColor((AccentColorPreset(rawValue: vm.accentIndex) ?? .amberGold).color)
+            .environment(\.carobdThemeStamp, vm.accentIndex + (vm.useLightTheme ? 100 : 0))
             .preferredColorScheme(vm.useLightTheme ? .light : .dark)
-            .id(vm.useLightTheme)
             .statusBar(hidden: isWide)
             .onAppear {
                 syncLayout(geo: geo, isWide: isWide)
@@ -219,7 +219,7 @@ struct ContentView: View {
                                 value: vm.isConnecting || vm.isDashboardPolling
                             )
                         Text(vm.isDemoMode && vm.isConnected ? "DEMO" : "OBDAgent")
-                            .font(CSTheme.headFont(size: isPad ? 17 : (isWide ? 14 : 16), weight: .bold))
+                            .font(CSTheme.headFont(size: isPad ? 18 : (isWide ? 15 : 17), weight: .bold))
                             .foregroundColor(CSTheme.textPrimary)
                     }
                     .padding(.horizontal, isPad ? 14 : 10)
@@ -251,14 +251,14 @@ struct ContentView: View {
                         } label: {
                             HStack(spacing: 4) {
                                 Image(systemName: livePageIcon(selectedLivePage))
-                                    .font(CSTheme.textFont(size: isPad ? 15 : 13, weight: .semibold))
+                                    .font(CSTheme.textFont(size: isPad ? 16 : 14, weight: .semibold))
                                     .foregroundColor(CSTheme.textPrimary)
+                                    .frame(width: isPad ? 20 : 18, height: isPad ? 20 : 18)
                                 Image(systemName: "chevron.down")
-                                    .font(CSTheme.textFont(size: isPad ? 9.5 : 8.5, weight: .semibold))
-                                    .foregroundColor(CSTheme.amber)
+                                    .font(CSTheme.textFont(size: isPad ? 10.5 : 9.5, weight: .semibold))
+                                    .foregroundColor((AccentColorPreset(rawValue: vm.accentIndex) ?? .amberGold).color)
                             }
-                            .padding(.horizontal, isPad ? 11 : 9)
-                            .frame(height: btnSize)
+                            .frame(width: isPad ? 56 : 48, height: btnSize)
                             .background(CSTheme.surface)
                             .cornerRadius(btnSize / 2)
                             .overlay(RoundedRectangle(cornerRadius: btnSize / 2).stroke(CSTheme.border, lineWidth: 1))
@@ -270,7 +270,7 @@ struct ContentView: View {
                         vm.setLightTheme(!vm.useLightTheme)
                     } label: {
                         Image(systemName: vm.useLightTheme ? "moon.fill" : "sun.max.fill")
-                            .font(CSTheme.textFont(size: isPad ? 15 : 12.5, weight: .regular))
+                            .font(CSTheme.textFont(size: isPad ? 16 : 13.5, weight: .regular))
                             .foregroundColor(CSTheme.amber)
                             .frame(width: btnSize, height: btnSize)
                             .background(CSTheme.surface)
@@ -294,7 +294,7 @@ struct ContentView: View {
                             activeTab = tab
                         } label: {
                             Image(systemName: tab.icon)
-                                .font(CSTheme.textFont(size: isPad ? 18 : 15, weight: selected ? .bold : .medium))
+                                .font(CSTheme.textFont(size: isPad ? 19 : 16, weight: selected ? .bold : .medium))
                                 .foregroundColor(selected ? CSTheme.amber : CSTheme.textSecondary)
                                 .padding(.horizontal, isPad ? 18 : 14)
                                 .padding(.vertical, isPad ? 9 : 7)
@@ -314,8 +314,8 @@ struct ContentView: View {
             }
         }
         .padding(.horizontal, isPad ? 20 : (isWide ? 14 : 12))
-        .padding(.top, isWide ? 0 : 4)
-        .padding(.bottom, isPad ? 6 : (isWide ? 4 : 8))
+        .padding(.top, isPad ? 8 : (isWide ? 4 : 6))
+        .padding(.bottom, isPad ? 14 : (isWide ? 10 : 12))
         .background(CSTheme.background)
     }
 

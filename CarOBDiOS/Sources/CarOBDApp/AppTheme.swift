@@ -1,5 +1,25 @@
 import SwiftUI
 
+private struct CarOBDThemeStampKey: EnvironmentKey {
+    static let defaultValue = 0
+}
+
+extension EnvironmentValues {
+    var carobdThemeStamp: Int {
+        get { self[CarOBDThemeStampKey.self] }
+        set { self[CarOBDThemeStampKey.self] = newValue }
+    }
+}
+
+/// Resolves an accent color from a theme stamp (`stamp % 100` selects the
+/// accent preset; `stamp >= 100` means light mode). Reusable OLED components
+/// read the stamp so they re-render the instant the user changes accent/theme —
+/// their stored inputs (title/value) do not change, so without this dependency
+/// SwiftUI would skip them and the old accent would linger until a page rebuild.
+func csAccentColor(for stamp: Int) -> Color {
+    (AccentColorPreset(rawValue: stamp % 100) ?? .amberGold).color
+}
+
 enum AccentColorPreset: Int, CaseIterable, Identifiable {
     case amberGold = 0
     case hyundaiNBlue = 1
@@ -147,16 +167,19 @@ struct CSCardModifier: ViewModifier {
     var cornerRadius: CGFloat = 15
     var borderColor: Color = CSTheme.border
     var backgroundColor: Color = CSTheme.surface
+    @Environment(\.carobdThemeStamp) private var themeStamp
 
     func body(content: Content) -> some View {
-        content
+        let accent = (AccentColorPreset(rawValue: themeStamp % 100) ?? .amberGold).color
+        let isLight = themeStamp >= 100
+        return content
             .background(
                 ZStack {
                     backgroundColor
                     LinearGradient(
                         colors: [
                             Color.clear,
-                            CSTheme.amber.opacity(CSTheme.isLight ? 0.08 : 0.13)
+                            accent.opacity(isLight ? 0.08 : 0.13)
                         ],
                         startPoint: .top,
                         endPoint: .bottom
@@ -167,13 +190,13 @@ struct CSCardModifier: ViewModifier {
             .overlay(
                 RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
                     .inset(by: 1)
-                    .stroke(Color.white.opacity(CSTheme.isLight ? 0.75 : 0.045), lineWidth: 0.75)
+                    .stroke(Color.white.opacity(isLight ? 0.75 : 0.045), lineWidth: 0.75)
             )
             .overlay(
                 RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
                     .stroke(borderColor, lineWidth: 1)
             )
-            .shadow(color: Color.black.opacity(CSTheme.isLight ? 0.065 : 0.42), radius: CSTheme.isLight ? 8 : 10, x: 0, y: 4)
+            .shadow(color: Color.black.opacity(isLight ? 0.065 : 0.42), radius: isLight ? 8 : 10, x: 0, y: 4)
     }
 }
 
@@ -209,6 +232,7 @@ struct WRRadialGaugeTile: View {
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.carobdThemeStamp) private var themeStamp
     @State private var motion = GaugeMotionEngine()
 
     private var progress: Double {
@@ -219,7 +243,7 @@ struct WRRadialGaugeTile: View {
     var body: some View {
         let startTrim: CGFloat = 0.14
         let sweepSpan: CGFloat = 0.72
-        let activeColor = hudMirrored ? Color.green : CSTheme.amber
+        let activeColor = hudMirrored ? Color.green : csAccentColor(for: themeStamp)
 
         GeometryReader { geo in
             let dialSize = min(max(68, geo.size.width - 2), max(68, geo.size.height - 2))
@@ -361,11 +385,13 @@ struct WRAreaSparkTile: View {
     let unit: String
     let iconName: String
     let history: [Double]
-    var accent: Color = CSTheme.amber
+    var accent: Color? = nil
     var hudMirrored: Bool = false
 
+    @Environment(\.carobdThemeStamp) private var themeStamp
+
     var body: some View {
-        let activeColor = hudMirrored ? Color.green : accent
+        let activeColor = hudMirrored ? Color.green : (accent ?? csAccentColor(for: themeStamp))
         VStack(alignment: .leading, spacing: 2) {
             HStack(alignment: .top) {
                 VStack(alignment: .leading, spacing: 1) {
@@ -457,8 +483,10 @@ struct WRGroupedBarTile: View {
     let items: [WRBarMetricItem]
     var hudMirrored: Bool = false
 
+    @Environment(\.carobdThemeStamp) private var themeStamp
+
     var body: some View {
-        let activeColor = hudMirrored ? Color.green : CSTheme.amber
+        let activeColor = hudMirrored ? Color.green : csAccentColor(for: themeStamp)
         VStack(spacing: 6) {
             HStack {
                 Image(systemName: headerIcon)
@@ -591,8 +619,10 @@ struct CSDigitalTile: View {
     let title: String
     let value: String
     let unit: String
-    var accent: Color = CSTheme.amber
+    var accent: Color? = nil
     var hudMirrored: Bool = false
+
+    @Environment(\.carobdThemeStamp) private var themeStamp
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
@@ -605,7 +635,7 @@ struct CSDigitalTile: View {
                 Text(value)
                     .font(CSTheme.headFont(size: 22, weight: .bold))
                     .monospacedDigit()
-                    .foregroundColor(hudMirrored ? .green : accent)
+                    .foregroundColor(hudMirrored ? .green : (accent ?? csAccentColor(for: themeStamp)))
                     .lineLimit(1)
                     .minimumScaleFactor(0.6)
                 Spacer(minLength: 2)

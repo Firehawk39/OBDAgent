@@ -72,7 +72,7 @@ public struct MaintenanceItem: Codable, Identifiable, Sendable, Equatable {
     public init(
         id: UUID = UUID(),
         title: String,
-        vehicleName: String = "Hyundai i20 N Line (BC3)",
+        vehicleName: String = "Hyundai i20 N Line (BI3)",
         subTasks: [String] = [],
         intervalKm: Double = 10000,
         intervalMonths: Int = 12,

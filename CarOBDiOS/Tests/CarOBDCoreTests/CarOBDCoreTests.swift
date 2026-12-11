@@ -24,9 +24,18 @@ final class CarOBDCoreTests: XCTestCase {
 
     func testCustomPIDPacksLoad() {
         let packs = CustomPIDLoader.availablePacks()
-        XCTAssertTrue(packs.contains("Hyundai_i20_1.0_Turbo_BI3_BC3"), "Full pack missing")
-        XCTAssertTrue(packs.contains("Hyundai_i20_N_iMT_BC3"), "iMT pack missing")
+        XCTAssertEqual(packs, ["Hyundai_i20_1.0_Turbo_BI3"], "Exactly one BI3 pack expected")
         XCTAssertTrue(DTCDecoder.description(for: "P1111").contains("Fuel Pump"))
+    }
+
+    func testUnsupportedPIDsArePurged() {
+        // These Mode 01 PIDs are not supported by the i20 BI3 ECM or cannot be
+        // read through the ELM327 adapter, so they must not be registered.
+        let purged: [UInt8] = [0x10, 0x24, 0x2C, 0x2F, 0x5B, 0x5C, 0x5D, 0x5E, 0x61, 0x62, 0x63]
+        for id in purged {
+            XCTAssertNil(PIDRegistry.standardPIDs.first { $0.id == id },
+                         "PID \(String(format: "%02X", id)) should stay purged")
+        }
     }
 
     func testMCPRouterToolsAndSafetyGuard() async throws {
@@ -37,7 +46,7 @@ final class CarOBDCoreTests: XCTestCase {
                     statusText: "Connected",
                     adapterInfo: "ELM327 v1.5",
                     vin: "MALBM51BLKM000001",
-                    selectedPack: "Hyundai_i20_1.0_Turbo_BI3_BC3",
+                    selectedPack: "Hyundai_i20_1.0_Turbo_BI3",
                     liveValues: ["Engine RPM": 1726.0],
                     dtcs: []
                 )
@@ -135,8 +144,8 @@ final class CarOBDCoreTests: XCTestCase {
         XCTAssertEqual(CAN11bitHelper.expectedResponseHeaders(forRequestHeader: "7E1"), ["7E9"])
     }
 
-    func testHyundaii20BC3FullPackAndMockSession() async throws {
-        let pids = CustomPIDLoader.loadPack(named: "Hyundai_i20_1.0_Turbo_BI3_BC3")
+    func testHyundaii20BI3FullPackAndMockSession() async throws {
+        let pids = CustomPIDLoader.loadPack(named: "Hyundai_i20_1.0_Turbo_BI3")
         XCTAssertGreaterThanOrEqual(pids.count, 4)
 
         let session = ELM327Session(transport: MockTransport())
@@ -148,8 +157,10 @@ final class CarOBDCoreTests: XCTestCase {
         let batt = pids.first { $0.name == "[ECM] Battery voltage" }!
         XCTAssertEqual(values[batt.id] ?? 0, 14.10, accuracy: 0.1)
 
-        let fuel = pids.first { $0.name == "[DASH] Fuel Level" }!
-        XCTAssertEqual(values[fuel.id] ?? 0, 31.5, accuracy: 0.1)
+        // The BI3 pack is curated to the car's real ECM capabilities.
+        XCTAssertNil(pids.first { $0.name == "[DASH] Fuel Level" })
+        XCTAssertNil(pids.first { $0.name.localizedCaseInsensitiveContains("variable oil pump") })
+        XCTAssertNil(pids.first { $0.name.localizedCaseInsensitiveContains("Intake boost throttle valve") })
 
         let ecuDTCs = await session.readMultiECUDTCs()
         XCTAssertTrue(ecuDTCs.contains { $0.header == "7E1" && !$0.dtcs.isEmpty })
@@ -324,8 +335,30 @@ final class CarOBDCoreTests: XCTestCase {
         XCTAssertEqual(single[0x0C] ?? 0, 1726.0, accuracy: 0.5)
     }
 
+    func testAdaptiveBatchTimeoutStartsAtDefaultAndStaysClamped() async throws {
+        let session = ELM327Session(transport: MockTransport())
+        try await session.initialize()
+
+        // No successful batch samples yet → conservative default.
+        let initial = await session.adaptiveBatchTimeoutSeconds
+        XCTAssertEqual(initial, 1.2, accuracy: 0.001)
+
+        let targets = PIDRegistry.standardPIDs.filter { [0x0C, 0x0D, 0x05, 0x11, 0x0B, 0x42].contains($0.id) }
+        for _ in 0..<5 {
+            _ = await session.queryMode01Batch(targets, useBatch: true, singleFrameHint: true,
+                                               requestTimeoutSeconds: 1.2,
+                                               fallbackTimeoutSeconds: 0.8)
+        }
+
+        // Mock replies are instant, so the adaptive value must settle at the
+        // lower clamp rather than collapsing toward zero.
+        let adapted = await session.adaptiveBatchTimeoutSeconds
+        XCTAssertGreaterThanOrEqual(adapted, 0.8)
+        XCTAssertLessThanOrEqual(adapted, 2.0)
+    }
+
     func testNewStandardPIDsAndTelemetryParity() throws {
-        let requiredIDs: [UInt8] = [0x15, 0x24, 0x34, 0x47, 0x4A, 0x55, 0x56]
+        let requiredIDs: [UInt8] = [0x15, 0x34, 0x47, 0x4A, 0x55, 0x56]
         for id in requiredIDs {
             XCTAssertNotNil(PIDRegistry.standardPIDs.first(where: { $0.id == id }), "Missing PID \(String(format: "%02X", id))")
         }

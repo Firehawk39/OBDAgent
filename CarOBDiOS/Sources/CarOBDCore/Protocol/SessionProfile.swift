@@ -18,7 +18,7 @@ public struct SessionProfile: Codable, Hashable, Sendable {
         id: String,
         displayName: String,
         adapter: AdapterProfile = .elm327Default,
-        vehicle: VehicleProfile = .hyundaiI20BC3,
+        vehicle: VehicleProfile = .hyundaiI20BI3,
         ecuProfiles: [ECUProfile] = [],
         polling: PollingPolicy = .default,
         freshness: FreshnessPolicy = .default,
@@ -36,9 +36,9 @@ public struct SessionProfile: Codable, Hashable, Sendable {
         self.diagnosticSequences = diagnosticSequences
     }
 
-    public static let hyundaiI20BC3 = SessionProfile(
-        id: "hyundai.i20.bc3",
-        displayName: "Hyundai i20 BC3"
+    public static let hyundaiI20BI3 = SessionProfile(
+        id: "hyundai.i20.bi3",
+        displayName: "Hyundai i20 BI3"
     )
 
     public func schedulePolicy(for id: String, command: String) -> RequestSchedulePolicy? {
@@ -132,8 +132,8 @@ public struct VehicleProfile: Codable, Hashable, Sendable {
         self.receiveFilter = receiveFilter
     }
 
-    public static let hyundaiI20BC3 = VehicleProfile(
-        make: "Hyundai", model: "i20 BC3", protocolName: "ISO 15765-4 CAN 11-bit 500 kbps"
+    public static let hyundaiI20BI3 = VehicleProfile(
+        make: "Hyundai", model: "i20 BI3", protocolName: "ISO 15765-4 CAN 11-bit 500 kbps"
     )
 }
 
@@ -216,9 +216,9 @@ public struct RequestSchedulePolicy: Codable, Hashable, Sendable {
     public static let hyundaiI20Default: [RequestSchedulePolicy] = [
         "STD_0C", "STD_0D", "STD_0B", "STD_11", "STD_04", "STD_49"
     ].map { RequestSchedulePolicy(requestID: $0, tier: .fast, intervalTicks: 1) } + [
-        "22E001", "22E003", "22E00A", "22E00D"
+        "22E001", "22E00A", "22E00D"
     ].map { RequestSchedulePolicy(command: $0, tier: .normal, intervalTicks: 3) } + [
-        "22E009", "22B002", "22E002"
+        "22E009", "22E002"
     ].map { RequestSchedulePolicy(command: $0, tier: .slow, intervalTicks: 15) }
 }
 

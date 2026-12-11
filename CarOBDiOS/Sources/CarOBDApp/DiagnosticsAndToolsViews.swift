@@ -1203,7 +1203,7 @@ struct GarageView: View {
                                 Text("2022 Hyundai i20 N Line")
                                     .font(CSTheme.textFont(size: 17, weight: .bold))
                                     .foregroundColor(.white)
-                                Text("1.0 T-GDI • BC3 / BI3 • iMT")
+                                Text("1.0 T-GDI • BI3 • iMT")
                                     .font(CSTheme.textFont(size: 13, weight: .regular))
                                     .foregroundColor(CSTheme.cyanAccent)
                             }

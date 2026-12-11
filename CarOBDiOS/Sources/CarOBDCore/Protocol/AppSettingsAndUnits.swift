@@ -62,7 +62,7 @@ public struct AppSettings: Codable, Equatable, Sendable {
     public var tier2Every: Int = 3           // poll mid-tier PIDs every Nth tick
     public var tier3Every: Int = 15          // poll slow-tier PIDs every Nth tick
     public var autoConnectLastDevice: Bool = false
-    public var selectedCatalogTitle: String = "Hyundai_i20_N_iMT_BC3"
+    public var selectedCatalogTitle: String = "Hyundai_i20_1.0_Turbo_BI3"
     public var safeReadOnlyMode: Bool = true
     public var gpsTrackingEnabled: Bool = true
     public var backgroundLoggingEnabled: Bool = true
@@ -90,7 +90,7 @@ public struct AppSettings: Codable, Equatable, Sendable {
         tier2Every = try c.decodeIfPresent(Int.self, forKey: .tier2Every) ?? 3
         tier3Every = try c.decodeIfPresent(Int.self, forKey: .tier3Every) ?? 15
         autoConnectLastDevice = try c.decodeIfPresent(Bool.self, forKey: .autoConnectLastDevice) ?? false
-        selectedCatalogTitle = try c.decodeIfPresent(String.self, forKey: .selectedCatalogTitle) ?? "Hyundai_i20_N_iMT_BC3"
+        selectedCatalogTitle = try c.decodeIfPresent(String.self, forKey: .selectedCatalogTitle) ?? "Hyundai_i20_1.0_Turbo_BI3"
         safeReadOnlyMode = try c.decodeIfPresent(Bool.self, forKey: .safeReadOnlyMode) ?? true
         gpsTrackingEnabled = try c.decodeIfPresent(Bool.self, forKey: .gpsTrackingEnabled) ?? true
         backgroundLoggingEnabled = try c.decodeIfPresent(Bool.self, forKey: .backgroundLoggingEnabled) ?? true

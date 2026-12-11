@@ -956,7 +956,7 @@ struct VehicleTabView: View {
                                 Text("2022 Hyundai i20 N Line")
                                     .font(CSTheme.textFont(size: 16, weight: .bold))
                                     .foregroundColor(CSTheme.textPrimary)
-                                Text("1.0 T-GDI • BC3 / iMT • \(Int(vm.effectiveOdometerKm)) km")
+                                Text("1.0 T-GDI • BI3 • iMT • \(Int(vm.effectiveOdometerKm)) km")
                                     .font(CSTheme.textFont(size: 12, weight: .regular))
                                     .foregroundColor(CSTheme.textSecondary)
                             }

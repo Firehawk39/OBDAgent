@@ -141,8 +141,12 @@ public actor ELM327Session {
     private var customTextUpdates: [String: String] = [:]
     private var customTextRemovals: Set<String> = []
     private var lastTesterPresentAt: Date?
+    /// Wall-clock durations of recent *successful* six-PID Mode 01 batches.
+    /// Used to derive a timeout that fits this adapter instead of hard-coding
+    /// one: a fast clone settles near 0.8s, a slow one near 2.0s.
+    private var recentMode01BatchDurations: [TimeInterval] = []
 
-    public init(transport: OBDTransport, profile: SessionProfile = .hyundaiI20BC3) {
+    public init(transport: OBDTransport, profile: SessionProfile = .hyundaiI20BI3) {
         self.transport = transport
         self.profile = profile
         self.currentHeader = profile.defaultHeader
@@ -159,6 +163,7 @@ public actor ELM327Session {
         flowControlDataConfigured = false
         currentReceiveFilter = nil
         lastTesterPresentAt = nil
+        recentMode01BatchDurations.removeAll()
         AppLogger.shared.info(.obd, "Session disconnected")
     }
 
@@ -184,6 +189,7 @@ public actor ELM327Session {
         flowControlDataConfigured = false
         currentReceiveFilter = nil
         lastTesterPresentAt = nil
+        recentMode01BatchDurations.removeAll()
         AppLogger.shared.info(.obd, "ELM initialized for \(profile.displayName): \(z)")
         return z
     }
@@ -684,7 +690,7 @@ public actor ELM327Session {
         return supported
     }
 
-    /// Probes Hyundai i20 BC3 / BI3 CAN ECUs (`7E0` ECM, `7E1` TCM/iMT, `7D1` ABS/ESC, `7C6` Cluster, `7A0` BCM/TPMS, `7D4` MDPS, `7B3` A/C).
+    /// Probes Hyundai i20 BI3 CAN ECUs (`7E0` ECM, `7E1` TCM/iMT, `7D1` ABS/ESC, `7C6` Cluster, `7A0` BCM/TPMS, `7D4` MDPS, `7B3` A/C).
     public func probeECUs() async -> [ECUProbeResult] {
         let defaults: [(String, String)] = [
             ("7E0", "ECM (Engine 1.0 T-GDI)"),
@@ -814,19 +820,39 @@ public actor ELM327Session {
         return !response.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
+    /// Timeout for a fast-lane Mode 01 batch, derived from this adapter's own
+    /// recent successful batches: ~2× the p95 latency, clamped to 0.8–2.0s.
+    /// Fewer than four samples falls back to 1.2s. This gives a slow clone
+    /// enough room for six PIDs without letting a wedged link stall the
+    /// dashboard for the profile's 3s request timeout.
+    public var adaptiveBatchTimeoutSeconds: TimeInterval {
+        guard recentMode01BatchDurations.count >= 4 else { return 1.2 }
+        let sorted = recentMode01BatchDurations.sorted()
+        let index = min(sorted.count - 1, Int(Double(sorted.count) * 0.95))
+        return min(2.0, max(0.8, sorted[index] * 2.0))
+    }
+
     /// Queries multiple Mode 01 PIDs in batches of up to 6 PIDs per CAN frame (`01 0C 0D 05 ...`),
     /// targeting `7E0` (ECM) by default so `7E9` (TCM) cannot shadow or abort engine PIDs,
     /// with automatic fallback to single-frame hinted (`01xx1`) or standard (`01xx`) queries.
+    ///
+    /// `requestTimeoutSeconds` bounds the batched request; `fallbackTimeoutSeconds`
+    /// bounds each single-PID retry. Keeping the fallback shorter means a bad
+    /// batch costs `batch + 6 × fallback` at worst instead of 7 × the batch budget.
     public func queryMode01Batch(
         _ pids: [OBDPIDDefinition],
         useBatch: Bool = true,
         singleFrameHint: Bool = true,
         header: String = "",
-        requestTimeoutSeconds: TimeInterval? = nil
+        requestTimeoutSeconds: TimeInterval? = nil,
+        fallbackTimeoutSeconds: TimeInterval? = nil
     ) async -> [UInt8: Double] {
         guard !pids.isEmpty else { return [:] }
         let targetHeader = header.isEmpty ? (profile.ecuProfiles.first?.header ?? "7E0") : header
         var out: [UInt8: Double] = [:]
+
+        let batchTimeout = requestTimeoutSeconds ?? profile.polling.requestTimeoutSeconds
+        let fallbackTimeout = fallbackTimeoutSeconds ?? min(batchTimeout, 0.8)
 
         if useBatch && pids.count > 1 {
             let chunkSize = 6
@@ -837,29 +863,26 @@ public actor ELM327Session {
                 let cmd = "01" + chunk.map { String(format: "%02X", $0.id) }.joined()
                 var bytes: [UInt8]?
                 var transportDead = false
+                var linkGone = false
+                let batchStartedAt = Date()
                 do {
                     bytes = try await queryHexBytes(cmd, expectedHeaderByte: 0x41, header: targetHeader,
-                                                    timeoutSeconds: requestTimeoutSeconds)
+                                                    timeoutSeconds: batchTimeout)
                 } catch let error as OBDTransportError {
                     switch error {
-                    case .timeout, .notConnected: transportDead = true
+                    case .timeout: transportDead = true
+                    case .notConnected: transportDead = true; linkGone = true
                     default: break
                     }
                 } catch is CancellationError {
-                    transportDead = true
+                    transportDead = true; linkGone = true
                 } catch {
                     // NO DATA / negative response / decode failure → per-PID fallback
-                }
-                if transportDead {
-                    // A transport timeout means the link is wedged, not that the
-                    // ECU rejected the batch — per-PID retries would only burn
-                    // the caller's time budget. Return what we have so far.
-                    AppLogger.shared.debug(.poll, "Mode01 batch \(cmd) aborted: transport unavailable")
-                    break
                 }
                 if let bytes, bytes.count > 2 {
                     let parsed = Self.decodeBatchMode01Response(bytes: bytes, expectedPIDs: chunk)
                     if !parsed.isEmpty {
+                        recordBatchDuration(Date().timeIntervalSince(batchStartedAt))
                         for (k, v) in parsed {
                             out[k] = v
                             traceRecorder.annotateLatest(
@@ -867,15 +890,40 @@ public actor ELM327Session {
                                 decoder: "Mode01PID[\(String(format: "%02X", k))]", value: v
                             )
                         }
+                        // Close the partial-batch gap: a truncated or reordered
+                        // response can carry RPM and speed while dropping
+                        // throttle/load. Retry only the PIDs that are missing.
+                        for pid in chunk where parsed[pid.id] == nil {
+                            if Task.isCancelled { break }
+                            if let val = await querySingleMode01(
+                                pid, singleFrameHint: singleFrameHint, header: targetHeader,
+                                requestTimeoutSeconds: fallbackTimeout
+                            ) {
+                                out[pid.id] = val
+                            }
+                        }
                         idx += chunkSize
                         continue
                     }
                 }
+                if transportDead {
+                    // Restore the pre-v1.2 behavior: a batch-level transport
+                    // failure does not prove the ECU rejected each PID, so try
+                    // the PIDs individually. This is what kept throttle (0x11)
+                    // alive when a six-PID batch timed out.
+                    AppLogger.shared.debug(.poll, "Mode01 batch \(cmd) transport unavailable; retrying per PID")
+                }
+                // A dead link cannot answer six single PIDs either: skip the
+                // fallback so the fast lane recovers in ~batchTimeout rather
+                // than batchTimeout + 6 × fallbackTimeout.
+                if linkGone { break }
                 // Fallback for clones/ECUs that reject multi-PID Mode 01
                 for pid in chunk {
                     if Task.isCancelled { break }
-                    if let val = await querySingleMode01(pid, singleFrameHint: singleFrameHint, header: targetHeader,
-                                                       requestTimeoutSeconds: requestTimeoutSeconds) {
+                    if let val = await querySingleMode01(
+                        pid, singleFrameHint: singleFrameHint, header: targetHeader,
+                        requestTimeoutSeconds: fallbackTimeout
+                    ) {
                         out[pid.id] = val
                     }
                 }
@@ -892,6 +940,14 @@ public actor ELM327Session {
             }
         }
         return out
+    }
+
+    private func recordBatchDuration(_ seconds: TimeInterval) {
+        guard seconds.isFinite, seconds > 0 else { return }
+        recentMode01BatchDurations.append(seconds)
+        if recentMode01BatchDurations.count > 12 {
+            recentMode01BatchDurations.removeFirst(recentMode01BatchDurations.count - 12)
+        }
     }
 
     private func querySingleMode01(_ pid: OBDPIDDefinition, singleFrameHint: Bool, header: String = "7E0",

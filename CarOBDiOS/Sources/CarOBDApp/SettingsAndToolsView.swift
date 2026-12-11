@@ -23,8 +23,8 @@ struct SettingsAndToolsView: View {
                     NavigationLink(destination: GarageView()) {
                         CSSettingsRow(
                             title: "Connection profile",
-                            subtitle: "Hyundai i20 N Line 1.0 T-GDI (BC3 / iMT)",
-                            systemImage: "car.side.fill",
+                            subtitle: "Hyundai i20 N Line 1.0 T-GDI (BI3 / iMT)",
+                            systemImage: "car.fill",
                             tint: CSTheme.cyanAccent
                         )
                     }
@@ -40,9 +40,9 @@ struct SettingsAndToolsView: View {
 
                     NavigationLink(destination: InterfaceSettingsPage()) {
                         CSSettingsRow(
-                            title: "Dashboard & Interface",
+                            title: "Interface",
                             subtitle: "Theme, polling rate (\(vm.settings.pollingIntervalMs) ms)",
-                            systemImage: "gauge",
+                            systemImage: "paintpalette.fill",
                             tint: CSTheme.indigoAccent
                         )
                     }
@@ -209,7 +209,7 @@ private struct UnitsSettingsPage: View {
                     VStack(alignment: .leading, spacing: 6) {
                         HStack {
                             Text("Speed Correction Factor")
-                                .foregroundColor(.white)
+                                .foregroundColor(CSTheme.textPrimary)
                             Spacer()
                             Text(String(format: "%.2fx", vm.settings.speedCorrectionFactor))
                                 .font(CSTheme.textFont(size: 13, weight: .bold))
@@ -224,6 +224,9 @@ private struct UnitsSettingsPage: View {
                             in: 0.85...1.15,
                             step: 0.01
                         )
+                        Text("OBD PID 0x0D is often 3–4 km/h below the cluster. 1.00x is raw ECU speed. If the cluster reads ~4 km/h higher at 100, set 1.04x (displayed = OBD × factor). GPS/odometer are not changed.")
+                            .font(CSTheme.textFont(size: 12, weight: .regular))
+                            .foregroundColor(CSTheme.textSecondary)
                     }
                     .padding(12)
                     .csCard()
@@ -260,9 +263,15 @@ private struct UnitsSettingsPage: View {
 private struct InterfaceSettingsPage: View {
     @EnvironmentObject var vm: OBDViewModel
 
+    private var selectedAccent: Color {
+        (AccentColorPreset(rawValue: vm.accentIndex) ?? .amberGold).color
+    }
+
     var body: some View {
         ZStack {
             CSTheme.background.ignoresSafeArea()
+            selectedAccent.opacity(vm.useLightTheme ? 0.10 : 0.16)
+                .ignoresSafeArea()
             ScrollView {
                 VStack(spacing: 12) {
                     VStack(alignment: .leading, spacing: 10) {
@@ -322,12 +331,18 @@ private struct InterfaceSettingsPage: View {
                             step: 50
                         )
                         .foregroundColor(CSTheme.textPrimary)
+                        Text("Sleep after each fast-lane cycle. Default 150 ms. Raise it if the cheap ELM clone drops PIDs; lower it only if cycles already finish under ~300 ms.")
+                            .font(CSTheme.textFont(size: 12, weight: .regular))
+                            .foregroundColor(CSTheme.textSecondary)
 
                         Toggle("Smart Sensor Polling (visible sensors only)", isOn: Binding(
                             get: { vm.settings.smartSensorPolling },
                             set: { val in vm.updateSettings { $0.smartSensorPolling = val } }
                         ))
                         .foregroundColor(CSTheme.textPrimary)
+                        Text("When on, off-screen dashboard sensors are not polled (they can go stale). Core calc inputs always stay live. Turn off to poll every supported PID.")
+                            .font(CSTheme.textFont(size: 12, weight: .regular))
+                            .foregroundColor(CSTheme.textSecondary)
                     }
                     .padding(12)
                     .csCard()
@@ -335,7 +350,7 @@ private struct InterfaceSettingsPage: View {
                 .padding(12)
             }
         }
-        .navigationTitle("Dashboard & Interface")
+        .navigationTitle("Interface")
         .navigationBarTitleDisplayMode(.inline)
     }
 }
@@ -424,7 +439,7 @@ private struct AboutAppPage: View {
                     Text("OBDAgent")
                         .font(CSTheme.textFont(size: 17, weight: .bold))
                         .foregroundColor(.white)
-                    Text("Native SwiftUI iOS 15.0+ OBD-II telemetry, diagnostics, and coding client tailored for the 2022 Hyundai i20 N Line 1.0 T-GDI iMT (BC3).")
+                    Text("Native SwiftUI iOS 15.0+ OBD-II telemetry, diagnostics, and coding client tailored for the 2022 Hyundai i20 N Line 1.0 T-GDI iMT (BI3).")
                         .font(CSTheme.textFont(size: 13, weight: .regular))
                         .foregroundColor(CSTheme.textSecondary)
                 }

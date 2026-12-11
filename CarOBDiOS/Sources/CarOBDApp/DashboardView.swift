@@ -100,7 +100,7 @@ struct DashboardView: View {
         let throttle = vm.uiLiveValues[0x11] ?? 0
         let coolantConv = vm.formattedValue(vm.uiLiveValues[0x05] ?? 0, unitCode: 15)
         let voltage = vm.uiLiveValues[0x42] ?? customVal(matching: "Battery voltage") ?? 0
-        let oilTempConv = vm.formattedValue(customVal(matching: "Engine oil temperature") ?? vm.uiLiveValues[0x5C] ?? 0, unitCode: 15)
+        let oilTempConv = vm.formattedValue(customVal(matching: "Engine oil temperature") ?? 0, unitCode: 15)
         let iatConv = vm.formattedValue(vm.uiLiveValues[0x0F] ?? 0, unitCode: 15)
         let baroRawKpa = vm.uiLiveValues[0x33] ?? 101.325
         let baroConv = vm.formattedValue(baroRawKpa, unitCode: 5)
@@ -173,8 +173,9 @@ struct DashboardView: View {
         let rpm = vm.uiLiveValues[0x0C] ?? 0
         let speedConv = vm.formattedValue(vm.uiLiveValues[0x0D] ?? 0, unitCode: 1)
         let throttle = vm.uiLiveValues[0x11] ?? 0
-        let oilTempConv = vm.formattedValue(customVal(matching: "Engine oil temperature") ?? vm.uiLiveValues[0x5C] ?? 0, unitCode: 15)
+        let oilTempConv = vm.formattedValue(customVal(matching: "Engine oil temperature") ?? 0, unitCode: 15)
         let coolantConv = vm.formattedValue(vm.uiLiveValues[0x05] ?? 0, unitCode: 15)
+        let intakeConv = vm.formattedValue(vm.uiLiveValues[0x0F] ?? 0, unitCode: 15)
         let load = vm.uiLiveValues[0x04] ?? 0
         let baroRawKpa = vm.uiLiveValues[0x33] ?? 101.325
         let boostRawKpa = (vm.uiLiveValues[0x0B] ?? 101.325) - baroRawKpa
@@ -184,7 +185,7 @@ struct DashboardView: View {
         let leftCol = VStack(spacing: 8) {
             nTrackCard(title: "Throttle", value: String(format: "%.0f", throttle), unit: "%", ratio: throttle / 100.0)
             nTrackCard(title: "Oil Temp.", value: String(format: "%.0f", oilTempConv.value), unit: oilTempConv.unit, ratio: oilTempConv.value / 150.0)
-            nTrackCard(title: "Engine Temp.", value: String(format: "%.0f", coolantConv.value), unit: coolantConv.unit, ratio: coolantConv.value / 130.0)
+            nTrackCard(title: "Coolant Temp.", value: String(format: "%.0f", coolantConv.value), unit: coolantConv.unit, ratio: coolantConv.value / 130.0)
         }
 
         let centerTop = nTrackRPMCard(
@@ -193,32 +194,12 @@ struct DashboardView: View {
             speedUnit: speedConv.unit
         )
 
-        let centerBottom = TimelineView(.periodic(from: .now, by: 0.1)) { context in
-            let elapsed = vm.currentDriveTimerElapsed(at: context.date)
-            let mins = Int(elapsed) / 60
-            let secs = elapsed.truncatingRemainder(dividingBy: 60)
-            let formatted = String(format: "%02d:%05.2f", mins, secs)
-            let title: String = {
-                if vm.driveTimerUserPaused { return "Drive timer • Paused" }
-                if !vm.isEngineRunning { return "Drive timer • Engine Off" }
-                return "Drive timer"
-            }()
-
-            nTrackCard(
-                title: title,
-                value: formatted,
-                unit: "s"
-            )
-            .contentShape(Rectangle())
-            .onTapGesture {
-                CSHaptics.tap()
-                vm.toggleDriveTimerPause()
-            }
-            .onLongPressGesture(minimumDuration: 0.5) {
-                CSHaptics.medium()
-                vm.resetDriveTimer()
-            }
-        }
+        let centerBottom = nTrackCard(
+            title: "Intake Air",
+            value: String(format: "%.0f", intakeConv.value),
+            unit: intakeConv.unit,
+            ratio: (intakeConv.value + 10.0) / 80.0
+        )
 
         let rightTop = nTrackNShowcaseCard()
 
@@ -254,7 +235,7 @@ struct DashboardView: View {
                     }
                     HStack(spacing: 8) {
                         nTrackCard(title: "Oil Temp.", value: String(format: "%.0f", oilTempConv.value), unit: oilTempConv.unit).frame(height: 92)
-                        nTrackCard(title: "Engine Temp.", value: String(format: "%.0f", coolantConv.value), unit: coolantConv.unit).frame(height: 92)
+                        nTrackCard(title: "Coolant Temp.", value: String(format: "%.0f", coolantConv.value), unit: coolantConv.unit).frame(height: 92)
                     }
                     HStack(spacing: 8) {
                         rightTop.frame(height: 96)

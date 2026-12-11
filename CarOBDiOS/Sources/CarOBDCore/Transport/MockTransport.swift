@@ -82,7 +82,7 @@ public final class MockTransport: OBDTransport {
         case (_, "0902"):
             return formatPayload("7E8", [0x49, 0x02, 0x01] + Array("1HGCM82633A004352".utf8))
         case (_, "0904"):
-            return formatPayload("7E8", [0x49, 0x04, 0x01] + Array("BC3-10TGDI-SIM01".utf8))
+            return formatPayload("7E8", [0x49, 0x04, 0x01] + Array("BI3-10TGDI-SIM01".utf8))
         case (_, "090A"):
             return formatPayload("7E8", [0x49, 0x0A, 0x01] + Array("ECM-EngineControl".utf8))
         case (_, "020C00"):
@@ -104,7 +104,7 @@ public final class MockTransport: OBDTransport {
         case ("7A0", "190209"):
             return formatPayload("7A8", [0x59, 0x02, 0xFF]) // Clean BCM
 
-        // Hyundai i20 (BC3) 1.0 T-GDI Extended PIDs
+        // Hyundai i20 (BI3) 1.0 T-GDI Extended PIDs
         case ("7E0", "22E001"): return formatPayload("7E8", Self.mock22E001Payload())
         case ("7E0", "22E002"): return formatPayload("7E8", Self.mock22E002Payload())
         case ("7E0", "22E003"): return formatPayload("7E8", Self.mock22E003Payload())
@@ -167,7 +167,7 @@ public final class MockTransport: OBDTransport {
         return lines.joined(separator: "\r") + "\r>"
     }
 
-    // Realistic Hyundai i20 BC3 1.0 T-GDI UDS payloads (prefixed with 62 xx yy echo)
+    // Realistic Hyundai i20 BI3 1.0 T-GDI UDS payloads (prefixed with 62 xx yy echo)
     private static func mock22E001Payload() -> [UInt8] {
         var b = [UInt8](repeating: 0, count: 52)
         b[0] = 0x62; b[1] = 0xE0; b[2] = 0x01
