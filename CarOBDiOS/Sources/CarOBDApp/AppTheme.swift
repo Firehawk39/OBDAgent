@@ -154,15 +154,6 @@ enum CSTheme {
     }
 }
 
-enum CSHaptics {
-    static func tap() {
-        UIImpactFeedbackGenerator(style: .light).impactOccurred()
-    }
-    static func medium() {
-        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
-    }
-}
-
 struct CSCardModifier: ViewModifier {
     var cornerRadius: CGFloat = 15
     var borderColor: Color = CSTheme.border

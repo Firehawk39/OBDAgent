@@ -41,6 +41,14 @@ struct ContentView: View {
                 VStack(spacing: 0) {
                     if !isWide || !hideLandscapeChrome {
                         veloraTopHeader(isWide: isWide, isPad: isPad)
+                            .transition(
+                                isWide
+                                    ? .asymmetric(
+                                        insertion: .move(edge: .top).combined(with: .opacity),
+                                        removal: .move(edge: .top).combined(with: .opacity)
+                                    )
+                                    : .identity
+                            )
                     }
 
                     Group {
@@ -50,7 +58,7 @@ struct ContentView: View {
                                 selectedPage: $selectedLivePage,
                                 onToggleFullscreen: {
                                     if isWide {
-                                        withAnimation(.easeInOut(duration: 0.2)) {
+                                        withAnimation(.spring(response: 0.45, dampingFraction: 0.86)) {
                                             hideLandscapeChrome.toggle()
                                         }
                                     }
@@ -201,6 +209,20 @@ struct ContentView: View {
     @ViewBuilder
     private func veloraTopHeader(isWide: Bool, isPad: Bool) -> some View {
         let btnSize: CGFloat = isPad ? 40 : 32
+
+        // Wide/landscape pill sized from Velora's landscape pill only.
+        // H-pad is trimmed by the width of the extra (5th) OBD tab so the
+        // overall pill matches Velora's wide dimensions.
+        let pillFont: CGFloat = isPad ? 16 : 14
+        let pillHPad: CGFloat = isPad ? 15 : 16
+        let pillVPad: CGFloat = 8
+        let pillPad: CGFloat = 10
+        let pillScale: CGFloat = 1.10
+
+        // Wide only: keep left/right chrome at the same ratio they had
+        // against the old wide icon pill. Portrait stays exactly as before.
+        let chromeScale: CGFloat = isWide ? (isPad ? 1.23 : 1.49) : 1.0
+
         ZStack {
             HStack(spacing: isPad ? 14 : 10) {
                 // Left: Discreet OBD status + wordmark
@@ -228,6 +250,7 @@ struct ContentView: View {
                     .cornerRadius(20)
                     .overlay(RoundedRectangle(cornerRadius: 20).stroke(CSTheme.border, lineWidth: 1))
                 }
+                .scaleEffect(isWide ? chromeScale : 1.0, anchor: .leading)
 
                 Spacer(minLength: 4)
 
@@ -237,7 +260,6 @@ struct ContentView: View {
                         Menu {
                             ForEach(0..<livePageTitles.count, id: \.self) { idx in
                                 Button {
-                                    CSHaptics.tap()
                                     withAnimation(.easeInOut(duration: 0.2)) {
                                         selectedLivePage = idx
                                     }
@@ -266,7 +288,6 @@ struct ContentView: View {
                     }
 
                     Button {
-                        CSHaptics.tap()
                         vm.setLightTheme(!vm.useLightTheme)
                     } label: {
                         Image(systemName: vm.useLightTheme ? "moon.fill" : "sun.max.fill")
@@ -278,28 +299,30 @@ struct ContentView: View {
                             .overlay(Circle().stroke(CSTheme.border, lineWidth: 1))
                     }
                 }
+                .scaleEffect(isWide ? chromeScale : 1.0, anchor: .trailing)
                 .animation(nil, value: activeTab)
             }
 
-            // Center: Dead-center fixed Icon-Only Floating Pill Tabs in Landscape (Velora style)
+            // Center: dead-center letter pill in landscape, sized to match Velora
             if isWide {
-                HStack(spacing: isPad ? 6 : 4) {
+                HStack(spacing: 0) {
                     ForEach(AppTab.allCases, id: \.self) { tab in
                         let selected = activeTab == tab
                         Button {
-                            CSHaptics.tap()
                             if tab == .live && activeTab == .live {
                                 selectedLivePage = 0
                             }
                             activeTab = tab
                         } label: {
-                            Image(systemName: tab.icon)
-                                .font(CSTheme.textFont(size: isPad ? 19 : 16, weight: selected ? .bold : .medium))
+                            Text(tab.rawValue)
+                                .font(CSTheme.textFont(size: pillFont, weight: selected ? .bold : .medium))
+                                .lineLimit(1)
+                                .fixedSize(horizontal: true, vertical: false)
                                 .foregroundColor(selected ? CSTheme.amber : CSTheme.textSecondary)
-                                .padding(.horizontal, isPad ? 18 : 14)
-                                .padding(.vertical, isPad ? 9 : 7)
+                                .padding(.horizontal, pillHPad)
+                                .padding(.vertical, pillVPad)
                                 .background(
-                                    RoundedRectangle(cornerRadius: 16)
+                                    Capsule()
                                         .fill(selected ? CSTheme.surfaceElevated : Color.clear)
                                 )
                         }
@@ -307,10 +330,11 @@ struct ContentView: View {
                         .buttonStyle(ScalePressButtonStyle())
                     }
                 }
-                .padding(isPad ? 4 : 3)
+                .padding(pillPad)
                 .background(CSTheme.surface)
-                .cornerRadius(22)
-                .overlay(RoundedRectangle(cornerRadius: 22).stroke(CSTheme.border, lineWidth: 1))
+                .clipShape(Capsule())
+                .overlay(Capsule().stroke(CSTheme.border, lineWidth: 1))
+                .scaleEffect(pillScale)
             }
         }
         .padding(.horizontal, isPad ? 20 : (isWide ? 14 : 12))
@@ -335,7 +359,6 @@ struct ContentView: View {
             ForEach(AppTab.allCases, id: \.self) { tab in
                 let selected = activeTab == tab
                 Button {
-                    CSHaptics.tap()
                     withAnimation(.spring(response: 0.32, dampingFraction: 0.82)) {
                         if tab == .live && activeTab == .live {
                             selectedLivePage = 0
@@ -403,7 +426,6 @@ struct AdapterQuickSheet: View {
                                 Spacer()
                                 if vm.isConnected {
                                     Button {
-                                        CSHaptics.medium()
                                         scanner.stopScanning()
                                         vm.disconnect()
                                         dismiss()
@@ -418,7 +440,6 @@ struct AdapterQuickSheet: View {
                                     }
                                 } else {
                                     Button {
-                                        CSHaptics.medium()
                                         scanner.stopScanning()
                                         vm.setConnectionType(.ble)
                                         dismiss()
@@ -503,7 +524,6 @@ struct AdapterQuickSheet: View {
                             } else {
                                 ForEach(scanner.devices) { dev in
                                     Button {
-                                        CSHaptics.medium()
                                         scanner.stopScanning()
                                         vm.setConnectionType(.ble)
                                         vm.selectBLEDevice(id: dev.id, name: dev.name)

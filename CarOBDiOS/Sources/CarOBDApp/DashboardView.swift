@@ -85,7 +85,6 @@ struct DashboardView: View {
                 guard abs(h) > 60, abs(h) > abs(v) * 1.6 else { return }
                 let next = selectedPage + (h < 0 ? 1 : -1)
                 guard (0...3).contains(next) else { return }
-                CSHaptics.tap()
                 withAnimation(.easeInOut(duration: 0.22)) { selectedPage = next }
             }
     }
@@ -506,7 +505,6 @@ struct DashboardView: View {
         )
         .contentShape(Rectangle())
         .onLongPressGesture(minimumDuration: 0.45) {
-            CSHaptics.medium()
             editingChartSlot = index
             showChartPicker = true
         }
