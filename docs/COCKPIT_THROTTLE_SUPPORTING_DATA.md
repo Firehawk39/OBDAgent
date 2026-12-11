@@ -446,14 +446,14 @@ So ≤3 PIDs per request works, 4+ times out — but a 3-PID batch (~2.86 s) is 
 
 ### Revised fix levers (in impact order)
 
-**Implementation status:** 1–3 below are **implemented** (uncommitted); 4 is a follow-up.
+**Implementation status:** 1–3 below are **implemented + committed + pushed**; 4 is a follow-up. **Codemagic is pending / not verified.**
 
 1. **Ship `chunkSize = 3`** — DONE.
 2. **Stop the extended `22E001` and the slow lane from starving the fast lane** — DONE via: `AdapterCommandPermit` priority (fast lane `.latency`, preempts queued `.bulk`), demanded-custom interval `1 → 3`, custom-PID polling timeout `3s+retry → 0.8s no-retry`, slow-lane batch timeouts `1.5/0.5 → 0.8/0.4`.
 3. **Cap the fast lane** — DONE (`maxFastLanePIDs = 6`).
 4. `0100` wedged the session earlier (40 s, then the phone dropped off the network) — treat a `0100` read as suspect and avoid it in the hot path.
 
-### Additional hero/secondary follow-up (implemented in source; uncommitted, unmeasured)
+### Additional hero/secondary follow-up (implemented in source; committed + pushed; unmeasured)
 
 **Recorded:** `2026-12-11 21:23 IST`
 **Author:** `OpenCode AI agent`
