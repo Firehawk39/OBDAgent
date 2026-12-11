@@ -221,13 +221,16 @@ final class OBDViewModel: ObservableObject, MCPToolDelegate {
     /// MAF PIDs are not polled because this engine does not expose them.
     /// Fast-tier PIDs are unioned in at poll time.
     private static let coreStandardPollIDs: Set<UInt8> = [0x05, 0x0F, 0x33, 0x42, 0x44]
-    /// Upper bound on fast-lane Mode 01 PIDs so a busy custom canvas can't
-    /// flood the link and starve every other update.
-    private static let maxFastLanePIDs = 18
+    /// Upper bound on fast-lane Mode 01 PIDs. Capped at one CAN frame (6) so
+    /// the fast lane is always a single batch — smart sensor polling previously
+    /// pushed every cockpit-visible PID in here (up to 10 → 2 chunks), and a
+    /// timed-out chunk then fell back to 6× per-PID retries, producing the
+    /// 5–6s cockpit update stalls.
+    private static let maxFastLanePIDs = 6
     /// Per-PID budget for the fast lane's single-PID retry after a bad batch.
     /// Short enough that a wedged link cannot lock the dashboard, long enough
     /// for one Mode 01 reply on a slow ELM327 clone.
-    private static let fastFallbackRequestTimeout: TimeInterval = 0.8
+    private static let fastFallbackRequestTimeout: TimeInterval = 0.4
 
     func reportSensorDemand(_ demand: SensorPollDemand?) {
         if sensorDemand != demand { sensorDemand = demand }
@@ -1132,7 +1135,9 @@ final class OBDViewModel: ObservableObject, MCPToolDelegate {
                     secondaryStandardToPoll,
                     useBatch: settings.batchMode01,
                     singleFrameHint: settings.singleFrameHint,
-                    header: mode01Header
+                    header: mode01Header,
+                    requestTimeoutSeconds: 1.5,
+                    fallbackTimeoutSeconds: 0.5
                 )
                 guard !Task.isCancelled, dashboardPollingGeneration == generation else { break }
                 var updatedLiveValues = liveValues

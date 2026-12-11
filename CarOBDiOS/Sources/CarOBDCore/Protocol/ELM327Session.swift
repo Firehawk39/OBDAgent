@@ -907,11 +907,18 @@ public actor ELM327Session {
                     }
                 }
                 if transportDead {
-                    // Restore the pre-v1.2 behavior: a batch-level transport
-                    // failure does not prove the ECU rejected each PID, so try
-                    // the PIDs individually. This is what kept throttle (0x11)
-                    // alive when a six-PID batch timed out.
-                    AppLogger.shared.debug(.poll, "Mode01 batch \(cmd) transport unavailable; retrying per PID")
+                    // A batch-level transport failure (timeout / not connected)
+                    // means the adapter or link is under strain, NOT that each
+                    // PID was individually rejected. Retrying 6 PIDs at
+                    // fallbackTimeout each just compounds the stall (a 1.2s
+                    // batch timeout + 6 × 0.4s fallback = 3.6s per chunk).
+                    // Skip the fallback and let the next cycle retry — the
+                    // fast lane recovers in one batchTimeout instead of
+                    // batchTimeout + n × fallbackTimeout. (Partial responses
+                    // already retry only their missing PIDs above.)
+                    AppLogger.shared.debug(.poll, "Mode01 batch \(cmd) transport timeout; skipping per-PID fallback this cycle")
+                    idx += chunkSize
+                    continue
                 }
                 // A dead link cannot answer six single PIDs either: skip the
                 // fallback so the fast lane recovers in ~batchTimeout rather

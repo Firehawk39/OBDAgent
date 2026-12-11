@@ -280,12 +280,20 @@ public final class MCPRouter: @unchecked Sendable {
 }
 
 #if canImport(Network)
-/// Lightweight Streamable HTTP MCP server hosted on the iPhone over LAN (`NWListener`).
+/// Lightweight HTTP MCP server hosted on the iPhone.
+///
+/// Uses POSIX sockets (`socket`/`bind`/`listen`/`accept`) bound to `INADDR_ANY`
+/// so the server is reachable on *every* interface — including VPN tunnel
+/// interfaces such as Tailscale's `utun`. `NWListener` on iOS does not reliably
+/// bind to Network-Extension tunnel interfaces, which made the bridge
+/// unreachable over Tailscale despite being reachable on the local Wi-Fi IP.
 public final class MCPHttpServer {
     public let port: UInt16
     public let router: MCPRouter
-    private var listener: NWListener?
-    private let queue = DispatchQueue(label: "com.carobd.mcp.http")
+    private var listenFD: Int32 = -1
+    private let acceptQueue = DispatchQueue(label: "com.carobd.mcp.accept")
+    private let connectionQueue = DispatchQueue(label: "com.carobd.mcp.conn", attributes: .concurrent)
+    private var isStopping = false
 
     public init(port: UInt16 = 8765, delegate: MCPToolDelegate? = nil) {
         self.port = port
@@ -293,96 +301,147 @@ public final class MCPHttpServer {
     }
 
     public func start() throws {
-        guard listener == nil else { return }
-        guard let nwPort = NWEndpoint.Port(rawValue: port) else {
+        guard listenFD == -1 else { return }
+        isStopping = false
+
+        let fd = socket(AF_INET, SOCK_STREAM, 0)
+        guard fd >= 0 else {
             throw OBDTransportError.invalidEndpoint
         }
-        let listener = try NWListener(using: .tcp, on: nwPort)
-        listener.newConnectionHandler = { [weak self] conn in
-            self?.handleConnection(conn)
+
+        var reuse: Int32 = 1
+        setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &reuse, socklen_t(MemoryLayout<Int32>.size))
+
+        var addr = sockaddr_in()
+        addr.sin_family = sa_family_t(AF_INET)
+        addr.sin_port = port.bigEndian
+        addr.sin_addr = in_addr(s_addr: INADDR_ANY.bigEndian)
+
+        let bindResult = withUnsafePointer(to: &addr) {
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                bind(fd, $0, socklen_t(MemoryLayout<sockaddr_in>.size))
+            }
         }
-        listener.start(queue: queue)
-        self.listener = listener
+        guard bindResult == 0 else {
+            close(fd)
+            throw OBDTransportError.invalidEndpoint
+        }
+
+        guard listen(fd, 16) == 0 else {
+            close(fd)
+            throw OBDTransportError.invalidEndpoint
+        }
+
+        listenFD = fd
+
+        // Accept loop on a dedicated serial queue. `accept` blocks until a
+        // connection arrives; `stop()` closes the socket to unblock it.
+        acceptQueue.async { [weak self] in
+            guard let self = self else { return }
+            while self.listenFD != -1 && !self.isStopping {
+                var clientAddr = sockaddr_in()
+                var clientLen = socklen_t(MemoryLayout<sockaddr_in>.size)
+                let clientFD = withUnsafeMutablePointer(to: &clientAddr) {
+                    $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                        accept(self.listenFD, $0, &clientLen)
+                    }
+                }
+                guard clientFD >= 0 else {
+                    if self.isStopping { break }
+                    continue
+                }
+                self.connectionQueue.async {
+                    self.handleConnection(clientFD)
+                }
+            }
+        }
     }
 
     public func stop() {
-        listener?.cancel()
-        listener = nil
+        isStopping = true
+        if listenFD != -1 {
+            close(listenFD)
+            listenFD = -1
+        }
     }
 
+    /// Returns the first routable IPv4 address found on any interface,
+    /// preferring the Tailscale tunnel (`utun`) then Wi-Fi (`en0`). This makes
+    /// the displayed endpoint correct over Tailscale instead of only showing
+    /// the local Wi-Fi IP.
     public static func localWiFiIPAddress() -> String? {
         var ifaddr: UnsafeMutablePointer<ifaddrs>?
         guard getifaddrs(&ifaddr) == 0, let firstAddr = ifaddr else { return nil }
         defer { freeifaddrs(ifaddr) }
 
+        var candidates: [(name: String, ip: String)] = []
         var ptr: UnsafeMutablePointer<ifaddrs>? = firstAddr
         while let current = ptr {
             let interface = current.pointee
             let addrFamily = interface.ifa_addr.pointee.sa_family
             if addrFamily == UInt8(AF_INET) {
                 let name = String(cString: interface.ifa_name)
-                if name == "en0" {
-                    var hostname = [CChar](repeating: 0, count: Int(NI_MAXHOST))
-                    getnameinfo(
-                        interface.ifa_addr,
-                        socklen_t(interface.ifa_addr.pointee.sa_len),
-                        &hostname,
-                        socklen_t(hostname.count),
-                        nil,
-                        0,
-                        NI_NUMERICHOST
-                    )
-                    return String(cString: hostname)
-                }
+                var hostname = [CChar](repeating: 0, count: Int(NI_MAXHOST))
+                getnameinfo(
+                    interface.ifa_addr,
+                    socklen_t(interface.ifa_addr.pointee.sa_len),
+                    &hostname,
+                    socklen_t(hostname.count),
+                    nil,
+                    0,
+                    NI_NUMERICHOST
+                )
+                candidates.append((name, String(cString: hostname)))
             }
             ptr = interface.ifa_next
         }
-        return nil
+
+        // Prefer Tailscale (utun), then Wi-Fi (en0), then anything non-loopback.
+        if let ts = candidates.first(where: { $0.name.hasPrefix("utun") }) { return ts.ip }
+        if let wifi = candidates.first(where: { $0.name == "en0" }) { return wifi.ip }
+        return candidates.first(where: { $0.ip != "127.0.0.1" })?.ip
     }
 
-    private func handleConnection(_ conn: NWConnection) {
-        conn.start(queue: queue)
-        receiveHTTPRequest(conn, accumulated: Data())
-    }
+    private func handleConnection(_ fd: Int32) {
+        defer { close(fd) }
 
-    private func receiveHTTPRequest(_ conn: NWConnection, accumulated: Data) {
-        conn.receive(minimumIncompleteLength: 1, maximumLength: 65536) { [weak self] data, _, isComplete, error in
-            guard let self = self else { return }
-            if error != nil {
-                conn.cancel()
-                return
+        // Read the full HTTP request (headers + Content-Length body).
+        var buffer = Data()
+        var headerEnd: Range<Data.Index>?
+        let headerSep = Data("\r\n\r\n".utf8)
+        var contentLength = 0
+        var bodyStart = 0
+
+        while true {
+            var chunk = [UInt8](repeating: 0, count: 8192)
+            let n = read(fd, &chunk, chunk.count)
+            guard n > 0 else { return }
+            buffer.append(contentsOf: chunk.prefix(n))
+
+            if headerEnd == nil, let r = buffer.range(of: headerSep) {
+                headerEnd = r
+                let headerData = buffer[..<r.lowerBound]
+                let headerStr = String(data: Data(headerData), encoding: .utf8) ?? ""
+                contentLength = parseContentLength(headerStr)
+                bodyStart = r.upperBound
             }
-            var buffer = accumulated
-            if let data = data {
-                buffer.append(data)
-            }
-
-            if let headerEnd = buffer.range(of: Data("\r\n\r\n".utf8)) {
-                let headerData = buffer[..<headerEnd.lowerBound]
-                let headerStr = String(data: headerData, encoding: .utf8) ?? ""
-                let bodyStart = headerEnd.upperBound
-                let contentLength = self.parseContentLength(headerStr)
-
-                if buffer.count - bodyStart >= contentLength {
-                    let bodyData = buffer[bodyStart..<(bodyStart + contentLength)]
+            if let headerEnd, buffer.count - bodyStart >= contentLength {
+                let bodyData = buffer[bodyStart..<(bodyStart + contentLength)]
+                let headerStr = String(data: Data(buffer[..<headerEnd.lowerBound]), encoding: .utf8) ?? ""
+                Task {
                     let isPostMCP = headerStr.hasPrefix("POST /mcp")
+                    let body: Data
                     if isPostMCP {
-                        Task {
-                            let respBody = await self.router.handleJSONRPC(Data(bodyData))
-                            self.sendHTTPResponse(conn, status: "200 OK", contentType: "application/json", body: respBody)
-                        }
+                        body = await router.handleJSONRPC(Data(bodyData))
                     } else {
-                        let ok = Data("{\"status\":\"carobd-mcp-ready\"}".utf8)
-                        self.sendHTTPResponse(conn, status: "200 OK", contentType: "application/json", body: ok)
+                        body = Data("{\"status\":\"carobd-mcp-ready\"}".utf8)
                     }
-                    return
+                    let header = "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: \(body.count)\r\nConnection: close\r\n\r\n"
+                    var response = Data(header.utf8)
+                    response.append(body)
+                    _ = response.withUnsafeBytes { write(fd, $0.baseAddress, response.count) }
                 }
-            }
-
-            if isComplete {
-                conn.cancel()
-            } else {
-                self.receiveHTTPRequest(conn, accumulated: buffer)
+                return
             }
         }
     }
@@ -396,15 +455,6 @@ public final class MCPHttpServer {
             }
         }
         return 0
-    }
-
-    private func sendHTTPResponse(_ conn: NWConnection, status: String, contentType: String, body: Data) {
-        let header = "HTTP/1.1 \(status)\r\nContent-Type: \(contentType)\r\nContent-Length: \(body.count)\r\nConnection: close\r\n\r\n"
-        var packet = Data(header.utf8)
-        packet.append(body)
-        conn.send(content: packet, completion: .contentProcessed { _ in
-            conn.cancel()
-        })
     }
 }
 #endif
