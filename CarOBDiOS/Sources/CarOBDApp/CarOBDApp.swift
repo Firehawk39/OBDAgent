@@ -321,13 +321,13 @@ final class OBDViewModel: ObservableObject, MCPToolDelegate {
         UserDefaults.standard.set(enabled, forKey: "CarOBD.MCPEnabled")
         #if canImport(Network)
         if enabled {
-            let server = mcpServer ?? MCPHttpServer(port: 8765, delegate: self)
+            let server = mcpServer ?? MCPHttpServer(port: 8766, delegate: self)
             do {
                 try server.start()
                 mcpServer = server
                 mcpEnabled = true
                 let ip = MCPHttpServer.localWiFiIPAddress() ?? "<iphone-ip>"
-                mcpEndpointText = "http://\(ip):8765/mcp"
+                mcpEndpointText = "http://\(ip):8766/mcp"
             } catch {
                 mcpEnabled = false
                 mcpEndpointText = "Error: \(error.localizedDescription)"

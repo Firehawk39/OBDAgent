@@ -2,16 +2,16 @@
 // Zero-dependency stdio MCP server bridging Antigravity to the CarOBD iOS app's local HTTP MCP server.
 const readline = require('readline');
 
-let targetUrl = process.env.CAROBD_MCP_URL || 'http://127.0.0.1:8765/mcp';
+let targetUrl = process.env.CAROBD_MCP_URL || 'http://127.0.0.1:8766/mcp';
 
 const TOOLS = [
   {
     name: 'carobd_set_target',
-    description: 'Set the LAN URL of your iPhone CarOBD app (shown under Agent MCP Bridge in the Connect tab, e.g. http://192.168.1.42:8765/mcp).',
+    description: 'Set the LAN URL of your iPhone CarOBD app (shown under Agent MCP Bridge in the Connect tab, e.g. http://192.168.1.42:8766/mcp).',
     inputSchema: {
       type: 'object',
       properties: {
-        url: { type: 'string', description: 'Full HTTP URL such as http://192.168.1.42:8765/mcp' }
+        url: { type: 'string', description: 'Full HTTP URL such as http://192.168.1.42:8766/mcp' }
       },
       required: ['url']
     }
@@ -156,7 +156,7 @@ rl.on('line', async (line) => {
         send({
           jsonrpc: '2.0',
           id,
-          result: { content: [{ type: 'text', text: 'Invalid URL. Expected http://<iphone-ip>:8765/mcp' }], isError: true }
+          result: { content: [{ type: 'text', text: 'Invalid URL. Expected http://<iphone-ip>:8766/mcp' }], isError: true }
         });
       }
       return;

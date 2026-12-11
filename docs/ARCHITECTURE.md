@@ -21,7 +21,7 @@ flowchart LR
     VM --> Session["ELM327Session"]
     VM --> Calc["CalculatedSensorEngine"]
     VM --> Trips["TripLogbookStore + GPSRouteManager"]
-    VM --> MCP["MCPHttpServer (NWListener :8765)"]
+    VM --> MCP["MCPHttpServer (POSIX sockets :8766)"]
     Session --> Guard["OBDSafetyGuard (Fail-Closed)"]
     Session --> ISOTP["ISOTPAssembler + FormulaEvaluator"]
     Session --> Transport["OBDTransport Protocol"]
@@ -61,7 +61,7 @@ Because OBD-II adapters can issue arbitrary CAN/UDS frames, `OBDSafetyGuard` enf
 - **Pre-Write Backup:** `CodingBackupStore` snapshots existing ECU coding bytes before any routine writes new values.
 
 ### C. On-Device MCP Server (`MCPHttpServer`)
-`MCPHttpServer` embeds an `NWListener`-based HTTP/JSON-RPC 2.0 server directly inside the iOS app (`POST /mcp` on port `8765`). It exposes read-only diagnostic tools (`carobd_get_status`, `carobd_get_live_pids`, `carobd_read_dtcs`, `carobd_query_obd`, `carobd_get_diagnostics`, `carobd_get_logs`, `carobd_run_health_check`, `carobd_control_monitoring`) so an AI agent on the same LAN can inspect live telemetry and fault codes while remaining strictly bounded by `OBDSafetyGuard`.
+`MCPHttpServer` embeds a POSIX-socket HTTP/JSON-RPC 2.0 server directly inside the iOS app (`POST /mcp` on port `8766`, bound to all interfaces including VPN tunnels). It exposes read-only diagnostic tools (`carobd_get_status`, `carobd_get_live_pids`, `carobd_read_dtcs`, `carobd_query_obd`, `carobd_get_diagnostics`, `carobd_get_logs`, `carobd_run_health_check`, `carobd_control_monitoring`) so an AI agent on the same LAN can inspect live telemetry and fault codes while remaining strictly bounded by `OBDSafetyGuard`.
 
 ---
 

@@ -26,7 +26,7 @@ Designed from the ground up for **iOS 15.0+ (`arm64`)** compatibility, zero thir
   - **Drag-and-Drop 8pt-Snap Dashboard Canvas** with 6 themes, HUD mirror mode, live poll-cycle latency (`ms`), CSV/GPX 1.1 export, and JSON layout/CSV log import.
   - **Point A-to-B GPS Trip Logbook** (`TripLogbookStore` + `GPSRouteManager`) using `CoreLocation` and `MapKit` (`MKPolyline`, geocoded start/end pins, idle vs. driving time, harsh braking/acceleration events).
 - **Embedded On-Device MCP Server & Stdio Bridge:**
-  - `MCPHttpServer` runs an `NWListener` HTTP/JSON-RPC 2.0 endpoint (`POST /mcp` on port `8765`) exposing live PIDs, DTCs, health checks, logs, and read-only OBD queries.
+  - `MCPHttpServer` runs a POSIX-socket HTTP/JSON-RPC 2.0 endpoint (`POST /mcp` on port `8766`, bound to all interfaces incl. Tailscale) exposing live PIDs, DTCs, health checks, logs, and read-only OBD queries.
   - Zero-dependency Node.js stdio bridge (`tools/carobd-mcp/server.js`) connects desktop AI clients directly to the iPhone over LAN.
 
 ---
@@ -81,7 +81,7 @@ Sample JSON fixtures are bundled in `CarOBDiOS/Sources/CarOBDCore/Resources/` so
 ### Live MCP Bridge Usage
 ```bash
 # Point the Node.js stdio bridge at your iPhone's LAN IP (shown in the app's Connect tab)
-CAROBD_MCP_URL=http://192.168.1.42:8765/mcp node tools/carobd-mcp/server.js
+CAROBD_MCP_URL=http://192.168.1.42:8766/mcp node tools/carobd-mcp/server.js
 ```
 
 ---

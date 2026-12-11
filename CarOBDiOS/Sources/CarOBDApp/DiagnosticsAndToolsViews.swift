@@ -1390,7 +1390,7 @@ struct MCPBridgeView: View {
                     Text("HOW TO USE")
                         .font(CSTheme.textFont(size: 11, weight: .bold))
                         .foregroundColor(CSTheme.textSecondary)
-                    Text("Connect your iPhone and Mac/PC to the same Wi-Fi, enable the server above, and point the stdio bridge to the displayed http://<ip>:8765/mcp URL.")
+                    Text("Connect your iPhone and Mac/PC to the same Wi-Fi, enable the server above, and point the stdio bridge to the displayed http://<ip>:8766/mcp URL.")
                         .font(CSTheme.textFont(size: 13, weight: .regular))
                         .foregroundColor(CSTheme.textSecondary)
                 }

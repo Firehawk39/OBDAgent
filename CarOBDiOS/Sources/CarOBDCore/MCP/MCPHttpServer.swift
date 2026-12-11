@@ -295,7 +295,9 @@ public final class MCPHttpServer {
     private let connectionQueue = DispatchQueue(label: "com.carobd.mcp.conn", attributes: .concurrent)
     private var isStopping = false
 
-    public init(port: UInt16 = 8765, delegate: MCPToolDelegate? = nil) {
+    /// Default 8766 (not 8765): other apps on the device can squat 8765, and on
+    /// iOS our listener then never receives the port — so we use a distinct one.
+    public init(port: UInt16 = 8766, delegate: MCPToolDelegate? = nil) {
         self.port = port
         self.router = MCPRouter(delegate: delegate)
     }
