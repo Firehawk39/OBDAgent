@@ -2014,6 +2014,7 @@ final class OBDViewModel: ObservableObject, MCPToolDelegate {
         return [
             "saved": true,
             "persistence_key": "CarOBD.AppSettings.v1",
+            "app_polling_active": isDashboardPolling || pollingTask != nil || customPollingTask != nil || slowPollingTask != nil,
             "app_settings": mcpAppSchedulerSettingsDictionary(settings),
             "tuning": mcpSchedulerTuningDictionary(scheduler),
             "metrics": metrics,
@@ -2343,6 +2344,11 @@ final class OBDViewModel: ObservableObject, MCPToolDelegate {
                 dashboardPollingTask = nil
                 slowPollingTask?.cancel()
                 slowPollingTask = nil
+                pollingTask?.cancel()
+                pollingTask = nil
+                customPollingTask?.cancel()
+                customPollingTask = nil
+                isPollingCustom = false
                 isDashboardPolling = false
                 return ["ok": false, "is_polling": false, "error": "Adapter is not connected"]
             }
@@ -2354,10 +2360,21 @@ final class OBDViewModel: ObservableObject, MCPToolDelegate {
             dashboardPollingTask = nil
             slowPollingTask?.cancel()
             slowPollingTask = nil
-            let wasPolling = isDashboardPolling
+            let legacyPolling = pollingTask != nil || customPollingTask != nil
+            pollingTask?.cancel()
+            pollingTask = nil
+            customPollingTask?.cancel()
+            customPollingTask = nil
+            isPollingCustom = false
+            let wasPolling = isDashboardPolling || legacyPolling
             isDashboardPolling = false
-            if wasPolling { logEvent("Dashboard polling stopped") }
-            return ["ok": true, "is_polling": isDashboardPolling]
+            if wasPolling { logEvent("All polling stopped") }
+            return [
+                "ok": true,
+                "is_polling": isDashboardPolling,
+                "is_polling_custom": isPollingCustom,
+                "app_polling_active": false
+            ]
         case "start_recording":
             if !isRecordingCSV { startCSVRecording() }
             return ["ok": true, "is_recording_csv": isRecordingCSV]

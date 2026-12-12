@@ -159,7 +159,7 @@ public actor ELM327Session {
     private var customTextUpdates: [String: String] = [:]
     private var customTextRemovals: Set<String> = []
     private var lastTesterPresentAt: Date?
-    /// Wall-clock durations of recent *successful* six-PID Mode 01 batches.
+    /// Wall-clock durations of recent *successful* 3-PID Mode 01 batches.
     /// Used to derive a timeout that fits this adapter instead of hard-coding
     /// one: a fast clone settles near 0.8s, a slow one near 2.0s.
     private var recentMode01BatchDurations: [TimeInterval] = []

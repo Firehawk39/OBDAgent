@@ -142,7 +142,7 @@ private struct ConnectionSettingsPage: View {
                         }
                         .pickerStyle(.menu)
 
-                        Toggle("Multi-PID CAN Batching (6-in-1)", isOn: Binding(
+                        Toggle("Multi-PID CAN Batching (3-in-1)", isOn: Binding(
                             get: { vm.settings.batchMode01 },
                             set: { val in vm.updateSettings { $0.batchMode01 = val } }
                         ))
