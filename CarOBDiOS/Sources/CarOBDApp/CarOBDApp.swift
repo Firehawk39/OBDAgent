@@ -1959,7 +1959,7 @@ final class OBDViewModel: ObservableObject, MCPToolDelegate {
         ]
     }
 
-    private func mcpInt(_ values: [String: Any], _ key: String) -> Int? {
+    nonisolated private func mcpInt(_ values: [String: Any], _ key: String) -> Int? {
         guard let raw = values[key], !(raw is Bool) else { return nil }
         if let value = raw as? Int { return value }
         if let value = raw as? NSNumber { return value.intValue }
@@ -1968,7 +1968,7 @@ final class OBDViewModel: ObservableObject, MCPToolDelegate {
         return nil
     }
 
-    private func mcpDouble(_ values: [String: Any], _ key: String) -> Double? {
+    nonisolated private func mcpDouble(_ values: [String: Any], _ key: String) -> Double? {
         guard let raw = values[key], !(raw is Bool) else { return nil }
         if let value = raw as? Double { return value }
         if let value = raw as? NSNumber { return value.doubleValue }
@@ -1977,7 +1977,7 @@ final class OBDViewModel: ObservableObject, MCPToolDelegate {
         return nil
     }
 
-    private func mcpBool(_ values: [String: Any], _ key: String) -> Bool? {
+    nonisolated private func mcpBool(_ values: [String: Any], _ key: String) -> Bool? {
         guard let raw = values[key] else { return nil }
         if let value = raw as? Bool { return value }
         if let value = raw as? String {
@@ -1990,7 +1990,7 @@ final class OBDViewModel: ObservableObject, MCPToolDelegate {
         return nil
     }
 
-    private func mcpClampedInt(_ value: Int, lower: Int, upper: Int) -> Int {
+    nonisolated private func mcpClampedInt(_ value: Int, lower: Int, upper: Int) -> Int {
         min(upper, max(lower, value))
     }
 
