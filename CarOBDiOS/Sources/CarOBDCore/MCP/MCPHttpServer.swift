@@ -340,10 +340,9 @@ public final class MCPRouter: @unchecked Sendable {
 /// Lightweight HTTP MCP server hosted on the iPhone.
 ///
 /// Uses POSIX sockets (`socket`/`bind`/`listen`/`accept`) bound to `INADDR_ANY`
-/// so the server is reachable on *every* interface — including VPN tunnel
-/// interfaces such as Tailscale's `utun`. `NWListener` on iOS does not reliably
-/// bind to Network-Extension tunnel interfaces, which made the bridge
-/// unreachable over Tailscale despite being reachable on the local Wi-Fi IP.
+/// so the server is reachable on every available interface. Connection creation,
+/// request/response handling, and socket shutdown remain strictly scoped to this
+/// listener.
 public final class MCPHttpServer {
     public let port: UInt16
     public let router: MCPRouter
@@ -410,7 +409,7 @@ public final class MCPHttpServer {
                     continue
                 }
                 self.connectionQueue.async {
-                    self.handleConnection(clientFD)
+                    Task { await self.handleConnection(clientFD) }
                 }
             }
         }
@@ -425,9 +424,9 @@ public final class MCPHttpServer {
     }
 
     /// Returns the first routable IPv4 address found on any interface,
-    /// preferring the Tailscale tunnel (`utun`) then Wi-Fi (`en0`). This makes
-    /// the displayed endpoint correct over Tailscale instead of only showing
-    /// the local Wi-Fi IP.
+    /// preferring Wi-Fi (`en0`), then anything non-loopback. This makes the
+    /// displayed endpoint usable on the local network instead of showing only
+    /// `127.0.0.1`.
     public static func localWiFiIPAddress() -> String? {
         var ifaddr: UnsafeMutablePointer<ifaddrs>?
         guard getifaddrs(&ifaddr) == 0, let firstAddr = ifaddr else { return nil }
@@ -455,13 +454,12 @@ public final class MCPHttpServer {
             ptr = interface.ifa_next
         }
 
-        // Prefer Tailscale (utun), then Wi-Fi (en0), then anything non-loopback.
-        if let ts = candidates.first(where: { $0.name.hasPrefix("utun") }) { return ts.ip }
+        // Prefer Wi-Fi (en0), then anything non-loopback.
         if let wifi = candidates.first(where: { $0.name == "en0" }) { return wifi.ip }
         return candidates.first(where: { $0.ip != "127.0.0.1" })?.ip
     }
 
-    private func handleConnection(_ fd: Int32) {
+    private func handleConnection(_ fd: Int32) async {
         defer { close(fd) }
 
         // Read the full HTTP request (headers + Content-Length body).
@@ -487,18 +485,19 @@ public final class MCPHttpServer {
             if let headerEnd, buffer.count - bodyStart >= contentLength {
                 let bodyData = buffer[bodyStart..<(bodyStart + contentLength)]
                 let headerStr = String(data: Data(buffer[..<headerEnd.lowerBound]), encoding: .utf8) ?? ""
-                Task {
-                    let isPostMCP = headerStr.hasPrefix("POST /mcp")
-                    let body: Data
-                    if isPostMCP {
-                        body = await router.handleJSONRPC(Data(bodyData))
-                    } else {
-                        body = Data("{\"status\":\"carobd-mcp-ready\"}".utf8)
-                    }
-                    let header = "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: \(body.count)\r\nConnection: close\r\n\r\n"
-                    var response = Data(header.utf8)
-                    response.append(body)
-                    _ = response.withUnsafeBytes { write(fd, $0.baseAddress, response.count) }
+                let isPostMCP = headerStr.hasPrefix("POST /mcp")
+                let body: Data
+                if isPostMCP {
+                    body = await router.handleJSONRPC(Data(bodyData))
+                } else {
+                    body = Data("{\"status\":\"carobd-mcp-ready\"}".utf8)
+                }
+                let header = "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: \(body.count)\r\nConnection: close\r\n\r\n"
+                var response = Data(header.utf8)
+                response.append(body)
+                _ = response.withUnsafeBytes { rawBuffer in
+                    guard let baseAddress = rawBuffer.baseAddress, rawBuffer.count > 0 else { return 0 }
+                    return write(fd, baseAddress, rawBuffer.count)
                 }
                 return
             }
