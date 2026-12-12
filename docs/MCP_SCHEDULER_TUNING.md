@@ -43,7 +43,7 @@ For an **app-generated scheduler measurement**, start only OBDAgent’s schedule
 
 `smartSensorPolling` affects which slow-lane PIDs are submitted. When testing raw or full-app timing, explicitly choose `smartSensorPolling=true` or `false`; do not leave it accidental. On the visible cockpit page, already-demanded sensors can affect scheduling. CSV recording disables smart-polling filtering in the current app, which can change adapter load.
 
-CSV recording also records the latest values; it is not a reliable per-PID raw acquisition trace. Do not infer acquisition cadence from CSV row counts alone. Use per-PID `updatedAt`, session trace timestamps, and scheduler metrics.
+CSV recording also records the latest values; it is not a reliable per-PID raw acquisition trace. Do not infer acquisition cadence from CSV row counts alone. `SensorValue.updatedAt` exists internally, but `carobd_get_live_pids` currently returns freshness, not per-PID `updatedAt`; use session trace timestamps + scheduler metrics, or add explicit per-PID timestamp output.
 
 ## Build and connect
 
