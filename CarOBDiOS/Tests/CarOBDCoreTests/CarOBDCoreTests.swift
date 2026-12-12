@@ -38,6 +38,16 @@ final class CarOBDCoreTests: XCTestCase {
         }
     }
 
+    func testOptionalThrottlePIDsRegisteredButDisplayedThrottleUsesAcceleratorPedal() {
+        let optionalThrottlePIDs: [UInt8] = [0x11, 0x45, 0x47, 0x4C]
+        for id in optionalThrottlePIDs {
+            XCTAssertNotNil(PIDRegistry.standardPIDs.first { $0.id == id },
+                            "PID \(String(format: "%02X", id)) registered for optional full reading")
+        }
+        XCTAssertNotNil(PIDRegistry.standardPIDs.first { $0.id == 0x49 },
+                        "Accelerator Pedal Pos D (0x49) replaces displayed Throttle")
+    }
+
     func testMCPRouterToolsAndSafetyGuard() async throws {
         final class FakeDelegate: MCPToolDelegate {
             func mcpSnapshot() async -> MCPSnapshot {
@@ -325,7 +335,7 @@ final class CarOBDCoreTests: XCTestCase {
         try await session.initialize()
         await session.applySpeedProfile(.turbo)
 
-        let targets = PIDRegistry.standardPIDs.filter { [0x0C, 0x0D, 0x05, 0x11, 0x0B, 0x42].contains($0.id) }
+        let targets = PIDRegistry.standardPIDs.filter { [0x0C, 0x0D, 0x05, 0x49, 0x0B, 0x42].contains($0.id) }
         let batch = await session.queryMode01Batch(targets, useBatch: true, singleFrameHint: true)
         XCTAssertEqual(batch[0x0C] ?? 0, 1726.0, accuracy: 0.5)
         XCTAssertEqual(batch[0x0D] ?? 0, 60.0, accuracy: 0.5)
@@ -343,7 +353,7 @@ final class CarOBDCoreTests: XCTestCase {
         let initial = await session.adaptiveBatchTimeoutSeconds
         XCTAssertEqual(initial, 0.8, accuracy: 0.001)
 
-        let targets = PIDRegistry.standardPIDs.filter { [0x0C, 0x0D, 0x05, 0x11, 0x0B, 0x42].contains($0.id) }
+        let targets = PIDRegistry.standardPIDs.filter { [0x0C, 0x0D, 0x05, 0x49, 0x0B, 0x42].contains($0.id) }
         for _ in 0..<5 {
             _ = await session.queryMode01Batch(targets, useBatch: true, singleFrameHint: true,
                                                requestTimeoutSeconds: 1.2,
@@ -358,7 +368,7 @@ final class CarOBDCoreTests: XCTestCase {
     }
 
     func testNewStandardPIDsAndTelemetryParity() throws {
-        let requiredIDs: [UInt8] = [0x15, 0x34, 0x47, 0x4A, 0x55, 0x56]
+        let requiredIDs: [UInt8] = [0x15, 0x34, 0x49, 0x4A, 0x55, 0x56]
         for id in requiredIDs {
             XCTAssertNotNil(PIDRegistry.standardPIDs.first(where: { $0.id == id }), "Missing PID \(String(format: "%02X", id))")
         }
@@ -370,12 +380,12 @@ final class CarOBDCoreTests: XCTestCase {
         let defaults = UserDefaults(suiteName: suiteName)!
         let engine = CalculatedSensorEngine(defaults: defaults)
         let t0 = Date()
-        let snap1 = engine.update(standardValues: [0x0C: 2000, 0x0D: 60, 0x0B: 120, 0x33: 100, 0x0F: 25, 0x11: 25], at: t0)
+        let snap1 = engine.update(standardValues: [0x0C: 2000, 0x0D: 60, 0x0B: 120, 0x33: 100, 0x0F: 25, 0x49: 25], at: t0)
         XCTAssertEqual(snap1.valuesByPIDId[237] ?? 0, (120.0 - 100.0) * 0.1450377377, accuracy: 0.05)
         XCTAssertEqual(snap1.valuesByName["Engine RPM x1000 (rpm)"] ?? 0, 2.0, accuracy: 0.001)
         XCTAssertGreaterThan(snap1.valuesByName["Calculated instant fuel rate (L/h)"] ?? 0, 0.5)
 
-        let snap2 = engine.update(standardValues: [0x0C: 2500, 0x0D: 70, 0x0B: 130, 0x33: 100, 0x0F: 25, 0x11: 30], at: t0.addingTimeInterval(2.0))
+        let snap2 = engine.update(standardValues: [0x0C: 2500, 0x0D: 70, 0x0B: 130, 0x33: 100, 0x0F: 25, 0x49: 30], at: t0.addingTimeInterval(2.0))
         XCTAssertGreaterThan(snap2.valuesByName["Distance travelled (km)"] ?? 0, 0.01)
         defaults.removePersistentDomain(forName: suiteName)
 

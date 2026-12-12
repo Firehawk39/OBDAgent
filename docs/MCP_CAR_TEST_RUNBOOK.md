@@ -6,6 +6,8 @@
 **Document status:** execution plan only; no live testing has run
 **Default mode:** test the **already implemented runtime knobs**; no source changes or rebuilds during the car test
 
+*Document updated 2026-12-12 by **OpenCode AI agent**; P0/P1/hero fast-lane work is attributed to **Trae**.*
+
 ## Activation rule
 
 When the user says **`I am in my car`**, execute this runbook **only after confirming preflight**. If a required condition is missing, run only safe preflight checks, stop, and say exactly what is missing.
@@ -179,7 +181,7 @@ Required reads, if supported:
 ```text
 010C      RPM
 010D      speed
-0111      throttle
+0111     →  checked historically; **`0x11` is log-only (full-recording scope) in the current registry; displayed `Throttle` uses `0x49`.**
 010C0D11  RPM + speed + throttle
 ```
 
@@ -310,9 +312,9 @@ Do **not** lower `maxFastLanePIDs`, raise `chunkSize`, or remove hero PIDs.
 ```text
 STD_0C RPM
 STD_0D speed
-STD_11 throttle
+STD_49 // displayed `Throttle`; source accelerator pedal `0x49`, former `STD_11` log-only
 ```
-At parked idle, check `STD_0D=0` isn’t misread as loss; `STD_0C` + `STD_11` can still be checked. `speed=0` means no actual speed responsiveness. Check `freshness`, snapshot status, rendering update, `fast_cycle_p50`, `fast_cycle_p95`, `priority_update_interval_ms`, `readout_publish_dropped`, error counts in logs.
+At parked idle, check `STD_0D=0` isn’t misread as loss; `STD_0C` + `STD_49` can still be checked. `speed=0` means no actual speed responsiveness. Check `freshness`, snapshot status, rendering update, `fast_cycle_p50`, `fast_cycle_p95`, `priority_update_interval_ms`, `readout_publish_dropped`, error counts in logs.
 
 #### All displayed
 

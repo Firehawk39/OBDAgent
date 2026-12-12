@@ -89,8 +89,8 @@ final class OBDViewModel: ObservableObject, MCPToolDelegate {
     /// Throttled UI snapshots (≤10 Hz). Views read these so the dashboard is
     /// not invalidated on every poll. Numeric text updates from here and is
     /// never animated.
-    @Published private(set) var uiLiveValues: [UInt8: Double] = [:]
-    @Published private(set) var uiCustomValues: [String: Double] = [:]
+    private(set) var uiLiveValues: [UInt8: Double] = [:]
+    private(set) var uiCustomValues: [String: Double] = [:]
     private var readoutGate = ReadoutGate(minInterval: 0.1)
     /// Readout diagnostics (not published — read through MCP on demand).
     private var lastUiPublishAt: Date?
@@ -118,6 +118,11 @@ final class OBDViewModel: ObservableObject, MCPToolDelegate {
     @Published var lastServiceResult: String = ""
     @Published var isPollingCustom = false
     @Published var isExecutingService = false
+
+    /// Decoupled store for high-frequency live telemetry (UI readouts).
+    /// Views observe this instead of `OBDViewModel` to prevent root-level
+    /// invalidations on every OBD poll cycle.
+    public let liveStore = LiveReadoutStore()
 
     @Published var settings: AppSettings = AppSettingsStore.load()
     @Published var codingBackups: [CodingBackupRecord] = CodingBackupStore.load()
@@ -150,13 +155,13 @@ final class OBDViewModel: ObservableObject, MCPToolDelegate {
     var oilTempHistory: [Double] = []
     var throttleHistory: [Double] = []
     var sensorHistories: [String: [Double]] = [:]
-    @Published private(set) var uiRpmHistory: [Double] = []
-    @Published private(set) var uiSpeedHistory: [Double] = []
-    @Published private(set) var uiBoostHistory: [Double] = []
-    @Published private(set) var uiCoolantHistory: [Double] = []
-    @Published private(set) var uiOilTempHistory: [Double] = []
-    @Published private(set) var uiThrottleHistory: [Double] = []
-    @Published private(set) var uiSensorHistories: [String: [Double]] = [:]
+    private(set) var uiRpmHistory: [Double] = []
+    private(set) var uiSpeedHistory: [Double] = []
+    private(set) var uiBoostHistory: [Double] = []
+    private(set) var uiCoolantHistory: [Double] = []
+    private(set) var uiOilTempHistory: [Double] = []
+    private(set) var uiThrottleHistory: [Double] = []
+    private(set) var uiSensorHistories: [String: [Double]] = [:]
     var calculatedSnapshot = CalculatedSensorSnapshot()
     @Published var importedLogs: [ImportedTelemetryLog] = []
     var activeTrip = ActiveTripTracker()
@@ -221,6 +226,10 @@ final class OBDViewModel: ObservableObject, MCPToolDelegate {
     /// MAF PIDs are not polled because this engine does not expose them.
     /// Fast-tier PIDs are unioned in at poll time.
     private static let coreStandardPollIDs: Set<UInt8> = [0x05, 0x0F, 0x33, 0x42, 0x44]
+    /// Additional actual throttle-position PIDs. Registered for complete
+    /// reading, but excluded unless `recordAllSensors` requests full scope.
+    /// Displayed `Throttle` + hero source remain accelerator pedal `0x49`.
+    private static let optionalThrottlePIDIDs: Set<UInt8> = [0x11, 0x45, 0x47, 0x4C]
     /// Upper bound on fast-lane Mode 01 PIDs (hero + secondary together).
     /// Capped so the fast lane never grows past two ≤3-PID frames — smart
     /// sensor polling previously pushed every cockpit-visible PID in here (up
@@ -229,7 +238,7 @@ final class OBDViewModel: ObservableObject, MCPToolDelegate {
     private static let maxFastLanePIDs = 6
     /// Hero PIDs — the values a driver watches for instant feedback. Polled as
     /// one ≤3-PID frame *every* fast cycle. Order = poll order.
-    private static let heroFastPIDIDs: [UInt8] = [0x0C, 0x0D, 0x11] // RPM, speed, throttle
+    private static let heroFastPIDIDs: [UInt8] = [0x0C, 0x0D, 0x49] // RPM, speed, accelerator pedal shown as Throttle
     /// Non-hero fast-lane PIDs (the remaining fast tier plus any demanded
     /// sensor) share every Nth cycle, so a large demanded set cannot starve
     /// hero speed/RPM/throttle. Runtime N is `SchedulerTuning.heroSecondaryEveryCycles`.
@@ -802,16 +811,18 @@ final class OBDViewModel: ObservableObject, MCPToolDelegate {
                 // Profile fast tier (RPM, speed, MAP, throttle, load, 0x49)
                 // plus any standard PID the visible UI demanded — priority
                 // preemption bumps chart/gauge sensors into the fast lane.
-                let allStd = supportedStandardPIDs.isEmpty
+                let fullSensorScope = !settings.smartSensorPolling || (isRecordingCSV && settings.recordAllSensors)
+                let supportedStd = supportedStandardPIDs.isEmpty
                     ? PIDRegistry.standardPIDs
                     : PIDRegistry.standardPIDs.filter { supportedStandardPIDs.contains($0.id) }
+                let allStd = supportedStd.filter { fullSensorScope || !Self.optionalThrottlePIDIDs.contains($0.id) }
                 let mode01Header = session.profile.ecuProfiles.first(where: {
                     $0.supportedRequests.contains("0100")
                 })?.header ?? "7E0"
-                // Smart sensor polling: nil demand (first launch, CSV
-                // recording, or smart polling disabled) means fast tier only;
-                // the slow lane covers everything else on its tier schedule.
-                let pollDemand = (settings.smartSensorPolling && !isRecordingCSV) ? sensorDemand : nil
+                // Smart sensor polling: nil demand reads full scope; recorded
+                // `recordAllSensors` + `smartSensorPolling` also reads optional
+                // supported throttle-position PIDs without changing `Throttle`.
+                let pollDemand = (settings.smartSensorPolling && !fullSensorScope) ? sensorDemand : nil
                 var fastStandardToPoll = Array(allStd.filter { pid in
                     let requestID = String(format: "STD_%02X", pid.id)
                     return session.profile.schedulePolicy(for: requestID, command: pid.command)?.tier == .fast
@@ -891,7 +902,7 @@ final class OBDViewModel: ObservableObject, MCPToolDelegate {
                 let commitTime = Date()
                 let now = commitTime
                 for (pid, value) in fastStdVals {
-                    let key = "STD_\(String(format: "%02X", pid))"
+                    let key = PIDRegistry.lookupKeys[pid] ?? "STD_\(String(format: "%02X", pid))"
                     snapshotValues[key] = SensorValue(
                         value: value, updatedAt: commitTime,
                         lifetimeSeconds: session.profile.schedulePolicy(
@@ -944,7 +955,7 @@ final class OBDViewModel: ObservableObject, MCPToolDelegate {
                     appendHistory(&speedHistory, value: speed * settings.speedCorrectionFactor)
                 }
                 if let ect = fastStdVals[0x05] { appendHistory(&coolantHistory, value: ect) }
-                if let tps = fastStdVals[0x11] { appendHistory(&throttleHistory, value: tps) }
+                if let tps = fastStdVals[0x49] { appendHistory(&throttleHistory, value: tps) }
                 if let boostPsi = calcSnap.valuesByName["Calculated boost (psi)"] {
                     appendHistory(&boostHistory, value: boostPsi)
                     appendSensorHistory(key: "CALC_BOOST", value: boostPsi)
@@ -968,7 +979,7 @@ final class OBDViewModel: ObservableObject, MCPToolDelegate {
                         latitude: gpsEnabled ? gpsManager.latestCoordinate?.latitude : nil,
                         longitude: gpsEnabled ? gpsManager.latestCoordinate?.longitude : nil,
                         altitudeMeters: gpsEnabled ? gpsManager.latestAltitudeMeters : nil,
-                        throttlePct: liveValues[0x11],
+                        throttlePct: liveValues[0x49],
                         at: now
                     )
                 }
@@ -1121,9 +1132,11 @@ final class OBDViewModel: ObservableObject, MCPToolDelegate {
                 let isTier3 = (tick % t3 == 0)
 
                 // ── Secondary standard OBD-II PIDs ────────────────────────────
-                let allStd = supportedStandardPIDs.isEmpty
+                let fullSensorScope = !settings.smartSensorPolling || (isRecordingCSV && settings.recordAllSensors)
+                let supportedStd = supportedStandardPIDs.isEmpty
                     ? PIDRegistry.standardPIDs
                     : PIDRegistry.standardPIDs.filter { supportedStandardPIDs.contains($0.id) }
+                let allStd = supportedStd.filter { fullSensorScope || !Self.optionalThrottlePIDIDs.contains($0.id) }
                 let mode01Header = session.profile.ecuProfiles.first(where: {
                     $0.supportedRequests.contains("0100")
                 })?.header ?? "7E0"
@@ -1147,18 +1160,16 @@ final class OBDViewModel: ObservableObject, MCPToolDelegate {
                 // The fast lane already covers the profile fast tier plus any
                 // UI-demanded standard PIDs — exclude all of it here.
                 var fastLaneRequestIDs = Set(standardRequests.filter { $0.tier == .fast }.map(\.id))
-                // Smart sensor polling: when the visible UI reports which
-                // sensors are on screen, skip secondary standard PIDs and
-                // custom groups nobody is displaying. nil demand (first
-                // launch, CSV recording, or smart polling disabled) polls all.
-                let pollDemand = (settings.smartSensorPolling && !isRecordingCSV) ? sensorDemand : nil
+                // Smart sensor polling reads visible + core sensors unless
+                // `recordAllSensors` requests complete reading + recording.
+                let pollDemand = (settings.smartSensorPolling && !fullSensorScope) ? sensorDemand : nil
                 if let demand = pollDemand {
                     for pid in allStd where demand.standardIDs.contains(pid.id) {
                         fastLaneRequestIDs.insert(String(format: "STD_%02X", pid.id))
                     }
                 }
                 // Calculated-sensor/trip inputs stay polled regardless of which
-                // page is visible; everything else follows the reported demand.
+                // page is visible; everything else follows reported demand or full scope.
                 let stdPollAllowed = { (id: UInt8) -> Bool in
                     guard let demand = pollDemand else { return true }
                     return Self.coreStandardPollIDs.contains(id) || demand.standardIDs.contains(id)
@@ -1214,7 +1225,7 @@ final class OBDViewModel: ObservableObject, MCPToolDelegate {
                         snapshotStatuses.removeValue(forKey: key)
                         switch pid {
                         case 0x05: appendHistory(&coolantHistory, value: value)
-                        case 0x11: appendHistory(&throttleHistory, value: value)
+                        case 0x49: appendHistory(&throttleHistory, value: value)
                         default: break
                         }
                         appendSensorHistory(key: key, value: value)
@@ -1450,6 +1461,16 @@ final class OBDViewModel: ObservableObject, MCPToolDelegate {
         if uiOilTempHistory != oilTempHistory { uiOilTempHistory = oilTempHistory }
         if uiThrottleHistory != throttleHistory { uiThrottleHistory = throttleHistory }
         if uiSensorHistories != sensorHistories { uiSensorHistories = sensorHistories }
+
+        liveStore.update(
+            values: uiLiveValues,
+            customValues: uiCustomValues,
+            customTextValues: customTextValues,
+            calculated: calculatedSnapshot,
+            histories: uiSensorHistories, // Snapshotting standard histories into the dictionary too
+            statuses: snapshotStatuses,
+            generation: dashboardPollingGeneration
+        )
     }
 
     var recordedRouteCoordinates: [CLLocationCoordinate2D] {
@@ -1953,6 +1974,7 @@ final class OBDViewModel: ObservableObject, MCPToolDelegate {
             "tier3Every": settings.tier3Every,
             "fastSlowTiering": settings.fastSlowTiering,
             "smartSensorPolling": settings.smartSensorPolling,
+            "recordAllSensors": settings.recordAllSensors,
             "batchMode01": settings.batchMode01,
             "singleFrameHint": settings.singleFrameHint,
             "elmSpeedProfile": settings.elmSpeedProfile.rawValue
@@ -1960,19 +1982,24 @@ final class OBDViewModel: ObservableObject, MCPToolDelegate {
     }
 
     nonisolated private func mcpInt(_ values: [String: Any], _ key: String) -> Int? {
-        guard let raw = values[key], !(raw is Bool) else { return nil }
-        if let value = raw as? Int { return value }
-        if let value = raw as? NSNumber { return value.intValue }
-        if let value = raw as? Double { return Int(value.rounded()) }
+        guard let raw = values[key] else { return nil }
+        if let value = raw as? NSNumber {
+            // Exclude actual Booleans while accepting integer + floating NSNumber values.
+            if CFGetTypeID(value) == CFBooleanGetTypeID() { return nil }
+            let number = value.doubleValue
+            guard number.isFinite else { return nil }
+            return Int(exactly: number.rounded())
+        }
         if let value = raw as? String { return Int(value.trimmingCharacters(in: .whitespacesAndNewlines)) }
         return nil
     }
 
     nonisolated private func mcpDouble(_ values: [String: Any], _ key: String) -> Double? {
-        guard let raw = values[key], !(raw is Bool) else { return nil }
-        if let value = raw as? Double { return value }
-        if let value = raw as? NSNumber { return value.doubleValue }
-        if let value = raw as? Int { return Double(value) }
+        guard let raw = values[key] else { return nil }
+        if let value = raw as? NSNumber {
+            if CFGetTypeID(value) == CFBooleanGetTypeID() { return nil }
+            return value.doubleValue
+        }
         if let value = raw as? String { return Double(value.trimmingCharacters(in: .whitespacesAndNewlines)) }
         return nil
     }
@@ -2021,7 +2048,7 @@ final class OBDViewModel: ObservableObject, MCPToolDelegate {
             "hero_pids": [
                 ["pid": "0x0C", "name": "RPM"],
                 ["pid": "0x0D", "name": "speed"],
-                ["pid": "0x11", "name": "throttle"]
+                ["pid": "0x49", "name": "Throttle"]
             ],
             "hero_pids_fixed": true,
             "max_fast_lane_pids": Self.maxFastLanePIDs,
@@ -2059,7 +2086,7 @@ final class OBDViewModel: ObservableObject, MCPToolDelegate {
         ])
         let appKeys = Set([
             "pollingIntervalMs", "tier2Every", "tier3Every", "fastSlowTiering", "smartSensorPolling",
-            "batchMode01", "singleFrameHint"
+            "recordAllSensors", "batchMode01", "singleFrameHint"
         ])
         let knownKeys = schedulerKeys.union(appKeys)
         var appliedKeys: [String] = []
@@ -2105,6 +2132,7 @@ final class OBDViewModel: ObservableObject, MCPToolDelegate {
             applyInt("tier3Every", lower: 1, upper: 240) { $0.tier3Every = $1 }
             applyBool("fastSlowTiering") { $0.fastSlowTiering = $1 }
             applyBool("smartSensorPolling") { $0.smartSensorPolling = $1 }
+            applyBool("recordAllSensors") { $0.recordAllSensors = $1 }
             applyBool("batchMode01") { $0.batchMode01 = $1 }
             applyBool("singleFrameHint") { $0.singleFrameHint = $1 }
 
@@ -2138,6 +2166,7 @@ final class OBDViewModel: ObservableObject, MCPToolDelegate {
             settings.tier3Every = defaults.tier3Every
             settings.fastSlowTiering = defaults.fastSlowTiering
             settings.smartSensorPolling = defaults.smartSensorPolling
+            settings.recordAllSensors = defaults.recordAllSensors
             settings.batchMode01 = defaults.batchMode01
             settings.singleFrameHint = defaults.singleFrameHint
         }
@@ -2327,10 +2356,25 @@ final class OBDViewModel: ObservableObject, MCPToolDelegate {
             "detail": respondedECUs.isEmpty ? "Not probed yet" : "Online: \(respondedECUs.joined(separator: ", "))"
         ])
 
+        let perf = PerformanceMonitor.shared
+        if perf.thermalState == .serious || perf.thermalState == .critical {
+            recs.append("Critical thermal state detected (\(perf.thermalState)). High temperatures may cause hardware throttling or connection instability.")
+        }
+        if perf.ramMB > 1500 {
+            recs.append("High memory usage detected (\(String(format: "%.1f", perf.ramMB)) MB).")
+        }
+
         return [
             "checks": checks,
             "recommendations": recs,
             "ui_layout": uiLayoutInfo,
+            "performance": [
+                "fps": perf.fps,
+                "ram_mb": perf.ramMB,
+                "thermal_state": "\(perf.thermalState)",
+                "root_body_passes_per_sec": perf.rootBodyPassesPerSecond,
+                "dashboard_body_passes_per_sec": perf.dashboardBodyPassesPerSecond
+            ],
             "timestamp": ISO8601DateFormatter().string(from: Date())
         ]
     }

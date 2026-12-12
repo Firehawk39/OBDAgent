@@ -214,7 +214,7 @@ public struct RequestSchedulePolicy: Codable, Hashable, Sendable {
     }
 
     public static let hyundaiI20Default: [RequestSchedulePolicy] = [
-        "STD_0C", "STD_0D", "STD_0B", "STD_11", "STD_04", "STD_49"
+        "STD_0C", "STD_0D", "STD_0B", "STD_04", "STD_49"
     ].map { RequestSchedulePolicy(requestID: $0, tier: .fast, intervalTicks: 1) } + [
         "22E001", "22E00A", "22E00D"
     ].map { RequestSchedulePolicy(command: $0, tier: .normal, intervalTicks: 3) } + [

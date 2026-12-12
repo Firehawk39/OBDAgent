@@ -2,6 +2,8 @@
 
 > **Privacy Note:** VIN, LAN IP addresses, and personal/network identifiers have been redacted from this document.
 
+*Document updated 2026-12-12 by **OpenCode AI agent**; P0/P1/hero fast-lane work is attributed to **Trae**.*
+
 ---
 
 ## 1. Vehicle Summary
@@ -86,6 +88,8 @@
   - `51` Fuel type
   - `55` Short term secondary O2 sensor trim
   - `56` Long term secondary O2 sensor trim
+
+> **ECU support is not app read scope.** This list is what the ECM reports as supported. The app only reads PIDs it registers and schedules. As of 2026-12-12, `Throttle` is displayed from accelerator pedal `0x49`; optional throttle-position PIDs `0x11`, `0x45`, `0x47`, and `0x4C` are registered but are read only in full scope (`recordAllSensors=true` while CSV recording, or `smartSensorPolling=false`) and are never displayed.
 
 ### ECM (`7E0` → `7E8`) — Mode 09 (`0900` → `55400000`)
 - `02` VIN (`[REDACTED]`)

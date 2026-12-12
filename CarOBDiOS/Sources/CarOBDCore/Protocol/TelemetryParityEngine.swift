@@ -43,6 +43,16 @@ public final class CalculatedSensorEngine {
     private var gpsDistanceKm: Double = 0
     private var rolling10SecSamples: [(time: Date, distKm: Double, fuelL: Double)] = []
 
+    private var needsPersistence: Bool = false
+    private var lastPersistAt: Date = .distantPast
+
+    private static let dayFormatter: DateFormatter = {
+        let f = DateFormatter()
+        f.calendar = Calendar(identifier: .gregorian)
+        f.dateFormat = "yyyy-MM-dd"
+        return f
+    }()
+
     public private(set) var tripBucket = FuelDistanceBucket()
     public private(set) var todayBucket: FuelDistanceBucket
     public private(set) var weekBucket: FuelDistanceBucket
@@ -111,7 +121,7 @@ public final class CalculatedSensorEngine {
         let mapKpa = standardValues[0x0B] ?? 101.325
         let baroKpa = standardValues[0x33] ?? 101.325
         let iatC = standardValues[0x0F] ?? 25.0
-        let throttlePct = standardValues[0x11] ?? 0
+        let throttlePct = standardValues[0x49] ?? 0
         let lambda = standardValues[0x44] ?? 1.0
 
         // 1. Calculated boost (psi) — PID_Id 237
@@ -198,7 +208,11 @@ public final class CalculatedSensorEngine {
                 let cutoff = timestamp.addingTimeInterval(-10.0)
                 rolling10SecSamples.removeAll { $0.time < cutoff }
 
-                persistBuckets()
+                needsPersistence = true
+                if timestamp.timeIntervalSince(lastPersistAt) >= 30.0 {
+                    persistBuckets()
+                    lastPersistAt = timestamp
+                }
             }
         }
         lastTimestamp = timestamp
@@ -280,18 +294,24 @@ public final class CalculatedSensorEngine {
         }
     }
 
+    /// Forces buckets to disk immediately (e.g. on app backgrounding or trip end).
+    public func flushPersistence() {
+        if needsPersistence {
+            persistBuckets()
+            lastPersistAt = Date()
+        }
+    }
+
     private func persistBuckets() {
         let enc = JSONEncoder()
         if let d = try? enc.encode(todayBucket) { defaults.set(d, forKey: Self.todayKey) }
         if let d = try? enc.encode(weekBucket) { defaults.set(d, forKey: Self.weekKey) }
         if let d = try? enc.encode(totalBucket) { defaults.set(d, forKey: Self.totalKey) }
+        needsPersistence = false
     }
 
     private static func dayKey(for date: Date) -> String {
-        let fmt = DateFormatter()
-        fmt.calendar = Calendar(identifier: .gregorian)
-        fmt.dateFormat = "yyyy-MM-dd"
-        return fmt.string(from: date)
+        dayFormatter.string(from: date)
     }
 
     private static func weekKey(for date: Date) -> String {

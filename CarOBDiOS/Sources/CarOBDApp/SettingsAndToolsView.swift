@@ -343,6 +343,15 @@ private struct InterfaceSettingsPage: View {
                         Text("When on, off-screen dashboard sensors are not polled (they can go stale). Core calc inputs always stay live. Turn off to poll every supported PID.")
                             .font(CSTheme.textFont(size: 12, weight: .regular))
                             .foregroundColor(CSTheme.textSecondary)
+
+                        Toggle("Record All Sensors", isOn: Binding(
+                            get: { vm.settings.recordAllSensors },
+                            set: { val in vm.updateSettings { $0.recordAllSensors = val } }
+                        ))
+                        .foregroundColor(CSTheme.textPrimary)
+                        Text("When recording + Smart Sensor Polling, read every supported registered PID + custom PID, including optional throttle-position PIDs. `Throttle` remains accelerator pedal. More reads can slow live data.")
+                            .font(CSTheme.textFont(size: 12, weight: .regular))
+                            .foregroundColor(CSTheme.textSecondary)
                     }
                     .padding(12)
                     .csCard()

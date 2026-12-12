@@ -22,6 +22,7 @@ enum AppTab: String, CaseIterable {
 struct ContentView: View {
     @EnvironmentObject var vm: OBDViewModel
     @Environment(\.verticalSizeClass) private var verticalSizeClass
+    @Environment(\.scenePhase) private var scenePhase
     @State private var activeTab: AppTab = .live
     @State private var selectedLivePage: Int = 0
     @State private var hideLandscapeChrome = false
@@ -31,7 +32,14 @@ struct ContentView: View {
     private var isLandscape: Bool { verticalSizeClass == .compact }
 
     var body: some View {
-        GeometryReader { geo in
+        bodyContent()
+    }
+
+    /// Plain function (not `@ViewBuilder`) so body evaluations can be counted
+    /// for the Performance HUD without violating SwiftUI's result builder.
+    private func bodyContent() -> some View {
+        let _ = PerformanceMonitor.shared.onRootBody()
+        return GeometryReader { geo in
             let isWide = isLandscape || geo.size.width > geo.size.height
             let isPad = geo.size.width >= 900
 
@@ -55,6 +63,7 @@ struct ContentView: View {
                         switch activeTab {
                         case .live:
                             DashboardView(
+                                live: vm.liveStore,
                                 selectedPage: $selectedLivePage,
                                 onToggleFullscreen: {
                                     if isWide {
@@ -121,6 +130,13 @@ struct ContentView: View {
         .onAppear {
             if vm.settings.autoConnectLastDevice && !vm.isConnected && !vm.isConnecting {
                 vm.connectSelectedAdapter()
+            }
+        }
+        .onChange(of: scenePhase) { phase in
+            // Flush debounced fuel/distance accumulators before the app is
+            // suspended so a jetsam kill cannot lose trip data.
+            if phase != .active {
+                vm.calculatedEngine.flushPersistence()
             }
         }
     }
@@ -217,11 +233,11 @@ struct ContentView: View {
         let pillHPad: CGFloat = isPad ? 15 : 16
         let pillVPad: CGFloat = 8
         let pillPad: CGFloat = 10
-        let pillScale: CGFloat = 1.10
+        let pillScale: CGFloat = isWide ? 1.05 : 1.10
 
         // Wide only: keep left/right chrome at the same ratio they had
         // against the old wide icon pill. Portrait stays exactly as before.
-        let chromeScale: CGFloat = isWide ? (isPad ? 1.23 : 1.49) : 1.0
+        let chromeScale: CGFloat = isWide ? (isPad ? 1.18 : 1.40) : 1.0
 
         ZStack {
             HStack(spacing: isPad ? 14 : 10) {
@@ -338,7 +354,7 @@ struct ContentView: View {
             }
         }
         .padding(.horizontal, isPad ? 20 : (isWide ? 14 : 12))
-        .padding(.top, isPad ? 8 : (isWide ? 4 : 6))
+        .padding(.top, isPad ? 8 : (isWide ? 2 : 6))
         .padding(.bottom, isPad ? 14 : (isWide ? 10 : 12))
         .background(CSTheme.background)
     }

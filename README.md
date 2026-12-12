@@ -8,15 +8,18 @@
 
 Designed from the ground up for **iOS 15.0+ (`arm64`)** compatibility, zero third-party SDK bloat, fail-closed ECU write safety, and full offline unit testability via `MockTransport`.
 
+*Documentation updated 2026-12-13 by **OpenCode** (iPhone SE 1st Gen performance & resource optimization suite); P0/P1/hero fast-lane work is attributed to **Trae**.*
+
 ---
 
 ## Key Engineering Highlights
 
 - **Multi-ECU ISO-TP & ELM327 Protocol Engine (`CarOBDCore`):**
   - Resilient ELM327 initialization (`ATZ`, `ATE0`, `ATL0`, `ATS0`, `ATH1`, `ATAL`, `ATCAF1`, `ATSP6` with `ATSP0` fallback) and adaptive timing profiles (`ATAT1`/`ATAT2`, `ATST32`/`ATST19`/`ATST0C`).
-  - **6-in-1 Mode 01 CAN Batching** (`queryMode01Batch`) and header/command grouping for custom UDS (`0x22`) PIDs to minimize bus round-trips on low-cost adapters.
+  - **Chunked Mode 01 CAN Batching** (`queryMode01Batch`, max 3 PIDs per request — 4+ timed out on the tested ELM327 clone) and header/command grouping for custom UDS (`0x22`) PIDs to minimize bus round-trips on low-cost adapters.
   - **ISO 15765-2 (ISO-TP) Multi-Frame Reassembly** (`ISOTPAssembler`) with `ATH1` CAN flow-control (`ATFCSH`, `ATFCSD300000`, `ATFCSM1`) across 7 ECUs (`7E0` ECM, `7E1` TCM, `7D1` ABS/ESC, `7C6` Cluster, `7A0` BCM/TPMS, `7D4` MDPS, `7B3` FATC).
   - **35 SAE J1979 Standard Mode 01 PIDs** (`PIDRegistry`) + **Custom Formula Evaluator** (`FormulaEvaluator`) supporting `A..Z`/`AA..FZ` byte variables, bitwise ops, conditionals (`if(...)`, `And(...)`), byte-slice/endianness/signedness decoding, and 112 unit mappings.
+  - **Displayed-only polling by default** (`smartSensorPolling=true`) with a separate **Record All Sensors** switch: when recording, every registered supported PID is logged, including optional throttle-position PIDs `0x11/0x45/0x47/0x4C`. The displayed `Throttle` label is always sourced from accelerator pedal `0x49`.
 - **Fail-Closed ECU Safety Architecture (`OBDSafetyGuard`):**
   - `safeReadOnlyMode` enabled by default across session, UI, and MCP layers.
   - Motion interlock (`<= 1.0 km/h`) and battery voltage interlock (`>= 11.8 V`) before any diagnostic write/actuator command.
@@ -26,7 +29,7 @@ Designed from the ground up for **iOS 15.0+ (`arm64`)** compatibility, zero thir
   - **Drag-and-Drop 8pt-Snap Dashboard Canvas** with 6 themes, HUD mirror mode, live poll-cycle latency (`ms`), CSV/GPX 1.1 export, and JSON layout/CSV log import.
   - **Point A-to-B GPS Trip Logbook** (`TripLogbookStore` + `GPSRouteManager`) using `CoreLocation` and `MapKit` (`MKPolyline`, geocoded start/end pins, idle vs. driving time, harsh braking/acceleration events).
 - **Embedded On-Device MCP Server & Stdio Bridge:**
-  - `MCPHttpServer` runs a POSIX-socket HTTP/JSON-RPC 2.0 endpoint (`POST /mcp` on port `8766`, bound to all available interfaces) exposing live PIDs, DTCs, health checks, logs, and read-only OBD queries.
+  - `MCPHttpServer` runs a POSIX-socket HTTP/JSON-RPC 2.0 endpoint (`POST /mcp` on port `8766`, bound to all available interfaces) exposing live PIDs, DTCs, health checks, logs, read-only OBD queries, and clamped runtime scheduler tuning (`carobd_get_tuning`, `carobd_set_tuning`, `carobd_reset_tuning`, `carobd_export_tuning`).
   - Zero-dependency Node.js stdio bridge (`tools/carobd-mcp/server.js`) connects desktop AI clients directly to the iPhone over LAN.
 
 ---

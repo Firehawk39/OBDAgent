@@ -44,6 +44,16 @@
 
 ## Changelog & Verified Fixes
 
+### 2026-12-12 — MCP tuning controls, socket-race fix, Throttle source change, record-all scope, numeric MCP fix, haptics/nav — author: OpenCode AI agent
+- **Authorship:** P0/P1/hero fast-lane work and its measurements were done by **Trae**. The MCP tuning tooling, socket-race fix, Tailscale removal, throttle-source change, `recordAllSensors`, numeric-argument fix, UI chrome, and this documentation entry were done by **OpenCode AI agent**.
+- **Committed and pushed:** runtime scheduler tuning over MCP (`carobd_get_tuning`, `carobd_set_tuning`, `carobd_reset_tuning`, `carobd_export_tuning`), `stop_polling` now cancels dashboard + slow + legacy polling, actor-isolation fix, car-test runbook, empirical optimization plan, and the `MCPHttpServer.swift` write-then-close socket race fix (`c22313f`, Codemagic green). Tailscale/`utun` references removed from CarOBD; Velora commit `f71cc53` removed its Tailscale references.
+- **Throttle label source (local, uncommitted):** hero is `[RPM 0x0C, speed 0x0D, accelerator pedal 0x49]`. The visible label stays `Throttle` in cockpit, track, secondary, chart, and canvas; `STD_49` is `.fast`. Optional throttle-position PIDs `0x11`, `0x45`, `0x47`, `0x4C` are registered but never displayed and are read only in full scope.
+- **New `recordAllSensors` setting (default `false`):** with `smartSensorPolling=true` and CSV recording active, every registered supported PID is read and logged, including `0x11/0x45/0x47/0x4C`. `smartSensorPolling=false` already reads full scope. Toggle lives with Smart Sensor Polling in Settings; MCP `get_settings`/`set_tuning` expose the key. Full scope adds adapter work and can slow hero data; it does not raise any per-PID refresh rate.
+- **MCP numeric arguments:** `mcpInt`/`mcpDouble` now handle `NSNumber` integer/float and reject `CFBoolean`. On installed `c22313f`, integer JSON is rejected by `mcpInt`; numeric strings work. Source fix is local and not yet rebuilt.
+- **UI:** haptics removed app-wide. Landscape (`isWide`) nav chrome replaced with a Velora-sized letter pill (Capsule, 14/16 pt, horizontal padding 16/15, vertical 8, container 10, scale 1.10); left/right chrome scaled only when `isWide`. Portrait layout untouched.
+- **Evidence written today:** `docs/MCP_CAR_TEST_REPORT_2026-12-12.md` (parked raw adapter timings), `docs/MCP_ENGINE_RUNNING_DATA_2026-12-12.md` (engine-running observations), raw capture `local_data/mcp_capture/car_tuning_2026-12-12T07-08-26-827Z_raw.json`. Measured parked: single PID ~0.15–0.22 s; 3-PID batches p50 ~0.18–0.26 s; `010C0D11` p50 ~248 ms; `22E001` p50 ~417 ms; 4+ PIDs timed out. These are raw adapter numbers, not app scheduler after-values.
+- **Not verified:** no Swift toolchain on this host, so no compile/test; throttle/record-all/numeric fix changes need a rebuilt IPA and reinstall before any on-car claim. Scheduler p50/p95 and per-PID render rates remain unmeasured.
+
 ### 2026-12-11 21:23 IST — Hero/Secondary Fast Lane + Adapter Latency Tuning (source-only, not build-validated) — author: OpenCode AI agent
 - **Symptom**: Cockpit updates at ~5–6s / ~10s; a single adapter FIFO let slow custom + tier reads starve RPM/speed/throttle; fast Mode 01 requests asked for too many PIDs; unanswered custom PIDs held the adapter too long.
 - **Changes**:

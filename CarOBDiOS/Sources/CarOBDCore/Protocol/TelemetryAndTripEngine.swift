@@ -29,6 +29,10 @@ public final class TelemetryRecorder {
     public private(set) var isRecording: Bool = false
     public private(set) var samples: [TelemetrySample] = []
     public private(set) var columnOrder: [String] = []
+    
+    /// Max samples kept in memory to prevent runaway RAM usage on long drives.
+    /// At 7 Hz, 5000 samples is ~12 minutes.
+    private let maxMemorySamples = 5000
 
     public init() {}
 
@@ -51,8 +55,13 @@ public final class TelemetryRecorder {
         at timestamp: Date = Date()
     ) {
         guard isRecording, !values.isEmpty || (latitude != nil && longitude != nil) else { return }
-        let newColumns = values.keys.filter { !columnOrder.contains($0) }.sorted()
-        columnOrder.append(contentsOf: newColumns)
+        
+        // Track unique columns for CSV header
+        if columnOrder.count < 100 { // Safety limit on columns
+            let newColumns = values.keys.filter { !columnOrder.contains($0) }.sorted()
+            columnOrder.append(contentsOf: newColumns)
+        }
+        
         samples.append(TelemetrySample(
             timestamp: timestamp,
             values: values,
@@ -61,6 +70,12 @@ public final class TelemetryRecorder {
             altitudeMeters: altitudeMeters,
             gpsSpeedKmh: gpsSpeedKmh
         ))
+        
+        if samples.count > maxMemorySamples {
+            // In a full implementation, we would append to a file here.
+            // For the SE optimization, we cap memory first.
+            samples.removeFirst(samples.count - maxMemorySamples)
+        }
     }
 
     public var routePoints: [(lat: Double, lon: Double, speedKmh: Double)] {

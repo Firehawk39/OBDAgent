@@ -8,6 +8,8 @@
 **Related source checklist:** repository inspection of `ContentView`, `DashboardView`, `CarOBDApp`, `ELM327Session`, `PIDRegistry`, and `AppTheme`
 **Scope:** diagnostic evidence only; no DTC clearing, actuator commands, ECU coding, calibration, or vehicle writes.
 
+> **Implementation update (2026-12-12):** the displayed `Throttle` is now sourced from accelerator pedal `0x49` (`STD_49`). `STD_11` / Throttle Position is no longer scheduled for the dashboard; it is registered only for optional full-recording scope (`recordAllSensors=true` while CSV recording, or `smartSensorPolling=false`). Everything below is the preserved 2026-12-10 capture and is not a statement of current wiring.
+
 ## Bottom line
 
 - The app was connected and reported `Connected • 39 PIDs • 2 ECUs`.

@@ -139,7 +139,7 @@ enum DashboardCanvasStore {
             DashboardCanvasWidget(id: "w_rpm", pidKey: "0C", isStandardPID: true, title: "Engine RPM", unitCode: nil, style: .circularGauge, size: .medium, x: 96, y: 86, minValue: 0, maxValue: 7000),
             DashboardCanvasWidget(id: "w_spd", pidKey: "0D", isStandardPID: true, title: "Vehicle Speed", unitCode: 1, style: .circularGauge, size: .medium, x: 276, y: 86, minValue: 0, maxValue: 220),
             DashboardCanvasWidget(id: "w_ect", pidKey: "05", isStandardPID: true, title: "Coolant Temp", unitCode: 15, style: .horizontalBar, size: .small, x: 96, y: 230, minValue: 0, maxValue: 130),
-            DashboardCanvasWidget(id: "w_tps", pidKey: "11", isStandardPID: true, title: "Throttle", unitCode: nil, style: .digitalCard, size: .small, x: 276, y: 230, minValue: 0, maxValue: 100),
+            DashboardCanvasWidget(id: "w_tps", pidKey: "49", isStandardPID: true, title: "Throttle", unitCode: nil, style: .digitalCard, size: .small, x: 276, y: 230, minValue: 0, maxValue: 100),
         ]
     }
 
@@ -234,7 +234,7 @@ struct FreeformDashboardCanvas: View {
                                 DashboardCanvasWidget(id: "t_rpm", pidKey: "0C", isStandardPID: true, title: "RPM", unitCode: nil, style: .digitalCard, size: .small, x: 96, y: 76, minValue: 0, maxValue: 7000),
                                 DashboardCanvasWidget(id: "t_spd", pidKey: "0D", isStandardPID: true, title: "Speed", unitCode: 1, style: .digitalCard, size: .small, x: 276, y: 76, minValue: 0, maxValue: 220),
                                 DashboardCanvasWidget(id: "t_ect", pidKey: "05", isStandardPID: true, title: "Coolant", unitCode: 15, style: .horizontalBar, size: .small, x: 96, y: 204, minValue: 0, maxValue: 130),
-                                DashboardCanvasWidget(id: "t_tps", pidKey: "11", isStandardPID: true, title: "Throttle", unitCode: nil, style: .horizontalBar, size: .small, x: 276, y: 204, minValue: 0, maxValue: 100),
+                                DashboardCanvasWidget(id: "t_tps", pidKey: "49", isStandardPID: true, title: "Throttle", unitCode: nil, style: .horizontalBar, size: .small, x: 276, y: 204, minValue: 0, maxValue: 100),
                                 DashboardCanvasWidget(id: "t_bst", pidKey: "CALC_237", isStandardPID: false, title: "Boost", unitCode: nil, style: .digitalCard, size: .small, x: 96, y: 332, minValue: -15, maxValue: 26),
                                 DashboardCanvasWidget(id: "t_iat", pidKey: "0F", isStandardPID: true, title: "Intake Air", unitCode: 15, style: .digitalCard, size: .small, x: 276, y: 332, minValue: -10, maxValue: 90)
                             ]

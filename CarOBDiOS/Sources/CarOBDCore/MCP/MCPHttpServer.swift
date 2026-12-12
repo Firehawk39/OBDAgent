@@ -164,7 +164,7 @@ public final class MCPRouter: @unchecked Sendable {
                     ],
                     [
                         "name": "carobd_set_tuning",
-                        "description": "Apply clamped persisted scheduler tuning without rebuilding. Keys in values: pollingIntervalMs, heroSecondaryEveryCycles, fastBatchTimeoutScale, fastFallbackRequestTimeoutSeconds, slowTickMsOverride, slowRequestTimeoutSeconds, slowFallbackTimeoutSeconds, slowSecondaryLimit, customRequestTimeoutSeconds, demandedCustomTickInterval, coolantIntervalTicks, tier2Every, tier3Every, fastSlowTiering, smartSensorPolling, batchMode01, singleFrameHint. Hero PIDs remain RPM/speed/throttle; vehicle read-only safety is unchanged.",
+                        "description": "Apply clamped persisted scheduler tuning without rebuilding. Keys in values: pollingIntervalMs, heroSecondaryEveryCycles, fastBatchTimeoutScale, fastFallbackRequestTimeoutSeconds, slowTickMsOverride, slowRequestTimeoutSeconds, slowFallbackTimeoutSeconds, slowSecondaryLimit, customRequestTimeoutSeconds, demandedCustomTickInterval, coolantIntervalTicks, tier2Every, tier3Every, fastSlowTiering, smartSensorPolling, recordAllSensors, batchMode01, singleFrameHint. Hero PIDs remain RPM/speed/accelerator-pedal `Throttle`; vehicle read-only safety is unchanged.",
                         "inputSchema": [
                             "type": "object",
                             "properties": [

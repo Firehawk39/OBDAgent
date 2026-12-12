@@ -20,8 +20,9 @@ final class GPSRouteManager: NSObject, ObservableObject, CLLocationManagerDelega
     override init() {
         super.init()
         manager.delegate = self
-        manager.desiredAccuracy = kCLLocationAccuracyBestForNavigation
-        manager.distanceFilter = 3
+        manager.desiredAccuracy = kCLLocationAccuracyBest
+        manager.activityType = .automotiveNavigation
+        manager.distanceFilter = 5.0 // Meters
         authorizationStatus = manager.authorizationStatus
     }
 

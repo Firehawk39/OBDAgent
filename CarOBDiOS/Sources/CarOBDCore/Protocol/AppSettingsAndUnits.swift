@@ -149,6 +149,10 @@ public struct AppSettings: Codable, Equatable, Sendable {
     public var gpsTrackingEnabled: Bool = true
     public var backgroundLoggingEnabled: Bool = true
     public var smartSensorPolling: Bool = true
+    /// Full reading + CSV recording: include every supported registered PID,
+    /// including optional throttle-position PIDs, without reverting `Throttle`
+    /// display or hero source from accelerator pedal `0x49`.
+    public var recordAllSensors: Bool = false
     /// Set once the pressure-unit migration to psi has run — users who
     /// deliberately picked kPa afterwards keep it.
     public var pressureUnitMigrated: Bool = false
@@ -178,6 +182,7 @@ public struct AppSettings: Codable, Equatable, Sendable {
         gpsTrackingEnabled = try c.decodeIfPresent(Bool.self, forKey: .gpsTrackingEnabled) ?? true
         backgroundLoggingEnabled = try c.decodeIfPresent(Bool.self, forKey: .backgroundLoggingEnabled) ?? true
         smartSensorPolling = try c.decodeIfPresent(Bool.self, forKey: .smartSensorPolling) ?? true
+        recordAllSensors = try c.decodeIfPresent(Bool.self, forKey: .recordAllSensors) ?? false
         pressureUnitMigrated = try c.decodeIfPresent(Bool.self, forKey: .pressureUnitMigrated) ?? false
         if !pressureUnitMigrated {
             if pressureUnit == .kpa { pressureUnit = .psi }

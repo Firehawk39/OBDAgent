@@ -38,7 +38,7 @@ public final class AppLogger: @unchecked Sendable {
     private var errorCount: Int = 0
     private var warnCount: Int = 0
 
-    private let formatter: ISO8601DateFormatter = {
+    private static let formatter: ISO8601DateFormatter = {
         let f = ISO8601DateFormatter()
         f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
         return f
@@ -64,7 +64,7 @@ public final class AppLogger: @unchecked Sendable {
             .replacingOccurrences(of: "\n", with: " ")
 
         lock.lock()
-        let ts = formatter.string(from: now)
+        let ts = Self.formatter.string(from: now)
         let line = "[\(ts)] [\(level.rawValue)] [\(category.rawValue)] \(sanitized)"
         entries.append(line)
         totalLogged += 1

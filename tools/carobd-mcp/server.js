@@ -81,7 +81,7 @@ const TOOLS = [
   },
   {
     name: 'carobd_set_tuning',
-    description: 'Apply clamped persisted scheduler tuning. Values: pollingIntervalMs, heroSecondaryEveryCycles, fastBatchTimeoutScale, fastFallbackRequestTimeoutSeconds, slowTickMsOverride, slowRequestTimeoutSeconds, slowFallbackTimeoutSeconds, slowSecondaryLimit, customRequestTimeoutSeconds, demandedCustomTickInterval, coolantIntervalTicks, tier2Every, tier3Every, fastSlowTiering, smartSensorPolling, batchMode01, singleFrameHint.',
+    description: 'Apply clamped persisted scheduler tuning. Values: pollingIntervalMs, heroSecondaryEveryCycles, fastBatchTimeoutScale, fastFallbackRequestTimeoutSeconds, slowTickMsOverride, slowRequestTimeoutSeconds, slowFallbackTimeoutSeconds, slowSecondaryLimit, customRequestTimeoutSeconds, demandedCustomTickInterval, coolantIntervalTicks, tier2Every, tier3Every, fastSlowTiering, smartSensorPolling, recordAllSensors, batchMode01, singleFrameHint.',
     inputSchema: {
       type: 'object',
       properties: {

@@ -83,6 +83,26 @@ enum CSTheme {
     static var isLight: Bool = UserDefaults.standard.bool(forKey: "CarOBD.LightTheme")
     static var accentIndex: Int = UserDefaults.standard.integer(forKey: "CarOBD.AccentIndex")
 
+    /// Optimization: true if device is an iPhone SE 1st Gen or similar small/legacy device.
+    /// Used to automatically scale down render fidelity (e.g. drop shadows).
+    static let isLegacyDevice: Bool = {
+        #if targetEnvironment(simulator)
+        return false
+        #else
+        var systemInfo = utsname()
+        uname(&systemInfo)
+        let machineMirror = Mirror(reflecting: systemInfo.machine)
+        let identifier = machineMirror.children.reduce("") { identifier, element in
+            guard let value = element.value as? Int8, value != 0 else { return identifier }
+            return identifier + String(UnicodeScalar(UInt8(value)))
+        }
+        // iPhone8,4 is SE 1st Gen.
+        return identifier == "iPhone8,4" || UIScreen.main.bounds.height <= 568
+        #endif
+    }()
+
+    private static var fontAvailability: [String: Bool] = [:]
+
     // Core OLED + Customizable Accent Infotainment Palette
     static var brandBlue: Color { amber }
     static var amber: Color {
@@ -131,9 +151,12 @@ enum CSTheme {
         default:
             name = "HyundaiSansHeadOffice-Regular"
         }
-        if UIFont(name: name, size: size) != nil {
+        
+        if fontAvailability[name] ?? (UIFont(name: name, size: size) != nil) {
+            fontAvailability[name] = true
             return .custom(name, size: size)
         }
+        fontAvailability[name] = false
         return .system(size: size, weight: weight, design: .rounded)
     }
 
@@ -147,9 +170,12 @@ enum CSTheme {
         default:
             name = "HyundaiSansTextOffice-Regular"
         }
-        if UIFont(name: name, size: size) != nil {
+
+        if fontAvailability[name] ?? (UIFont(name: name, size: size) != nil) {
+            fontAvailability[name] = true
             return .custom(name, size: size)
         }
+        fontAvailability[name] = false
         return .system(size: size, weight: weight)
     }
 }
@@ -187,7 +213,7 @@ struct CSCardModifier: ViewModifier {
                 RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
                     .stroke(borderColor, lineWidth: 1)
             )
-            .shadow(color: Color.black.opacity(isLight ? 0.065 : 0.42), radius: isLight ? 8 : 10, x: 0, y: 4)
+            .shadow(color: Color.black.opacity((isLight ? 0.065 : 0.42) * (CSTheme.isLegacyDevice ? 0 : 1)), radius: isLight ? 8 : 10, x: 0, y: 4)
     }
 }
 
@@ -254,20 +280,10 @@ struct WRRadialGaugeTile: View {
                         Circle()
                             .stroke(CSTheme.textPrimary.opacity(0.22), lineWidth: 1)
 
-                        // Fine perimeter tick marks
-                        ForEach(0..<25, id: \.self) { idx in
-                            let frac = Double(idx) / 24.0
-                            let deg = -130.0 + frac * 260.0
-                            Rectangle()
-                                .fill(CSTheme.textPrimary.opacity(idx % 4 == 0 ? 0.55 : 0.22))
-                                .frame(width: 1, height: idx % 4 == 0 ? 5 : 3)
-                                .offset(y: -(dialSize / 2) + 3)
-                                .rotationEffect(.degrees(deg))
-                        }
-
                         // Animated track + sweep. Only the arc geometry animates
                         // on the display clock; the numeric text below is static.
-                        TimelineView(.animation(minimumInterval: 1.0 / 60.0,
+                        // Ticks are drawn inside the Canvas to save 150 layers.
+                        TimelineView(.animation(minimumInterval: 1.0 / (CSTheme.isLegacyDevice ? 30.0 : 60.0),
                                                 paused: !isActive || scenePhase != .active)) { context in
                             Canvas { ctx, size in
                                 if reduceMotion {
@@ -275,6 +291,15 @@ struct WRRadialGaugeTile: View {
                                 } else {
                                     motion.advance(to: context.date)
                                 }
+                                
+                                // Draw ticks
+                                for idx in 0..<25 {
+                                    let frac = Double(idx) / 24.0
+                                    let deg = -130.0 + frac * 260.0
+                                    let isMajor = idx % 4 == 0
+                                    drawTick(ctx: ctx, size: size, angle: deg, isMajor: isMajor, dialSize: dialSize)
+                                }
+
                                 drawGaugeArc(
                                     ctx: ctx,
                                     size: size,
@@ -327,6 +352,28 @@ struct WRRadialGaugeTile: View {
     private func normalizedProgress(for value: Double) -> Double {
         let span = max(1e-3, maxValue - minValue)
         return min(1.0, max(0.0, (value - minValue) / span))
+    }
+
+    private func drawTick(ctx: GraphicsContext, size: CGSize, angle: Double, isMajor: Bool, dialSize: CGFloat) {
+        let center = CGPoint(x: size.width / 2, y: size.height / 2)
+        let radius = dialSize / 2
+        let tickLen: CGFloat = isMajor ? 5 : 3
+        let color = CSTheme.textPrimary.opacity(isMajor ? 0.55 : 0.22)
+        
+        let rad = (angle - 90.0) * .pi / 180.0
+        let p1 = CGPoint(
+            x: center.x + (radius - 3) * cos(rad),
+            y: center.y + (radius - 3) * sin(rad)
+        )
+        let p2 = CGPoint(
+            x: center.x + (radius - 3 - tickLen) * cos(rad),
+            y: center.y + (radius - 3 - tickLen) * sin(rad)
+        )
+        
+        var path = Path()
+        path.move(to: p1)
+        path.addLine(to: p2)
+        ctx.stroke(path, with: .color(color), lineWidth: 1)
     }
 
     private func drawGaugeArc(ctx: GraphicsContext,
@@ -523,7 +570,7 @@ struct WRGroupedBarTile: View {
                                         )
                                     )
                                     .frame(width: max(5, geo.size.width * min(1.0, max(0.0, item.ratio))))
-                                    .animation(.spring(response: 0.34, dampingFraction: 0.85), value: item.ratio)
+                                    .animation(CSTheme.isLegacyDevice ? nil : .spring(response: 0.34, dampingFraction: 0.85), value: item.ratio)
                             }
                         }
                         .frame(height: 6)

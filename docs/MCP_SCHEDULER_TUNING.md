@@ -4,6 +4,8 @@ This document covers runtime tuning for OBDAgent’s scheduler, exposed through 
 
 > **Status:** source implemented; not yet validated by `swift test`, an Xcode/Codemagic app build, a rebuilt iPhone app, or live ELM327 hardware. No claim is made that any particular value is optimal. The scheduler’s shipped defaults remain unchanged.
 
+*Document updated 2026-12-12 by **OpenCode AI agent**; P0/P1/hero fast-lane work is attributed to **Trae**.*
+
 ## What this lets you tune
 
 The MCP additions are:
@@ -83,7 +85,8 @@ No runtime web page or UI rebuild is needed after the rebuilt app contains this 
 | `tier2Every` | integer ticks | `3` | `1…120` through MCP | Requested tier-2 interval. `pollInterval` still applies `max(configured, profile intervalTicks)`; profile policy can impose a longer minimum. Coolant `STD_05` uses `coolantIntervalTicks`. |
 | `tier3Every` | integer ticks | `15` | `1…240` through MCP | Requested tier-3 interval. `pollInterval` still applies `max(configured, profile intervalTicks)`. |
 | `fastSlowTiering` | boolean | `true` | `true` / `false` | `false` makes standard intervals `1`; custom/demanded scheduling still follows its own path. |
-| `smartSensorPolling` | boolean | `true` | `true` / `false` | Restrict slow/custom work to displayed + core sensors when true; `nil`-demand situations, CSV recording, or `false` poll more. |
+| `smartSensorPolling` | boolean | `true` | `true` / `false` | Restrict slow/custom work to displayed + core sensors when true. `false` polls every registered supported PID, including optional throttle-position PIDs. |
+| `recordAllSensors` | boolean | `false` | `true` / `false` | With `smartSensorPolling=true` **and** CSV recording active, also read every registered supported PID, including optional throttle-position PIDs `0x11`, `0x45`, `0x47`, `0x4C`. Ignored when `smartSensorPolling=false` (that already reads full scope). Never changes the displayed `Throttle` source. |
 
 ### Speed profile
 
@@ -97,7 +100,8 @@ Accepted values are `normal`, `fast`, and `turbo`. `turbo` applies `ATAT2` + 48 
 
 ### Fixed in this version
 
-- Hero PIDs are fixed: **RPM `0x0C`, speed `0x0D`, throttle `0x11`.**
+- Hero PIDs are fixed: **RPM `0x0C`, speed `0x0D`, accelerator pedal `0x49`; displayed label remains `Throttle`.**
+- The `Throttle` label is sourced only from accelerator pedal `0x49`. Optional throttle-position PIDs `0x11`, `0x45`, `0x47`, `0x4C` are registered but never displayed and are read only in full scope: `recordAllSensors=true` + CSV recording, or `smartSensorPolling=false`.
 - `maxFastLanePIDs = 6`, total hero + secondary.
 - Mode 01 requests are chunked into groups of at most **3 PIDs** because 4+ PIDs timed out on the tested clone.
 - `.latency` hero/secondary reads can preempt already-queued `.bulk`, but cannot cancel in-flight `.bulk`.
@@ -105,6 +109,7 @@ Accepted values are `normal`, `fast`, and `turbo`. `turbo` applies `ATAT2` + 48 
 - **Oil temperature has no independent knob.** `[ECM] Engine oil temperature` remains slow-lane and shares scheduled `22E001`. Other `22E001` PIDs can share its command group, so individual reads cannot always be separated.
 - **Chunk size, hero identity, `maxFastLanePIDs`, ECU headers, profile `intervalTicks`, rendering cadence, and vehicle safety are not exposed.**
 - `mcpResetTuning` does not reset `elmSpeedProfile`; use `set_speed_profile` separately.
+- Numeric MCP parameters (`mcpInt`, `mcpDouble`) accept JSON integers, JSON floats, and numeric strings. JSON booleans / `CFBoolean` values are rejected. On the `c22313f` build, integer JSON was rejected by `mcpInt`; the source fix is local and not yet rebuilt.
 
 ## MCP examples
 
@@ -207,7 +212,7 @@ Goal: improve realtime value freshness **without** degrading hero speed/RPM/thro
 2. **Known baseline.** Keep shipped defaults. Warm up; collect a stable sample window; stop polling. Capture p50/p95, slow cycle, per-PID ages, snapshot error/stale/unavailable, readout drops. Save `carobd_export_tuning`.
 3. **One variable at a time.** `stop_polling`; `carobd_set_tuning` one knob; verify `applied_keys`, `invalid_keys`, `unknown_keys`, and current `tuning`.
 4. **Measure.** Start only OBDAgent polling; no external queries/probing; warm up; collect the same stable window under identical conditions; stop polling before reading independent checks.
-5. **Compare.** Require hero p50/p95 and `STD_0C`, `STD_0D`, `STD_11` update periods not to regress. Check `STD_05`, oil temp, MAP/boost, load, accelerator pedal, slow PIDs, custom PIDs, `22E001`, `snapshot_*`, `slow_poll_cycle_ms`, `app_polling_active`, and `readout_publish_dropped`.
+5. **Compare.** Require hero p50/p95 and `STD_0C`, `STD_0D`, `STD_49` update periods not to regress. Check `STD_05`, oil temp, MAP/boost, load, accelerator pedal, slow PIDs, custom PIDs, `22E001`, `snapshot_*`, `slow_poll_cycle_ms`, `app_polling_active`, and `readout_publish_dropped`.
 6. **Revert or keep.** If adapter timeouts, 4+ PID failures, slow starvation, or hero slowdown appear, revert the knob. Search gradually; don’t claim “perfect” without measured hardware evidence.
 7. **Finalize.** `carobd_export_tuning`; save JSON. Re-run `carobd_set_tuning`, restore + repeat verification, then `mcpResetTuning` only if intentionally returning to defaults.
 

@@ -44,7 +44,7 @@ public final class MockTransport: OBDTransport {
             return "OK\r>"
         }
 
-        // Support ELM327 single-frame hint (e.g., 010C1 -> 010C) and multi-PID Mode 01 batching (e.g., 010C0D0511)
+        // Support ELM327 single-frame hint (e.g., 010C1 -> 010C) and multi-PID Mode 01 batching (e.g., 010C0D0549)
         if cmd.hasPrefix("01") && cmd.count == 5 && cmd.hasSuffix("1") {
             let base = String(cmd.prefix(4))
             if base != cmd {
@@ -304,7 +304,7 @@ public final class MockTransport: OBDTransport {
         case 0x0F: // Intake Air Temp 28..38 °C
             let iat = 32.0 + sin(t * 0.12) * 5.0
             return [UInt8(min(255, max(0, Int((iat + 40.0).rounded()))))]
-        case 0x11: // Throttle 12..78%
+        case 0x11: // Optional actual throttle body; read only in full-recording scope
             let tps = 12.0 + drive * 64.0
             return [UInt8(min(255, max(0, Int((tps * 255.0 / 100.0).rounded()))))]
         case 0x33: // Baro 101 kPa
@@ -326,8 +326,12 @@ public final class MockTransport: OBDTransport {
         case 0x0C: return [0x1A, 0xF8]       // 1726 rpm
         case 0x0D: return [0x3C]             // 60 km/h
         case 0x0F: return [0x46]             // 30 °C
-        case 0x11: return [0x40]             // ~25% throttle
+        case 0x11: return [0x40]             // ~25% actual throttle
         case 0x42: return [0x37, 0x14]       // 14.10 V
+        case 0x45: return [0x20]             // ~12% relative throttle
+        case 0x47: return [0x20]             // ~12% absolute throttle B
+        case 0x49: return [0x40]             // ~25% accelerator pedal, shown as Throttle
+        case 0x4C: return [0x20]             // ~12% commanded throttle actuator
         default: return nil
         }
     }

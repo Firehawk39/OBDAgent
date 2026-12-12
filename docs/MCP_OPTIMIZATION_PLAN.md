@@ -1,5 +1,7 @@
 # MCP Empirical Optimization Plan
 
+*Document updated 2026-12-12 by **OpenCode AI agent**; P0/P1/hero fast-lane work is attributed to **Trae**.*
+
 ## Objective
 
 Maximize realistic **live-data freshness and display speed for every currently displayed app value**, without introducing:
@@ -38,7 +40,7 @@ The target is not merely the shortest `fast_cycle_p50`. It is a constrained, mea
 - `snapshot_stale_values`, `snapshot_error_values`, `snapshot_unavailable_values`
 - Readout `readout_publish_interval_ms`, `readout_publish_dropped`
 - `SensorValue.updatedAt` internally
-- Fixed hero `[RPM 0x0C, speed 0x0D, throttle 0x11]`
+- Fixed hero `[RPM 0x0C, speed 0x0D, accelerator pedal 0x49]`; displayed label `Throttle`; optional throttle-position PIDs `0x11/0x45/0x47/0x4C` are log-only (`recordAllSensors`) and never displayed
 - Max fast lane **6**, Mode 01 chunk size **3**, `.latency` vs `.bulk`
 - Retry-only-missing, `.timeout`, `.notConnected`, cancellation, fail-closed read-only safeguards
 - Full runtime knob list + protocol in `docs/MCP_SCHEDULER_TUNING.md`
@@ -298,7 +300,7 @@ Reject any trial that causes or worsens:
 
 - `.notConnected`, transport failure, cancellation, adapter reset
 - new `.error`, `.unavailable`, `.stale`
-- hero `STD_0C`, `STD_0D`, `STD_11` loss
+- hero `STD_0C`, `STD_0D`, `STD_49` loss
 - hero p50/p95 regression
 - per-displayed-PID p95 age regression
 - per-displayed-PID acquisition period regression
@@ -357,10 +359,10 @@ A weighted score can be added only with explicit per-PID weights. First produce 
 8. `demandedCustomTickInterval`
 9. `coolantIntervalTicks`
 10. `tier2Every`, `tier3Every`
-11. `smartSensorPolling`, `fastSlowTiering`, `batchMode01`, `singleFrameHint`
+11. `smartSensorPolling`, `recordAllSensors`, `fastSlowTiering`, `batchMode01`, `singleFrameHint`
 12. `set_speed_profile normal / fast / turbo`
 
-Do not lower `maxFastLanePIDs`; `4` is not a harmless trial on this app. Don’t reduce hero `[RPM, speed, throttle]`. Slow tier must be measured over its actual longer intervals.
+Do not lower `maxFastLanePIDs`; `4` is not a harmless trial on this app. Don’t reduce hero `[RPM, speed, accelerator-pedal Throttle 0x49]`. Slow tier must be measured over its actual longer intervals.
 
 ### Requires separate source experiment + rebuild + test
 

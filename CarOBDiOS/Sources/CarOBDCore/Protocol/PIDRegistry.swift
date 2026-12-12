@@ -29,6 +29,16 @@ public struct OBDPIDDefinition: Identifiable, Hashable {
 }
 
 public enum PIDRegistry {
+    /// Precomputed string keys for all possible 256 standard PIDs.
+    /// Eliminates thousands of string allocations per hour in the polling loop.
+    public static let lookupKeys: [UInt8: String] = {
+        var dict: [UInt8: String] = [:]
+        for i in 0...255 {
+            dict[UInt8(i)] = String(format: "STD_%02X", i)
+        }
+        return dict
+    }()
+
     /// Numeric Mode 01 PIDs that the Hyundai i20 1.0 T-GDI (BI3) ECM actually
     /// supports through the ELM327 adapter. PIDs proven unsupported by the car
     /// or unreadable through the adapter are intentionally omitted.
@@ -61,6 +71,7 @@ public enum PIDRegistry {
         OBDPIDDefinition(id: 0x0F, name: "Intake Air Temp", unit: "°C") { b in
             b.first.map { Double($0) - 40.0 }
         },
+        // Optional full-recording only; normal/displayed Throttle uses 0x49.
         OBDPIDDefinition(id: 0x11, name: "Throttle Position", unit: "%") { b in
             b.first.map { Double($0) * 100.0 / 255.0 }
         },
