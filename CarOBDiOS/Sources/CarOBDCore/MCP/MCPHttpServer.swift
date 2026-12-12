@@ -49,6 +49,10 @@ public protocol MCPToolDelegate: AnyObject, Sendable {
     func mcpGetLogs(limit: Int) async -> [String: Any]
     func mcpRunHealthCheck() async -> [String: Any]
     func mcpControlMonitoring(action: String, value: String?) async -> [String: Any]
+    func mcpGetTuning() async -> [String: Any]
+    func mcpSetTuning(values: [String: Any]) async -> [String: Any]
+    func mcpResetTuning() async -> [String: Any]
+    func mcpExportTuning() async -> [String: Any]
 }
 
 public extension MCPToolDelegate {
@@ -58,6 +62,10 @@ public extension MCPToolDelegate {
     func mcpControlMonitoring(action: String, value: String?) async -> [String: Any] {
         ["ok": false, "error": "Control delegate not implemented"]
     }
+    func mcpGetTuning() async -> [String: Any] { ["status": "unavailable"] }
+    func mcpSetTuning(values: [String: Any]) async -> [String: Any] { ["status": "unavailable"] }
+    func mcpResetTuning() async -> [String: Any] { ["status": "unavailable"] }
+    func mcpExportTuning() async -> [String: Any] { ["status": "unavailable"] }
 }
 
 /// Pure-Swift JSON-RPC 2.0 handler implementing the MCP tool protocol (zero external dependencies).
@@ -148,6 +156,36 @@ public final class MCPRouter: @unchecked Sendable {
                             ],
                             "required": ["action"]
                         ]
+                    ],
+                    [
+                        "name": "carobd_get_tuning",
+                        "description": "Get persisted scheduler tuning, app polling flags, current metrics, fixed hero PIDs, effective timeouts/cadence, and saved source-export availability. Read-only.",
+                        "inputSchema": ["type": "object", "properties": [:]]
+                    ],
+                    [
+                        "name": "carobd_set_tuning",
+                        "description": "Apply clamped persisted scheduler tuning without rebuilding. Keys in values: pollingIntervalMs, heroSecondaryEveryCycles, fastBatchTimeoutScale, fastFallbackRequestTimeoutSeconds, slowTickMsOverride, slowRequestTimeoutSeconds, slowFallbackTimeoutSeconds, slowSecondaryLimit, customRequestTimeoutSeconds, demandedCustomTickInterval, coolantIntervalTicks, tier2Every, tier3Every, fastSlowTiering, smartSensorPolling, batchMode01, singleFrameHint. Hero PIDs remain RPM/speed/throttle; vehicle read-only safety is unchanged.",
+                        "inputSchema": [
+                            "type": "object",
+                            "properties": [
+                                "values": [
+                                    "type": "object",
+                                    "description": "Scheduler fields to change; omitted fields retain current values. Unknown keys are rejected.",
+                                    "additionalProperties": true
+                                ]
+                            ],
+                            "required": ["values"]
+                        ]
+                    ],
+                    [
+                        "name": "carobd_reset_tuning",
+                        "description": "Reset scheduler tuning and related polling flags to safe defaults, persist, and return live metrics.",
+                        "inputSchema": ["type": "object", "properties": [:]]
+                    ],
+                    [
+                        "name": "carobd_export_tuning",
+                        "description": "Export current persisted scheduler settings as JSON plus a restore workflow; no vehicle commands or source mutation.",
+                        "inputSchema": ["type": "object", "properties": [:]]
                     ]
                 ]
             ])
@@ -245,6 +283,25 @@ public final class MCPRouter: @unchecked Sendable {
             let val = args["value"] as? String
             let res = await delegate.mcpControlMonitoring(action: action, value: val)
             return makeToolJSON(id: id, object: res)
+
+        case "carobd_get_tuning":
+            let tuning = await delegate.mcpGetTuning()
+            return makeToolJSON(id: id, object: tuning)
+
+        case "carobd_set_tuning":
+            guard let values = args["values"] as? [String: Any] else {
+                return makeToolText(id: id, text: "Missing 'values' object.", isError: true)
+            }
+            let tuned = await delegate.mcpSetTuning(values: values)
+            return makeToolJSON(id: id, object: tuned)
+
+        case "carobd_reset_tuning":
+            let reset = await delegate.mcpResetTuning()
+            return makeToolJSON(id: id, object: reset)
+
+        case "carobd_export_tuning":
+            let exported = await delegate.mcpExportTuning()
+            return makeToolJSON(id: id, object: exported)
 
         default:
             return makeError(id: id, code: -32602, message: "Unknown tool: \(name)")

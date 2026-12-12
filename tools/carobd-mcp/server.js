@@ -64,15 +64,41 @@ const TOOLS = [
   },
   {
     name: 'carobd_control_monitoring',
-    description: 'Non-destructive remote control: start_polling, stop_polling, start_recording, stop_recording, scan_pids, probe_ecus, or set_speed_profile (normal/fast/turbo).',
+    description: 'Non-destructive remote control: start_polling, stop_polling, start_recording, stop_recording, scan_pids, probe_ecus, monitor_probe, or set_speed_profile (normal/fast/turbo).',
     inputSchema: {
       type: 'object',
       properties: {
         action: { type: 'string', description: 'Action name' },
-        value: { type: 'string', description: 'Optional value (e.g. normal, fast, turbo)' }
+        value: { type: 'string', description: 'Optional value (e.g. normal, fast, turbo, seconds)' }
       },
       required: ['action']
     }
+  },
+  {
+    name: 'carobd_get_tuning',
+    description: 'Get persisted scheduler tuning, app polling flags, current metrics, fixed hero PIDs, effective timeouts/cadence, and bounds.',
+    inputSchema: { type: 'object', properties: {} }
+  },
+  {
+    name: 'carobd_set_tuning',
+    description: 'Apply clamped persisted scheduler tuning. Values: pollingIntervalMs, heroSecondaryEveryCycles, fastBatchTimeoutScale, fastFallbackRequestTimeoutSeconds, slowTickMsOverride, slowRequestTimeoutSeconds, slowFallbackTimeoutSeconds, slowSecondaryLimit, customRequestTimeoutSeconds, demandedCustomTickInterval, coolantIntervalTicks, tier2Every, tier3Every, fastSlowTiering, smartSensorPolling, batchMode01, singleFrameHint.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        values: { type: 'object', description: 'Scheduler fields to change; omitted fields retain current values.', additionalProperties: true }
+      },
+      required: ['values']
+    }
+  },
+  {
+    name: 'carobd_reset_tuning',
+    description: 'Reset scheduler tuning and related polling flags to safe defaults, persist, and return live metrics.',
+    inputSchema: { type: 'object', properties: {} }
+  },
+  {
+    name: 'carobd_export_tuning',
+    description: 'Export current persisted scheduler settings as JSON plus restore/rebuild workflow.',
+    inputSchema: { type: 'object', properties: {} }
   }
 ];
 

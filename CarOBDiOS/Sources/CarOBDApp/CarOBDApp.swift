@@ -231,21 +231,11 @@ final class OBDViewModel: ObservableObject, MCPToolDelegate {
     /// one ≤3-PID frame *every* fast cycle. Order = poll order.
     private static let heroFastPIDIDs: [UInt8] = [0x0C, 0x0D, 0x11] // RPM, speed, throttle
     /// Non-hero fast-lane PIDs (the remaining fast tier plus any demanded
-    /// sensor) go out on every Nth cycle only, so a large demanded set can
-    /// never steal the hero frame's round-trip. Higher = faster hero,
-    /// slower secondary. Actual Hz depends on measured cycle time; verify on
-    /// the adapter rather than assuming the hardware ceiling.
-    private static let heroSecondaryEveryCycles = 2
-    /// Per-PID budget for the fast lane's single-PID retry after a bad batch.
-    /// Short enough that a wedged link cannot lock the dashboard, long enough
-    /// for one Mode 01 reply on a slow ELM327 clone.
-    private static let fastFallbackRequestTimeout: TimeInterval = 0.4
-    /// Slow-tick divider for an on-screen ("demanded") custom PID. Previously
-    /// demanded custom sensors polled every tick (~2.5 Hz), but the always-on
-    /// engine oil temp (`22E001`) is an 0.61s 8-frame UDS read — polling it that
-    /// often monopolised the adapter. Every 3rd tick (~0.9s) is still well
-    /// inside these gauges' staleness window.
-    private static let demandedCustomTickInterval = 3
+    /// sensor) share every Nth cycle, so a large demanded set cannot starve
+    /// hero speed/RPM/throttle. Runtime N is `SchedulerTuning.heroSecondaryEveryCycles`.
+    /// Actual Hz depends on measured cycle time; verify on the adapter rather
+    /// than assuming the hardware ceiling.
+    // Runtime scheduler knobs live in `settings.schedulerTuning`.
 
     func reportSensorDemand(_ demand: SensorPollDemand?) {
         if sensorDemand != demand { sensorDemand = demand }
@@ -792,16 +782,19 @@ final class OBDViewModel: ObservableObject, MCPToolDelegate {
 
             // ── Fast lane timing ────────────────────────────────────────────
             // Two separate budgets keep the dashboard responsive:
-            //   • batch timeout: adaptive, ~2× this adapter's p95 batch latency,
-            //     clamped to 0.6–2.0s (0.8s until enough samples exist).
-            //   • per-PID fallback: 0.4s per missing PID; only PIDs missing
-            //     from a partial response, or reads after a failed 3-PID
-            //     batch, are retried. `.notConnected` / cancellation stops.
-            // The slow lane uses shorter bounded timeouts; custom reads do not
-            // retry when a short per-request timeout is supplied.
+            //   • batch timeout: adaptive base ~2× this adapter's p95 batch
+            //     latency, clamped to 0.6–2.0s (0.8s until enough samples),
+            //     then scaled by `schedulerTuning.fastBatchTimeoutScale`.
+            //   • per-PID fallback: `schedulerTuning.fastFallbackRequestTimeoutSeconds`
+            //     per missing PID; only PIDs missing from a partial response, or
+            //     reads after a failed 3-PID batch, are retried. `.notConnected` /
+            //     cancellation stops. `.latency` preempts queued `.bulk`, not in-flight.
+            // Slow/custom requests use persisted scheduler timeouts; custom reads
+            // do not retry when a short per-request timeout is supplied.
 
             while !Task.isCancelled {
                 let cycleStart = Date()
+                let schedulerTuning = settings.schedulerTuning.sanitized()
                 cycleIndex += 1
                 await session.sendTesterPresentIfDue(at: cycleStart)
 
@@ -848,27 +841,28 @@ final class OBDViewModel: ObservableObject, MCPToolDelegate {
                 let heroIDs = Set(heroToPoll.map(\.id))
                 let restToPoll = fastStandardToPoll.filter { !heroIDs.contains($0.id) }
 
-                let batchTimeout = await session.adaptiveBatchTimeoutSeconds
+                let baseBatchTimeout = await session.adaptiveBatchTimeoutSeconds
+                let batchTimeout = baseBatchTimeout * schedulerTuning.fastBatchTimeoutScale
                 var cycleVals = await session.queryMode01Batch(
                     heroToPoll,
                     useBatch: settings.batchMode01,
                     singleFrameHint: settings.singleFrameHint,
                     header: mode01Header,
                     requestTimeoutSeconds: batchTimeout,
-                    fallbackTimeoutSeconds: Self.fastFallbackRequestTimeout,
+                    fallbackTimeoutSeconds: schedulerTuning.fastFallbackRequestTimeoutSeconds,
                     priority: .latency
                 )
                 guard !Task.isCancelled, dashboardPollingGeneration == generation else { break }
                 let priorityUpdateAt = Date()
                 var polledThisCycle = heroToPoll
-                if !restToPoll.isEmpty && cycleIndex % Self.heroSecondaryEveryCycles == 0 {
+                if !restToPoll.isEmpty && cycleIndex % schedulerTuning.heroSecondaryEveryCycles == 0 {
                     let restVals = await session.queryMode01Batch(
                         restToPoll,
                         useBatch: settings.batchMode01,
                         singleFrameHint: settings.singleFrameHint,
                         header: mode01Header,
                         requestTimeoutSeconds: batchTimeout,
-                        fallbackTimeoutSeconds: Self.fastFallbackRequestTimeout,
+                        fallbackTimeoutSeconds: schedulerTuning.fastFallbackRequestTimeoutSeconds,
                         priority: .latency
                     )
                     guard !Task.isCancelled, dashboardPollingGeneration == generation else { break }
@@ -1120,6 +1114,7 @@ final class OBDViewModel: ObservableObject, MCPToolDelegate {
 
             while !Task.isCancelled {
                 let cycleStart = Date()
+                let schedulerTuning = settings.schedulerTuning.sanitized()
                 let t2 = max(1, settings.fastSlowTiering ? settings.tier2Every : 1)
                 let t3 = max(1, settings.fastSlowTiering ? settings.tier3Every : 1)
                 let isTier2 = (tick % t2 == 0)
@@ -1136,8 +1131,15 @@ final class OBDViewModel: ObservableObject, MCPToolDelegate {
                     let id = String(format: "STD_%02X", pid.id)
                     let policy = session.profile.schedulePolicy(for: id, command: pid.command)
                     let tier = policy?.tier ?? .normal
-                    let interval = pollInterval(for: tier, policy: policy, tier2: t2, tier3: t3,
+                    let interval: Int
+                    if pid.id == 0x05 {
+                        // Coolant temperature needs slow refresh, but can be tuned
+                        // independently from knock/misfire and other tier-2 PIDs.
+                        interval = settings.fastSlowTiering ? schedulerTuning.coolantIntervalTicks : 1
+                    } else {
+                        interval = pollInterval(for: tier, policy: policy, tier2: t2, tier3: t3,
                                                 tieringEnabled: settings.fastSlowTiering)
+                    }
                     return RequestDefinition(
                         id: id, command: pid.command, header: mode01Header, tier: tier, intervalTicks: interval
                     )
@@ -1177,7 +1179,7 @@ final class OBDViewModel: ObservableObject, MCPToolDelegate {
                 }.sorted {
                     $0.2 == $1.2 ? $0.0 < $1.0 : $0.2 < $1.2
                 }
-                let secondaryStandardToPoll = dueStandardCandidates.prefix(6).map { $0.1 }
+                let secondaryStandardToPoll = dueStandardCandidates.prefix(schedulerTuning.slowSecondaryLimit).map { $0.1 }
                 for pid in secondaryStandardToPoll {
                     let requestID = String(format: "STD_%02X", pid.id)
                     let interval = standardRequests.first(where: { $0.id == requestID })?.intervalTicks ?? 1
@@ -1189,8 +1191,8 @@ final class OBDViewModel: ObservableObject, MCPToolDelegate {
                     useBatch: settings.batchMode01,
                     singleFrameHint: settings.singleFrameHint,
                     header: mode01Header,
-                    requestTimeoutSeconds: 0.8,
-                    fallbackTimeoutSeconds: 0.4
+                    requestTimeoutSeconds: schedulerTuning.slowRequestTimeoutSeconds,
+                    fallbackTimeoutSeconds: schedulerTuning.slowFallbackTimeoutSeconds
                 )
                 guard !Task.isCancelled, dashboardPollingGeneration == generation else { break }
                 var updatedLiveValues = liveValues
@@ -1248,7 +1250,7 @@ final class OBDViewModel: ObservableObject, MCPToolDelegate {
                     // thrash the adapter's ATSH/ATFCSH state between requests.
                     let demanded = pollDemand?.customIDs.contains(pid.id) == true
                     let interval = demanded
-                        ? Self.demandedCustomTickInterval
+                        ? schedulerTuning.demandedCustomTickInterval
                         : pollInterval(for: tier, policy: policy, tier2: t2,
                                        tier3: t3, tieringEnabled: settings.fastSlowTiering)
                     let command = pid.command.uppercased()
@@ -1292,7 +1294,7 @@ final class OBDViewModel: ObservableObject, MCPToolDelegate {
                 } else {
                     customToPoll = []
                 }
-                let batch = await session.queryCustomPIDs(customToPoll, requestTimeoutSeconds: 0.8)
+                let batch = await session.queryCustomPIDs(customToPoll, requestTimeoutSeconds: schedulerTuning.customRequestTimeoutSeconds)
                 let textChanges = await session.customTextChanges()
                 guard !Task.isCancelled, dashboardPollingGeneration == generation else { break }
                 let customCommitTime = Date()
@@ -1377,7 +1379,10 @@ final class OBDViewModel: ObservableObject, MCPToolDelegate {
 
                 // Only sleep the remainder needed to reach the slow tick
                 // interval — the fast lane owns link priority regardless.
-                let slowTickMs = max(300, settings.pollingIntervalMs * 2)
+                let autoSlowTickMs = max(300, settings.pollingIntervalMs * 2)
+                let slowTickMs = schedulerTuning.slowTickMsOverride > 0
+                    ? schedulerTuning.slowTickMsOverride
+                    : autoSlowTickMs
                 let targetMs = max(0, slowTickMs - cycleMs)
                 if targetMs > 0 {
                     try? await Task.sleep(nanoseconds: UInt64(targetMs) * 1_000_000)
@@ -1922,6 +1927,248 @@ final class OBDViewModel: ObservableObject, MCPToolDelegate {
         let resp = try await session.sendRaw(command, safetyContext: strictReadOnly)
         logEvent("MCP query \(command) -> \(resp.replacingOccurrences(of: "\r", with: "\\r"))")
         return resp
+    }
+
+    // MARK: - MCP Scheduler Tuning
+
+    private func mcpSchedulerTuningDictionary(_ tuning: SchedulerTuning) -> [String: Any] {
+        [
+            "heroSecondaryEveryCycles": tuning.heroSecondaryEveryCycles,
+            "fastBatchTimeoutScale": tuning.fastBatchTimeoutScale,
+            "fastFallbackRequestTimeoutSeconds": tuning.fastFallbackRequestTimeoutSeconds,
+            "slowTickMsOverride": tuning.slowTickMsOverride,
+            "slowRequestTimeoutSeconds": tuning.slowRequestTimeoutSeconds,
+            "slowFallbackTimeoutSeconds": tuning.slowFallbackTimeoutSeconds,
+            "slowSecondaryLimit": tuning.slowSecondaryLimit,
+            "customRequestTimeoutSeconds": tuning.customRequestTimeoutSeconds,
+            "demandedCustomTickInterval": tuning.demandedCustomTickInterval,
+            "coolantIntervalTicks": tuning.coolantIntervalTicks
+        ]
+    }
+
+    private func mcpAppSchedulerSettingsDictionary(_ settings: AppSettings) -> [String: Any] {
+        [
+            "pollingIntervalMs": settings.pollingIntervalMs,
+            "tier2Every": settings.tier2Every,
+            "tier3Every": settings.tier3Every,
+            "fastSlowTiering": settings.fastSlowTiering,
+            "smartSensorPolling": settings.smartSensorPolling,
+            "batchMode01": settings.batchMode01,
+            "singleFrameHint": settings.singleFrameHint,
+            "elmSpeedProfile": settings.elmSpeedProfile.rawValue
+        ]
+    }
+
+    private func mcpInt(_ values: [String: Any], _ key: String) -> Int? {
+        guard let raw = values[key], !(raw is Bool) else { return nil }
+        if let value = raw as? Int { return value }
+        if let value = raw as? NSNumber { return value.intValue }
+        if let value = raw as? Double { return Int(value.rounded()) }
+        if let value = raw as? String { return Int(value.trimmingCharacters(in: .whitespacesAndNewlines)) }
+        return nil
+    }
+
+    private func mcpDouble(_ values: [String: Any], _ key: String) -> Double? {
+        guard let raw = values[key], !(raw is Bool) else { return nil }
+        if let value = raw as? Double { return value }
+        if let value = raw as? NSNumber { return value.doubleValue }
+        if let value = raw as? Int { return Double(value) }
+        if let value = raw as? String { return Double(value.trimmingCharacters(in: .whitespacesAndNewlines)) }
+        return nil
+    }
+
+    private func mcpBool(_ values: [String: Any], _ key: String) -> Bool? {
+        guard let raw = values[key] else { return nil }
+        if let value = raw as? Bool { return value }
+        if let value = raw as? String {
+            switch value.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
+            case "true", "1", "yes", "on": return true
+            case "false", "0", "no", "off": return false
+            default: return nil
+            }
+        }
+        return nil
+    }
+
+    private func mcpClampedInt(_ value: Int, lower: Int, upper: Int) -> Int {
+        min(upper, max(lower, value))
+    }
+
+    func mcpGetTuning() async -> [String: Any] {
+        let scheduler = settings.schedulerTuning.sanitized()
+        let diagnostics = await mcpGetDiagnostics()
+        let metricKeys = [
+            "fast_cycle_p50_ms", "fast_cycle_p95_ms", "fast_poll_cycle_ms",
+            "slow_poll_cycle_ms", "priority_poll_ms", "priority_update_interval_ms",
+            "snapshot_stale_values", "snapshot_error_values", "snapshot_unavailable_values",
+            "snapshot_generation", "readout_publish_dropped", "readout_publish_interval_ms"
+        ]
+        var metrics: [String: Any] = [:]
+        for key in metricKeys { metrics[key] = diagnostics[key] ?? NSNull() }
+
+        let baseBatchTimeout = await session?.adaptiveBatchTimeoutSeconds ?? 0.8
+        let effectiveBatchTimeout = baseBatchTimeout * scheduler.fastBatchTimeoutScale
+        let autoSlowTickMs = max(300, settings.pollingIntervalMs * 2)
+        let effectiveSlowTickMs = scheduler.slowTickMsOverride > 0 ? scheduler.slowTickMsOverride : autoSlowTickMs
+
+        return [
+            "saved": true,
+            "persistence_key": "CarOBD.AppSettings.v1",
+            "app_settings": mcpAppSchedulerSettingsDictionary(settings),
+            "tuning": mcpSchedulerTuningDictionary(scheduler),
+            "metrics": metrics,
+            "hero_pids": [
+                ["pid": "0x0C", "name": "RPM"],
+                ["pid": "0x0D", "name": "speed"],
+                ["pid": "0x11", "name": "throttle"]
+            ],
+            "hero_pids_fixed": true,
+            "max_fast_lane_pids": Self.maxFastLanePIDs,
+            "effective_batch_timeout_seconds": effectiveBatchTimeout,
+            "effective_slow_tick_ms": effectiveSlowTickMs,
+            "effective_slow_request_timeout_seconds": scheduler.slowRequestTimeoutSeconds,
+            "effective_custom_request_timeout_seconds": scheduler.customRequestTimeoutSeconds,
+            "bounds": [
+                "pollingIntervalMs": [50, 1500],
+                "heroSecondaryEveryCycles": [1, 12],
+                "fastBatchTimeoutScale": [0.5, 1.5],
+                "fastFallbackRequestTimeoutSeconds": [0.15, 1.5],
+                "slowTickMsOverride": [0, 300, 5000],
+                "slowRequestTimeoutSeconds": [0.3, 2.0],
+                "slowFallbackTimeoutSeconds": [0.1, 1.0],
+                "slowSecondaryLimit": [1, 6],
+                "customRequestTimeoutSeconds": [0.3, 2.0],
+                "demandedCustomTickInterval": [1, 30],
+                "coolantIntervalTicks": [1, 30],
+                "tier2Every": [1, 120],
+                "tier3Every": [1, 240]
+            ],
+            "not_tunable_in_this_version": [
+                "hero PID identity", "maxFastLanePIDs", "mode01 chunkSize",
+                "session .latency/.bulk ordering", "read-only safety"
+            ]
+        ]
+    }
+
+    func mcpSetTuning(values: [String: Any]) async -> [String: Any] {
+        let schedulerKeys = Set([
+            "heroSecondaryEveryCycles", "fastBatchTimeoutScale", "fastFallbackRequestTimeoutSeconds",
+            "slowTickMsOverride", "slowRequestTimeoutSeconds", "slowFallbackTimeoutSeconds",
+            "slowSecondaryLimit", "customRequestTimeoutSeconds", "demandedCustomTickInterval", "coolantIntervalTicks"
+        ])
+        let appKeys = Set([
+            "pollingIntervalMs", "tier2Every", "tier3Every", "fastSlowTiering", "smartSensorPolling",
+            "batchMode01", "singleFrameHint"
+        ])
+        let knownKeys = schedulerKeys.union(appKeys)
+        var appliedKeys: [String] = []
+        var invalidKeys: [String] = []
+        var unknownKeys: [String] = []
+
+        for key in values.keys.sorted() {
+            if !knownKeys.contains(key) { unknownKeys.append(key) }
+        }
+
+        updateSettings { settings in
+            func applyInt(_ key: String, lower: Int, upper: Int, set: (inout AppSettings, Int) -> Void) {
+                guard values.keys.contains(key) else { return }
+                guard let raw = mcpInt(values, key) else { invalidKeys.append(key); return }
+                set(&settings, mcpClampedInt(raw, lower: lower, upper: upper))
+                appliedKeys.append(key)
+            }
+            func applySchedulerInt(_ key: String, set: (inout SchedulerTuning, Int) -> Void) {
+                guard values.keys.contains(key) else { return }
+                guard let raw = mcpInt(values, key) else { invalidKeys.append(key); return }
+                var scheduler = settings.schedulerTuning
+                set(&scheduler, raw)
+                settings.schedulerTuning = scheduler.sanitized()
+                appliedKeys.append(key)
+            }
+            func applySchedulerDouble(_ key: String, set: (inout SchedulerTuning, Double) -> Void) {
+                guard values.keys.contains(key) else { return }
+                guard let raw = mcpDouble(values, key) else { invalidKeys.append(key); return }
+                var scheduler = settings.schedulerTuning
+                set(&scheduler, raw)
+                settings.schedulerTuning = scheduler.sanitized()
+                appliedKeys.append(key)
+            }
+            func applyBool(_ key: String, set: (inout AppSettings, Bool) -> Void) {
+                guard values.keys.contains(key) else { return }
+                guard let raw = mcpBool(values, key) else { invalidKeys.append(key); return }
+                set(&settings, raw)
+                appliedKeys.append(key)
+            }
+
+            applyInt("pollingIntervalMs", lower: 50, upper: 1500) { $0.pollingIntervalMs = $1 }
+            applyInt("tier2Every", lower: 1, upper: 120) { $0.tier2Every = $1 }
+            applyInt("tier3Every", lower: 1, upper: 240) { $0.tier3Every = $1 }
+            applyBool("fastSlowTiering") { $0.fastSlowTiering = $1 }
+            applyBool("smartSensorPolling") { $0.smartSensorPolling = $1 }
+            applyBool("batchMode01") { $0.batchMode01 = $1 }
+            applyBool("singleFrameHint") { $0.singleFrameHint = $1 }
+
+            applySchedulerInt("heroSecondaryEveryCycles") { $0.heroSecondaryEveryCycles = $1 }
+            applySchedulerDouble("fastBatchTimeoutScale") { $0.fastBatchTimeoutScale = $1 }
+            applySchedulerDouble("fastFallbackRequestTimeoutSeconds") { $0.fastFallbackRequestTimeoutSeconds = $1 }
+            applySchedulerInt("slowTickMsOverride") { $0.slowTickMsOverride = $1 }
+            applySchedulerDouble("slowRequestTimeoutSeconds") { $0.slowRequestTimeoutSeconds = $1 }
+            applySchedulerDouble("slowFallbackTimeoutSeconds") { $0.slowFallbackTimeoutSeconds = $1 }
+            applySchedulerInt("slowSecondaryLimit") { $0.slowSecondaryLimit = $1 }
+            applySchedulerDouble("customRequestTimeoutSeconds") { $0.customRequestTimeoutSeconds = $1 }
+            applySchedulerInt("demandedCustomTickInterval") { $0.demandedCustomTickInterval = $1 }
+            applySchedulerInt("coolantIntervalTicks") { $0.coolantIntervalTicks = $1 }
+            settings.schedulerTuning = settings.schedulerTuning.sanitized()
+        }
+
+        var result = await mcpGetTuning()
+        result["applied_keys"] = appliedKeys.sorted()
+        result["invalid_keys"] = invalidKeys.sorted()
+        result["unknown_keys"] = unknownKeys
+        result["ok"] = unknownKeys.isEmpty && invalidKeys.isEmpty
+        return result
+    }
+
+    func mcpResetTuning() async -> [String: Any] {
+        let defaults = AppSettings()
+        updateSettings { settings in
+            settings.schedulerTuning = .default
+            settings.pollingIntervalMs = defaults.pollingIntervalMs
+            settings.tier2Every = defaults.tier2Every
+            settings.tier3Every = defaults.tier3Every
+            settings.fastSlowTiering = defaults.fastSlowTiering
+            settings.smartSensorPolling = defaults.smartSensorPolling
+            settings.batchMode01 = defaults.batchMode01
+            settings.singleFrameHint = defaults.singleFrameHint
+        }
+        var result = await mcpGetTuning()
+        result["reset"] = true
+        return result
+    }
+
+    func mcpExportTuning() async -> [String: Any] {
+        let snapshot = await mcpGetTuning()
+        let payload: [String: Any] = [
+            "format": "carobd-scheduler-tuning-v1",
+            "appSettings": snapshot["app_settings"] ?? [:],
+            "schedulerTuning": snapshot["tuning"] ?? [:],
+            "metricsAtExport": snapshot["metrics"] ?? [:]
+        ]
+        let jsonObject = try? JSONSerialization.data(withJSONObject: payload, options: [.sortedKeys, .prettyPrinted])
+        let json = jsonObject.flatMap { String(data: $0, encoding: .utf8) } ?? "{}"
+        return [
+            "format": "carobd-scheduler-tuning-v1",
+            "saved": true,
+            "persistence_key": "CarOBD.AppSettings.v1",
+            "recommended_filename": "carobd-scheduler-tuning.json",
+            "json": json,
+            "payload": payload,
+            "restore": [
+                "On the same installed app: call carobd_set_tuning with supported appSettings + schedulerTuning fields; restore elmSpeedProfile separately through carobd_control_monitoring set_speed_profile (normal/fast/turbo).",
+                "On a clean rebuild/install: restore persisted settings first, or make a source change applying these values as new defaults, then trigger Codemagic and reinstall.",
+                "Runtime-saved values persist on the same device across rebuilds; a clean install needs restoring or source-committed defaults."
+            ],
+            "codemagic": "A source change requires a new Codemagic build + reinstall. Runtime MCP tuning does not require rebuilding."
+        ]
     }
 
     func mcpGetDiagnostics() async -> [String: Any] {

@@ -48,6 +48,87 @@ public enum ELMSpeedProfile: String, Codable, CaseIterable, Sendable {
     }
 }
 
+public struct SchedulerTuning: Codable, Equatable, Sendable {
+    public var heroSecondaryEveryCycles: Int = 2
+    public var fastBatchTimeoutScale: Double = 1.0
+    public var fastFallbackRequestTimeoutSeconds: Double = 0.4
+    public var slowTickMsOverride: Int = 0          // 0 = derive from polling interval
+    public var slowRequestTimeoutSeconds: Double = 0.8
+    public var slowFallbackTimeoutSeconds: Double = 0.4
+    public var slowSecondaryLimit: Int = 6
+    public var customRequestTimeoutSeconds: Double = 0.8
+    public var demandedCustomTickInterval: Int = 3
+    public var coolantIntervalTicks: Int = 3
+
+    public static let `default` = SchedulerTuning()
+
+    public init(
+        heroSecondaryEveryCycles: Int = 2,
+        fastBatchTimeoutScale: Double = 1.0,
+        fastFallbackRequestTimeoutSeconds: Double = 0.4,
+        slowTickMsOverride: Int = 0,
+        slowRequestTimeoutSeconds: Double = 0.8,
+        slowFallbackTimeoutSeconds: Double = 0.4,
+        slowSecondaryLimit: Int = 6,
+        customRequestTimeoutSeconds: Double = 0.8,
+        demandedCustomTickInterval: Int = 3,
+        coolantIntervalTicks: Int = 3
+    ) {
+        self.heroSecondaryEveryCycles = heroSecondaryEveryCycles
+        self.fastBatchTimeoutScale = fastBatchTimeoutScale
+        self.fastFallbackRequestTimeoutSeconds = fastFallbackRequestTimeoutSeconds
+        self.slowTickMsOverride = slowTickMsOverride
+        self.slowRequestTimeoutSeconds = slowRequestTimeoutSeconds
+        self.slowFallbackTimeoutSeconds = slowFallbackTimeoutSeconds
+        self.slowSecondaryLimit = slowSecondaryLimit
+        self.customRequestTimeoutSeconds = customRequestTimeoutSeconds
+        self.demandedCustomTickInterval = demandedCustomTickInterval
+        self.coolantIntervalTicks = coolantIntervalTicks
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        heroSecondaryEveryCycles = try c.decodeIfPresent(Int.self, forKey: .heroSecondaryEveryCycles) ?? 2
+        fastBatchTimeoutScale = try c.decodeIfPresent(Double.self, forKey: .fastBatchTimeoutScale) ?? 1.0
+        fastFallbackRequestTimeoutSeconds = try c.decodeIfPresent(Double.self, forKey: .fastFallbackRequestTimeoutSeconds) ?? 0.4
+        slowTickMsOverride = try c.decodeIfPresent(Int.self, forKey: .slowTickMsOverride) ?? 0
+        slowRequestTimeoutSeconds = try c.decodeIfPresent(Double.self, forKey: .slowRequestTimeoutSeconds) ?? 0.8
+        slowFallbackTimeoutSeconds = try c.decodeIfPresent(Double.self, forKey: .slowFallbackTimeoutSeconds) ?? 0.4
+        slowSecondaryLimit = try c.decodeIfPresent(Int.self, forKey: .slowSecondaryLimit) ?? 6
+        customRequestTimeoutSeconds = try c.decodeIfPresent(Double.self, forKey: .customRequestTimeoutSeconds) ?? 0.8
+        demandedCustomTickInterval = try c.decodeIfPresent(Int.self, forKey: .demandedCustomTickInterval) ?? 3
+        coolantIntervalTicks = try c.decodeIfPresent(Int.self, forKey: .coolantIntervalTicks) ?? 3
+    }
+
+    public func sanitized() -> SchedulerTuning {
+        var value = self
+        value.heroSecondaryEveryCycles = Self.clampedInt(value.heroSecondaryEveryCycles, lower: 1, upper: 12)
+        value.fastBatchTimeoutScale = Self.clampedDouble(value.fastBatchTimeoutScale, lower: 0.5, upper: 1.5)
+        value.fastFallbackRequestTimeoutSeconds = Self.clampedDouble(value.fastFallbackRequestTimeoutSeconds, lower: 0.15, upper: 1.5)
+        if value.slowTickMsOverride > 0 {
+            value.slowTickMsOverride = Self.clampedInt(value.slowTickMsOverride, lower: 300, upper: 5000)
+        } else if value.slowTickMsOverride < 0 {
+            value.slowTickMsOverride = 0
+        }
+        value.slowRequestTimeoutSeconds = Self.clampedDouble(value.slowRequestTimeoutSeconds, lower: 0.3, upper: 2.0)
+        value.slowFallbackTimeoutSeconds = Self.clampedDouble(value.slowFallbackTimeoutSeconds, lower: 0.1, upper: 1.0)
+        value.slowSecondaryLimit = Self.clampedInt(value.slowSecondaryLimit, lower: 1, upper: 6)
+        value.customRequestTimeoutSeconds = Self.clampedDouble(value.customRequestTimeoutSeconds, lower: 0.3, upper: 2.0)
+        value.demandedCustomTickInterval = Self.clampedInt(value.demandedCustomTickInterval, lower: 1, upper: 30)
+        value.coolantIntervalTicks = Self.clampedInt(value.coolantIntervalTicks, lower: 1, upper: 30)
+        return value
+    }
+
+    private static func clampedInt(_ value: Int, lower: Int, upper: Int) -> Int {
+        min(upper, max(lower, value))
+    }
+
+    private static func clampedDouble(_ value: Double, lower: Double, upper: Double) -> Double {
+        guard value.isFinite else { return lower }
+        return min(upper, max(lower, value))
+    }
+}
+
 public struct AppSettings: Codable, Equatable, Sendable {
     public var temperatureUnit: TemperatureUnitPref = .celsius
     public var speedUnit: SpeedUnitPref = .kmh
@@ -61,6 +142,7 @@ public struct AppSettings: Codable, Equatable, Sendable {
     public var fastSlowTiering: Bool = true  // kept for backwards decode compat
     public var tier2Every: Int = 3           // poll mid-tier PIDs every Nth tick
     public var tier3Every: Int = 15          // poll slow-tier PIDs every Nth tick
+    public var schedulerTuning: SchedulerTuning = .default
     public var autoConnectLastDevice: Bool = false
     public var selectedCatalogTitle: String = "Hyundai_i20_1.0_Turbo_BI3"
     public var safeReadOnlyMode: Bool = true
@@ -89,6 +171,7 @@ public struct AppSettings: Codable, Equatable, Sendable {
         fastSlowTiering = try c.decodeIfPresent(Bool.self, forKey: .fastSlowTiering) ?? true
         tier2Every = try c.decodeIfPresent(Int.self, forKey: .tier2Every) ?? 3
         tier3Every = try c.decodeIfPresent(Int.self, forKey: .tier3Every) ?? 15
+        schedulerTuning = try c.decodeIfPresent(SchedulerTuning.self, forKey: .schedulerTuning)?.sanitized() ?? .default
         autoConnectLastDevice = try c.decodeIfPresent(Bool.self, forKey: .autoConnectLastDevice) ?? false
         selectedCatalogTitle = try c.decodeIfPresent(String.self, forKey: .selectedCatalogTitle) ?? "Hyundai_i20_1.0_Turbo_BI3"
         safeReadOnlyMode = try c.decodeIfPresent(Bool.self, forKey: .safeReadOnlyMode) ?? true
