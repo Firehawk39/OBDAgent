@@ -90,7 +90,7 @@ public final class MCPRouter: @unchecked Sendable {
             return makeResult(id: reqId, result: [
                 "protocolVersion": "2024-11-05",
                 "capabilities": ["tools": [:]],
-                "serverInfo": ["name": "carobd-ios", "version": "1.2"]
+                "serverInfo": ["name": "carobd-ios", "version": "1.3"]
             ])
 
         case "notifications/initialized":

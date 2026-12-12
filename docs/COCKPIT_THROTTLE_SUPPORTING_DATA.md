@@ -3,7 +3,7 @@
 **Report written:** `2026-12-10T20:06:40Z` (UTC)
 **Capture type:** successful read-only samples from this session; not a complete current snapshot
 **Source:** read-only MCP checks against the CarOBD app at `http://192.168.1.9:8765/mcp`
-**App server:** `carobd-ios`, version `1.2`, reported on an earlier successful check
+**App server:** `carobd-ios`, version `1.3`, reported on an earlier successful check
 **Related checklist:** `docs/CAR_SESSION_CHECKLIST.md` → **Cockpit Throttle — Focused Checklist**
 **Related source checklist:** repository inspection of `ContentView`, `DashboardView`, `CarOBDApp`, `ELM327Session`, `PIDRegistry`, and `AppTheme`
 **Scope:** diagnostic evidence only; no DTC clearing, actuator commands, ECU coding, calibration, or vehicle writes.
