@@ -23,7 +23,7 @@ public struct FuelDistanceBucket: Codable, Sendable, Equatable {
     }
 }
 
-public struct CalculatedSensorSnapshot: Sendable {
+public struct CalculatedSensorSnapshot: Sendable, Equatable {
     public var valuesByName: [String: Double] = [:]
     public var valuesByPIDId: [Int: Double] = [:]
 
