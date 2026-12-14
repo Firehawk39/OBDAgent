@@ -29,7 +29,7 @@ struct VehicleTabView: View {
                                 Text("2022 Hyundai i20 N Line")
                                     .font(CSTheme.textFont(size: 16, weight: .bold))
                                     .foregroundColor(CSTheme.textPrimary)
-                                Text("1.0 T-GDI \u{2022} BI3 \u{2022} iMT \u{2022} \(Int(vm.effectiveOdometerKm)) km")
+                                Text("1.0 T-GDI • BI3 • iMT • \(Int(vm.effectiveOdometerKm)) km")
                                     .font(CSTheme.textFont(size: 12, weight: .regular))
                                     .foregroundColor(CSTheme.textSecondary)
                             }
@@ -39,43 +39,6 @@ struct VehicleTabView: View {
                                     vm.disconnect()
                                 } else {
                                     showConnectionSheet = true
-                        NavigationLink(destination: DataRecordingView()) {
-                            CSHomeTile(title: "Live Data", systemImage: "chart.xyaxis.line", tint: CSTheme.amber, compact: isLandscape)
-                        }
-                        NavigationLink(destination: AllSensorsView()) {
-                            CSHomeTile(title: "All Sensors", systemImage: "list.bullet.rectangle.portrait", tint: CSTheme.amber, badge: "\(PIDRegistry.standardPIDs.count + vm.customPIDs.count)", compact: isLandscape)
-                        }
-                        NavigationLink(destination: DTCView()) {
-                            CSHomeTile(title: "Trouble Codes", systemImage: "exclamationmark.triangle", tint: vm.dtcs.isEmpty ? CSTheme.amber : CSTheme.disconnectRed, badge: vm.dtcs.isEmpty ? nil : "\(vm.dtcs.count)", compact: isLandscape)
-                        }
-                        NavigationLink(destination: SpeedTestView()) {
-                            CSHomeTile(title: "0\u{2013}100 Timer", systemImage: "stopwatch", tint: CSTheme.amber, compact: isLandscape)
-                        }
-                        NavigationLink(destination: ECUInfoView()) {
-                            CSHomeTile(title: "ECU Info", systemImage: "cpu", tint: CSTheme.amber, compact: isLandscape)
-                        }
-                        NavigationLink(destination: TerminalView()) {
-                            CSHomeTile(title: "Terminal", systemImage: "terminal", tint: CSTheme.amber, compact: isLandscape)
-                        }
-                        NavigationLink(destination: MCPBridgeView()) {
-                            CSHomeTile(title: "MCP Bridge", systemImage: "network", tint: vm.mcpEnabled ? CSTheme.connectGreen : CSTheme.amber, badge: vm.mcpEnabled ? "ON" : nil, compact: isLandscape)
-                        }
-                        NavigationLink(destination: PerformanceHUDView()) {
-                            CSHomeTile(title: "Perf HUD", systemImage: "speedometer", tint: CSTheme.cyanAccent, badge: "SE1", compact: isLandscape)
-                        }
-                        NavigationLink(destination: SettingsAndToolsView()) {
-                            CSHomeTile(title: "Settings", systemImage: "gearshape.fill", tint: CSTheme.amber, compact: isLandscape)
-                        }
-                    }
-                }
-                .padding(12)
-            }
-        }
-        .navigationTitle("Vehicle")
-        .navigationBarTitleDisplayMode(.inline)
-    }
-}
-
                                 }
                             }
                             .font(CSTheme.textFont(size: 12, weight: .bold))
@@ -109,3 +72,39 @@ struct VehicleTabView: View {
                     .csCard()
 
                     LazyVGrid(columns: gridColumns, spacing: 10) {
+                        NavigationLink(destination: DataRecordingView()) {
+                            CSHomeTile(title: "Live Data", systemImage: "chart.xyaxis.line", tint: CSTheme.amber, compact: isLandscape)
+                        }
+                        NavigationLink(destination: AllSensorsView()) {
+                            CSHomeTile(title: "All Sensors", systemImage: "list.bullet.rectangle.portrait", tint: CSTheme.amber, badge: "\(PIDRegistry.standardPIDs.count + vm.customPIDs.count)", compact: isLandscape)
+                        }
+                        NavigationLink(destination: DTCView()) {
+                            CSHomeTile(title: "Trouble Codes", systemImage: "exclamationmark.triangle", tint: vm.dtcs.isEmpty ? CSTheme.amber : CSTheme.disconnectRed, badge: vm.dtcs.isEmpty ? nil : "\(vm.dtcs.count)", compact: isLandscape)
+                        }
+                        NavigationLink(destination: SpeedTestView()) {
+                            CSHomeTile(title: "0–100 Timer", systemImage: "stopwatch", tint: CSTheme.amber, compact: isLandscape)
+                        }
+                        NavigationLink(destination: ECUInfoView()) {
+                            CSHomeTile(title: "ECU Info", systemImage: "cpu", tint: CSTheme.amber, compact: isLandscape)
+                        }
+                        NavigationLink(destination: TerminalView()) {
+                            CSHomeTile(title: "Terminal", systemImage: "terminal", tint: CSTheme.amber, compact: isLandscape)
+                        }
+                        NavigationLink(destination: MCPBridgeView()) {
+                            CSHomeTile(title: "MCP Bridge", systemImage: "network", tint: vm.mcpEnabled ? CSTheme.connectGreen : CSTheme.amber, badge: vm.mcpEnabled ? "ON" : nil, compact: isLandscape)
+                        }
+                        NavigationLink(destination: PerformanceHUDView()) {
+                            CSHomeTile(title: "Perf HUD", systemImage: "speedometer", tint: CSTheme.cyanAccent, badge: "SE1", compact: isLandscape)
+                        }
+                        NavigationLink(destination: SettingsAndToolsView()) {
+                            CSHomeTile(title: "Settings", systemImage: "gearshape.fill", tint: CSTheme.amber, compact: isLandscape)
+                        }
+                    }
+                }
+                .padding(12)
+            }
+        }
+        .navigationTitle("Vehicle")
+        .navigationBarTitleDisplayMode(.inline)
+    }
+}
