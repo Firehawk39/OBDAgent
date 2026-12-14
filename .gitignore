@@ -17,6 +17,7 @@ local_data/
 .kiro/
 common.md
 OpenCode.md
+CHRONICLE.md
 
 # Internal AI/agent working docs (not part of the product)
 docs/AI_HANDOFF.md

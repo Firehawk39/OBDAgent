@@ -53,6 +53,7 @@ public protocol MCPToolDelegate: AnyObject, Sendable {
     func mcpSetTuning(values: [String: Any]) async -> [String: Any]
     func mcpResetTuning() async -> [String: Any]
     func mcpExportTuning() async -> [String: Any]
+    func mcpExportAll(includeRawTelemetryCSV: Bool) async -> [String: Any]
 }
 
 public extension MCPToolDelegate {
@@ -66,6 +67,7 @@ public extension MCPToolDelegate {
     func mcpSetTuning(values: [String: Any]) async -> [String: Any] { ["status": "unavailable"] }
     func mcpResetTuning() async -> [String: Any] { ["status": "unavailable"] }
     func mcpExportTuning() async -> [String: Any] { ["status": "unavailable"] }
+    func mcpExportAll(includeRawTelemetryCSV: Bool) async -> [String: Any] { ["status": "unavailable"] }
 }
 
 /// Pure-Swift JSON-RPC 2.0 handler implementing the MCP tool protocol (zero external dependencies).
@@ -186,6 +188,19 @@ public final class MCPRouter: @unchecked Sendable {
                         "name": "carobd_export_tuning",
                         "description": "Export current persisted scheduler settings as JSON plus a restore workflow; no vehicle commands or source mutation.",
                         "inputSchema": ["type": "object", "properties": [:]]
+                    ],
+                    [
+                        "name": "carobd_export_all",
+                        "description": "Export all non-hidden app state in one payload: status, diagnostics, live PIDs, DTCs, logs, tuning, trips, fuel logs, maintenance items, coding backups, calculated buckets, and optional telemetry CSV.",
+                        "inputSchema": [
+                            "type": "object",
+                            "properties": [
+                                "include_csv": [
+                                    "type": "boolean",
+                                    "description": "Include recorded telemetry CSV string when samples exist (default true)."
+                                ]
+                            ]
+                        ]
                     ]
                 ]
             ])
@@ -302,6 +317,11 @@ public final class MCPRouter: @unchecked Sendable {
         case "carobd_export_tuning":
             let exported = await delegate.mcpExportTuning()
             return makeToolJSON(id: id, object: exported)
+
+        case "carobd_export_all":
+            let includeCSV = (args["include_csv"] as? Bool) ?? true
+            let exportedAll = await delegate.mcpExportAll(includeRawTelemetryCSV: includeCSV)
+            return makeToolJSON(id: id, object: exportedAll)
 
         default:
             return makeError(id: id, code: -32602, message: "Unknown tool: \(name)")

@@ -210,7 +210,7 @@ struct FreeformDashboardCanvas: View {
                     }
                 } label: {
                     Label("Theme", systemImage: "paintpalette")
-                        .font(.caption.weight(.semibold))
+                        .font(CSTheme.textFont(size: 12, weight: .semibold))
                         .padding(.horizontal, 10)
                         .padding(.vertical, 6)
                         .background(Color.secondary.opacity(0.15))
@@ -246,20 +246,20 @@ struct FreeformDashboardCanvas: View {
                         }
                     } label: {
                         Label("Template", systemImage: "square.grid.2x2")
-                            .font(.caption.weight(.semibold))
+                            .font(CSTheme.textFont(size: 12, weight: .semibold))
                     }
                     Button {
                         showAddWidget = true
                     } label: {
                         Label("Add", systemImage: "plus.circle.fill")
-                            .font(.caption.weight(.semibold))
+                            .font(CSTheme.textFont(size: 12, weight: .semibold))
                     }
                 }
 
                 Button(isEditing ? "Done" : "Edit Layout") {
                     isEditing.toggle()
                 }
-                .font(.caption.weight(.bold))
+                .font(CSTheme.textFont(size: 12, weight: .bold))
                 .padding(.horizontal, 10)
                 .padding(.vertical, 6)
                 .background(isEditing ? Color.accentColor : Color.secondary.opacity(0.15))
@@ -269,7 +269,7 @@ struct FreeformDashboardCanvas: View {
 
             if isEditing {
                 Text("Drag widgets to reposition. Tap any widget to resize, restyle, or remove.")
-                    .font(.caption2)
+                    .font(CSTheme.textFont(size: 11, weight: .regular))
                     .foregroundColor(.secondary)
             }
 
@@ -382,7 +382,7 @@ struct FreeformDashboardCanvas: View {
 
         VStack(spacing: 6) {
             Text(widget.title)
-                .font(.caption.weight(.semibold))
+                .font(CSTheme.textFont(size: 12, weight: .semibold))
                 .foregroundColor(theme.isDarkCanvas ? .white.opacity(0.8) : .secondary)
                 .lineLimit(1)
 
@@ -402,11 +402,11 @@ struct FreeformDashboardCanvas: View {
                         .rotationEffect(.degrees(90))
                     VStack(spacing: 1) {
                         Text(String(format: "%.0f", f.value))
-                            .font(.title3.bold())
+                            .font(CSTheme.headFont(size: 20, weight: .bold))
                             .monospacedDigit()
                             .foregroundColor(foreground)
                         Text(f.unit)
-                            .font(.caption2)
+                            .font(CSTheme.textFont(size: 11, weight: .regular))
                             .foregroundColor(theme.isDarkCanvas ? .white.opacity(0.7) : .secondary)
                     }
                 }
@@ -419,7 +419,7 @@ struct FreeformDashboardCanvas: View {
                     .monospacedDigit()
                     .foregroundColor(theme.primaryAccent)
                 Text(f.unit)
-                    .font(.caption2)
+                    .font(CSTheme.textFont(size: 11, weight: .regular))
                     .foregroundColor(theme.isDarkCanvas ? .white.opacity(0.7) : .secondary)
                 Text(String(format: "%.0f – %.0f", widget.minValue, widget.maxValue))
                     .font(CSTheme.textFont(size: 9.5, weight: .medium))
@@ -430,7 +430,7 @@ struct FreeformDashboardCanvas: View {
             case .horizontalBar:
                 Spacer(minLength: 2)
                 Text(f.text)
-                    .font(.subheadline.bold())
+                    .font(CSTheme.textFont(size: 15, weight: .bold))
                     .monospacedDigit()
                     .foregroundColor(foreground)
                 GeometryReader { geo in
@@ -448,7 +448,7 @@ struct FreeformDashboardCanvas: View {
                 let histKey = widget.isStandardPID ? "STD_\(widget.pidKey.uppercased())" : "CUST_\(widget.pidKey)"
                 let pts = vm.uiSensorHistories[histKey] ?? []
                 Text(f.text)
-                    .font(.subheadline.bold())
+                    .font(CSTheme.textFont(size: 15, weight: .bold))
                     .monospacedDigit()
                     .foregroundColor(theme.primaryAccent)
                 GeometryReader { geo in
@@ -573,7 +573,7 @@ private struct AddCanvasWidgetSheet: View {
                             HStack {
                                 Text(pid.name).foregroundColor(.primary)
                                 Spacer()
-                                Text(pid.unit).font(.caption).foregroundColor(.secondary)
+                                Text(pid.unit).font(CSTheme.textFont(size: 12, weight: .regular)).foregroundColor(.secondary)
                             }
                         }
                     }
@@ -602,7 +602,7 @@ private struct AddCanvasWidgetSheet: View {
                             HStack {
                                 Text(pid.name).foregroundColor(.primary)
                                 Spacer()
-                                Text(pid.unitLabel).font(.caption).foregroundColor(.secondary)
+                                Text(pid.unitLabel).font(CSTheme.textFont(size: 12, weight: .regular)).foregroundColor(.secondary)
                             }
                         }
                     }

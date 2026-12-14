@@ -99,6 +99,16 @@ const TOOLS = [
     name: 'carobd_export_tuning',
     description: 'Export current persisted scheduler settings as JSON plus restore/rebuild workflow.',
     inputSchema: { type: 'object', properties: {} }
+  },
+  {
+    name: 'carobd_export_all',
+    description: 'Export all app state over MCP: status, live PIDs, DTCs, diagnostics, health check, tuning, full logs, saved trips, fuel logs, maintenance items, coding backups, calculated buckets, and optional telemetry CSV.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        include_csv: { type: 'boolean', description: 'Include recorded telemetry CSV when available (default true)' }
+      }
+    }
   }
 ];
 

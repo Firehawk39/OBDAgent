@@ -1,4 +1,5 @@
 import SwiftUI
+import UniformTypeIdentifiers
 import CarOBDCore
 
 // MARK: - Settings Root Page
@@ -71,6 +72,15 @@ struct SettingsAndToolsView: View {
                             subtitle: vm.mcpEnabled ? vm.mcpEndpointText : "Off",
                             systemImage: "network",
                             tint: Color(red: 0.0, green: 0.78, blue: 0.33)
+                        )
+                    }
+
+                    NavigationLink(destination: DataBackupSettingsPage()) {
+                        CSSettingsRow(
+                            title: "Export & Import All Data",
+                            subtitle: "\(vm.savedTrips.count) trips • \(vm.fuelLogs.count) fuel • \(vm.maintenanceItems.count) care",
+                            systemImage: "square.and.arrow.up.on.square.fill",
+                            tint: CSTheme.brandBlue
                         )
                     }
 
@@ -461,5 +471,114 @@ private struct AboutAppPage: View {
         }
         .navigationTitle("Information")
         .navigationBarTitleDisplayMode(.inline)
+    }
+}
+
+// MARK: - Sub-Page: Export & Import All Data
+
+private struct DataBackupSettingsPage: View {
+    @EnvironmentObject var vm: OBDViewModel
+    @Environment(\.carobdThemeStamp) private var themeStamp
+    @State private var exportURL: URL?
+    @State private var showShareSheet = false
+    @State private var showImporter = false
+    @State private var statusMessage: String?
+    @State private var isError = false
+    @State private var isExporting = false
+
+    var body: some View {
+        let accent = csAccentColor(for: themeStamp)
+
+        ZStack {
+            CSTheme.background.ignoresSafeArea()
+            ScrollView {
+                VStack(spacing: 12) {
+                    VStack(alignment: .leading, spacing: 10) {
+                        Text("FULL APP BACKUP (.JSON)")
+                            .font(CSTheme.textFont(size: 11, weight: .bold))
+                            .foregroundColor(CSTheme.textSecondary)
+
+                        Text("Exports trips (with GPS routes & telemetry), fuel logs, maintenance items, coding backups, odometer, scheduler tuning, and logs into one JSON file.")
+                            .font(CSTheme.textFont(size: 12.5, weight: .regular))
+                            .foregroundColor(CSTheme.textSecondary)
+
+                        Button {
+                            isExporting = true
+                            statusMessage = nil
+                            Task {
+                                let url = await vm.exportAllAppDataFileURL()
+                                isExporting = false
+                                if let url {
+                                    exportURL = url
+                                    showShareSheet = true
+                                    statusMessage = "Prepared \(url.lastPathComponent)"
+                                    isError = false
+                                } else {
+                                    statusMessage = "Failed to encode backup JSON."
+                                    isError = true
+                                }
+                            }
+                        } label: {
+                            HStack {
+                                Image(systemName: "square.and.arrow.up")
+                                Text(isExporting ? "Preparing Backup…" : "Export All Data (.json)")
+                            }
+                            .font(CSTheme.textFont(size: 14, weight: .bold))
+                            .foregroundColor(.black)
+                            .frame(maxWidth: .infinity, minHeight: 44)
+                            .background(accent)
+                            .cornerRadius(10)
+                        }
+                        .disabled(isExporting)
+
+                        Button {
+                            showImporter = true
+                        } label: {
+                            HStack {
+                                Image(systemName: "square.and.arrow.down")
+                                Text("Import Backup (.json)")
+                            }
+                            .font(CSTheme.textFont(size: 14, weight: .bold))
+                            .foregroundColor(CSTheme.textPrimary)
+                            .frame(maxWidth: .infinity, minHeight: 44)
+                            .background(CSTheme.surfaceElevated)
+                            .cornerRadius(10)
+                            .overlay(RoundedRectangle(cornerRadius: 10).stroke(CSTheme.border, lineWidth: 1))
+                        }
+
+                        if let statusMessage {
+                            Text(statusMessage)
+                                .font(CSTheme.textFont(size: 12.5, weight: .medium))
+                                .foregroundColor(isError ? CSTheme.disconnectRed : CSTheme.connectGreen)
+                        }
+                    }
+                    .padding(14)
+                    .csCard()
+                }
+                .padding(12)
+            }
+        }
+        .navigationTitle("Export & Import All Data")
+        .navigationBarTitleDisplayMode(.inline)
+        .sheet(isPresented: $showShareSheet) {
+            if let exportURL {
+                CSShareSheet(items: [exportURL])
+            }
+        }
+        .fileImporter(isPresented: $showImporter, allowedContentTypes: [.json]) { result in
+            switch result {
+            case .success(let url):
+                do {
+                    statusMessage = try vm.importAllAppData(from: url)
+                    isError = false
+                } catch {
+                    statusMessage = "Import failed: \(error.localizedDescription)"
+                    isError = true
+                }
+            case .failure(let err):
+                statusMessage = "Import cancelled: \(err.localizedDescription)"
+                isError = true
+            }
+        }
     }
 }

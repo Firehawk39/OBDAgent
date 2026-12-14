@@ -93,25 +93,179 @@ final class GPSRouteManager: NSObject, ObservableObject, CLLocationManagerDelega
               let p = placemarks.first else {
             return nil
         }
-        let parts = [p.subLocality, p.locality].compactMap { $0 }.filter { !$0.isEmpty }
-        if !parts.isEmpty { return parts.joined(separator: ", ") }
-        return p.name
+        // Street-level: thoroughfare + subThoroughfare (or placemark name) combined with the city,
+        // e.g. "Via di Città 24, Siena" instead of just "Siena".
+        let streetParts = [p.thoroughfare, p.subThoroughfare].compactMap { $0 }.filter { !$0.isEmpty }
+        let street: String? = !streetParts.isEmpty
+            ? streetParts.joined(separator: " ")
+            : (p.name ?? nil)
+        let cityParts = [p.subLocality, p.locality].compactMap { $0 }.filter { !$0.isEmpty }
+        let city: String? = !cityParts.isEmpty
+            ? cityParts.joined(separator: ", ")
+            : (p.administrativeArea ?? nil)
+        switch (street, city) {
+        case (let s?, let c?): return "\(s), \(c)"
+        case (let s?, nil): return s
+        case (nil, let c?): return c
+        case (nil, nil): return p.name
+        }
     }
 }
 
-struct RouteMapView: UIViewRepresentable {
+// MARK: - Speed-gradient trip map
+
+/// Shared green → yellow → orange → red color scale used by both the route
+/// polyline renderer and the legend, so the two always agree on what a color means.
+enum RouteSpeedColor {
+    static let stops: [(position: Double, color: UIColor)] = [
+        (0.00, UIColor(red: 0.13, green: 0.77, blue: 0.37, alpha: 1)),
+        (0.50, UIColor(red: 0.99, green: 0.76, blue: 0.04, alpha: 1)),
+        (0.75, UIColor(red: 0.96, green: 0.49, blue: 0.13, alpha: 1)),
+        (1.00, UIColor(red: 0.90, green: 0.22, blue: 0.20, alpha: 1))
+    ]
+
+    static func color(for t: Double) -> UIColor {
+        let v = min(1.0, max(0.0, t))
+        guard v > stops.first!.position else { return stops.first!.color }
+        guard v < stops.last!.position else { return stops.last!.color }
+        for i in 0..<(stops.count - 1) where v >= stops[i].position && v <= stops[i + 1].position {
+            let span = stops[i + 1].position - stops[i].position
+            let f = span > 0 ? (v - stops[i].position) / span : 0
+            return mix(stops[i].color, stops[i + 1].color, CGFloat(f))
+        }
+        return stops.last!.color
+    }
+
+    private static func mix(_ a: UIColor, _ b: UIColor, _ f: CGFloat) -> UIColor {
+        var ar: CGFloat = 0, ag: CGFloat = 0, ab: CGFloat = 0
+        var br: CGFloat = 0, bg: CGFloat = 0, bb: CGFloat = 0
+        a.getRed(&ar, green: &ag, blue: &ab, alpha: nil)
+        b.getRed(&br, green: &bg, blue: &bb, alpha: nil)
+        return UIColor(red: ar + (br - ar) * f, green: ag + (bg - ag) * f, blue: ab + (bb - ab) * f, alpha: 1)
+    }
+}
+
+/// Start/End route endpoint pin (green start, red finish).
+final class TripEndpointAnnotation: NSObject, MKAnnotation {
+    let isStart: Bool
+    let coordinate: CLLocationCoordinate2D
+    let title: String?
+    var subtitle: String? { get { nil } }
+
+    init(coordinate: CLLocationCoordinate2D, isStart: Bool, title: String) {
+        self.coordinate = coordinate
+        self.isStart = isStart
+        self.title = title
+    }
+}
+
+/// Moving Point A → Point B arrow that sweeps once along the route when the trip map appears.
+final class TripArrowAnnotation: NSObject, MKAnnotation {
+    @objc dynamic var coordinate: CLLocationCoordinate2D
+    var title: String? { nil }
+    var subtitle: String? { nil }
+    init(coordinate: CLLocationCoordinate2D) { self.coordinate = coordinate }
+}
+
+/// Draws the trip polyline as a per-segment speed gradient (green → red).
+final class SpeedGradientPolylineRenderer: MKPolylineRenderer {
+    private let points: [MKMapPoint]
+    private let speedsKmh: [Double]
+    private let maxSpeedKmh: Double
+
+    init(polyline: MKPolyline, points: [MKMapPoint], speedsKmh: [Double], maxSpeedKmh: Double) {
+        self.points = points
+        self.speedsKmh = speedsKmh
+        self.maxSpeedKmh = maxSpeedKmh
+        super.init(polyline: polyline)
+    }
+
+    required init(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    override func draw(_ mapRect: MKMapRect, zoomScale: MKZoomScale, in context: CGContext) {
+        guard points.count >= 2 else { return }
+        let width = max(3.0 / zoomScale, min(14.0 / zoomScale, MKRoadWidthAtZoomScale(zoomScale) * 1.4))
+        context.setLineCap(.round)
+        context.setLineJoin(.round)
+        let hasSpeeds = !speedsKmh.isEmpty
+        let maxRef = maxSpeedKmh > 0.01 ? maxSpeedKmh : 1
+
+        // Pass 0: subtle dark halo for contrast over any map style.
+        context.setLineWidth(width * 1.7)
+        context.setStrokeColor(UIColor(white: 0, alpha: 0.22).cgColor)
+        for i in 0..<(points.count - 1) {
+            context.beginPath()
+            context.move(to: map(points[i]))
+            context.addLine(to: map(points[i + 1]))
+            context.strokePath()
+        }
+
+        // Pass 1: per-segment speed color (mid-scale when there's no speed data).
+        context.setLineWidth(width)
+        for i in 0..<(points.count - 1) {
+            let t: Double
+            if hasSpeeds {
+                let speed = (i < speedsKmh.count) ? speedsKmh[i] : 0
+                t = maxRef > 0 ? min(1.0, max(0.0, speed / maxRef)) : 0.5
+            } else {
+                t = 0.5
+            }
+            context.setStrokeColor(RouteSpeedColor.color(for: t).cgColor)
+            context.beginPath()
+            context.move(to: map(points[i]))
+            context.addLine(to: map(points[i + 1]))
+            context.strokePath()
+        }
+    }
+}
+
+// MARK: - SwiftUI trip map
+
+struct RouteMapUIView: UIViewRepresentable {
     let coordinates: [CLLocationCoordinate2D]
-    var startTitle: String = "Point A (Start)"
-    var endTitle: String = "Point B (End)"
+    var startTitle: String
+    var endTitle: String
+    var speedsKmh: [Double]
+    var maxSpeedKmh: Double
+
+    init(coordinates: [CLLocationCoordinate2D], startTitle: String, endTitle: String, speedsKmh: [Double], maxSpeedKmh: Double) {
+        self.coordinates = coordinates
+        self.startTitle = startTitle
+        self.endTitle = endTitle
+        self.speedsKmh = speedsKmh
+        self.maxSpeedKmh = maxSpeedKmh
+    }
+
+    /// Stable identity of the drawn route so `updateUIView` can skip redundant work
+    /// (e.g. switching OBD chart channels in `TripDetailView` must not re-fit the map).
+    private var routeSignature: String {
+        var lat = 0.0, lon = 0.0
+        for c in coordinates { lat += c.latitude; lon += c.longitude }
+        return "\(coordinates.count)|\(lat)|\(lon)|\(speedsKmh.count)|\(maxSpeedKmh)|\(startTitle)|\(endTitle)"
+    }
 
     func makeUIView(context: Context) -> MKMapView {
         let map = MKMapView()
         map.delegate = context.coordinator
-        map.showsUserLocation = true
+        map.showsUserLocation = false
+        map.pointOfInterestFilter = .excludingAll
+        // Dark / muted map styling (plan Step 2.2) that follows the app theme.
+        map.mapType = .mutedStandard
+        map.overrideUserInterfaceStyle = CSTheme.isLight ? .light : .dark
+        map.showsCompass = false
+        map.showsScale = false
         return map
     }
 
     func updateUIView(_ map: MKMapView, context: Context) {
+        guard context.coordinator.appliedSignature != routeSignature else { return }
+        context.coordinator.appliedSignature = routeSignature
+        context.coordinator.speedsKmh = speedsKmh
+        context.coordinator.maxSpeedKmh = maxSpeedKmh
+        context.coordinator.startTitle = startTitle
+        context.coordinator.endTitle = endTitle
+
+        context.coordinator.stopAnimation()
         map.removeOverlays(map.overlays)
         map.removeAnnotations(map.annotations)
         guard !coordinates.isEmpty else { return }
@@ -120,37 +274,275 @@ struct RouteMapView: UIViewRepresentable {
         map.addOverlay(polyline)
 
         if let first = coordinates.first {
-            let startPin = MKPointAnnotation()
-            startPin.coordinate = first
-            startPin.title = startTitle
-            map.addAnnotation(startPin)
+            map.addAnnotation(TripEndpointAnnotation(coordinate: first, isStart: true, title: startTitle))
         }
         if let last = coordinates.last, coordinates.count > 1 {
-            let endPin = MKPointAnnotation()
-            endPin.coordinate = last
-            endPin.title = endTitle
-            map.addAnnotation(endPin)
+            map.addAnnotation(TripEndpointAnnotation(coordinate: last, isStart: false, title: endTitle))
         }
-
+        
+        context.coordinator.startAnimation(on: map, coordinates: coordinates)
+        
         let rect = polyline.boundingMapRect
         if !rect.isNull && !rect.isEmpty {
             map.setVisibleMapRect(rect, edgePadding: UIEdgeInsets(top: 32, left: 32, bottom: 32, right: 32), animated: true)
         }
     }
 
-    func makeCoordinator() -> Coordinator {
-        Coordinator()
-    }
+    func makeCoordinator() -> Coordinator { Coordinator() }
 
     final class Coordinator: NSObject, MKMapViewDelegate {
-        func mapView(_ mapView: MKMapView, rendererFor overlay: MKOverlay) -> MKOverlayRenderer {
-            if let poly = overlay as? MKPolyline {
-                let renderer = MKPolylineRenderer(polyline: poly)
-                renderer.strokeColor = .systemBlue
-                renderer.lineWidth = 4
-                return renderer
+        var appliedSignature: String?
+        var appliedSignature: String?
+        var speedsKmh: [Double] = []
+        var maxSpeedKmh: Double = 0
+        var startTitle: String = "Point A (Start)"
+        var endTitle: String = "Point B (End)"
+        var displayLink: CADisplayLink?
+        var arrowAnnotation: TripArrowAnnotation?
+        var animationStartTime: CFTimeInterval?
+        var currentCoordinates: [CLLocationCoordinate2D] = []
+
+        func stopAnimation() {
+            displayLink?.invalidate()
+            displayLink = nil
+            arrowAnnotation = nil
+        }
+
+        func startAnimation(on map: MKMapView, coordinates: [CLLocationCoordinate2D]) {
+            stopAnimation()
+            guard coordinates.count > 1 else { return }
+            
+            currentCoordinates = coordinates
+            let startCoord = coordinates[0]
+            arrowAnnotation = TripArrowAnnotation(coordinate: startCoord)
+            if let arrow = arrowAnnotation {
+                map.addAnnotation(arrow)
             }
-            return MKOverlayRenderer(overlay: overlay)
+            
+            animationStartTime = CACurrentMediaTime()
+            displayLink = CADisplayLink(target: self, selector: #selector(handleDisplayLink))
+            displayLink?.add(to: .main, forMode: .common)
+        }
+
+        @objc func handleDisplayLink(link: CADisplayLink) {
+            guard let startTime = animationStartTime,
+                  let arrow = arrowAnnotation,
+                  !currentCoordinates.isEmpty else { return }
+            
+            let elapsed = link.timestamp - startTime
+            let duration: CFTimeInterval = 3.0 // 3 seconds for the sweep
+            let progress = min(1.0, elapsed / duration)
+            
+            if progress >= 1.0 {
+                stopAnimation()
+                return
+            }
+            
+            // Interpolate position
+            let totalSegments = Double(currentCoordinates.count - 1)
+            let currentSegmentFloat = progress * totalSegments
+            let index = Int(floor(currentSegmentFloat))
+            let segmentProgress = currentSegmentFloat - Double(index)
+            
+            let p1 = currentCoordinates[index]
+            let p2 = currentCoordinates[index + 1]
+            
+            let lat = p1.latitude + (p2.latitude - p1.latitude) * segmentProgress
+            let lon = p1.longitude + (p2.longitude - p1.longitude) * segmentProgress
+            
+            arrow.coordinate = CLLocationCoordinate2D(latitude: lat, longitude: lon)
+        }
+
+        var speedsKmh: [Double] = []
+        var maxSpeedKmh: Double = 0
+        var startTitle: String = "Point A (Start)"
+        var endTitle: String = "Point B (End)"
+
+        func mapView(_ mapView: MKMapView, rendererFor overlay: MKOverlay) -> MKOverlayRenderer {
+            guard let poly = overlay as? MKPolyline else { return MKOverlayRenderer(overlay: overlay) }
+            var pts: [MKMapPoint] = []
+            pts.reserveCapacity(poly.pointCount)
+            for i in 0..<poly.pointCount { pts.append(poly.point(at: i)) }
+            return SpeedGradientPolylineRenderer(polyline: poly, points: pts, speedsKmh: speedsKmh, maxSpeedKmh: maxSpeedKmh)
+        }
+
+        func mapView(_ mapView: MKMapView, viewFor annotation: MKAnnotation) -> MKAnnotationView? {
+            if let arrow = annotation as? TripArrowAnnotation {
+                let reuseID = "CS_TRIP_ARROW"
+                let view = mapView.dequeueReusableAnnotationView(withIdentifier: reuseID) ?? MKAnnotationView(annotation: arrow, reuseIdentifier: reuseID)
+                view.frame = CGRect(x: 0, y: 0, width: 24, height: 24)
+                view.image = Self.arrowImage()
+                return view
+            }
+            
+            guard let endpoint = annotation as? TripEndpointAnnotation else { return nil }
+            let reuseID = endpoint.isStart ? "CS_TRIP_START" : "CS_TRIP_END"
+            let view = MKAnnotationView(annotation: endpoint, reuseIdentifier: reuseID)
+            view.frame = CGRect(x: 0, y: 0, width: 26, height: 26)
+            view.image = Self.endpointImage(isStart: endpoint.isStart)
+            
+            let label = UILabel()
+            label.text = endpoint.title
+            label.font = .systemFont(ofSize: 9.5, weight: .semibold)
+            label.textColor = .white
+            label.textAlignment = .center
+            label.backgroundColor = UIColor.black.withAlphaComponent(0.55)
+            label.layer.cornerRadius = 4
+            label.layer.masksToBounds = true
+            label.numberOfLines = 1
+            label.translatesAutoresizingMaskIntoConstraints = false
+            view.addSubview(label)
+            NSLayoutConstraint.activate([
+                label.centerXAnchor.constraint(equalTo: view.centerXAnchor),
+                label.topAnchor.constraint(equalTo: view.bottomAnchor, constant: 2),
+                label.widthAnchor.constraint(lessThanOrEqualToConstant: 150),
+                label.heightAnchor.constraint(equalToConstant: 16)
+            ])
+            return view
+        }
+
+        static func endpointImage(isStart: Bool) -> UIImage {
+            let size = CGSize(width: 26, height: 26)
+            let fill: UIColor = isStart ? .systemGreen : .systemRed
+            return UIGraphicsImageRenderer(size: size).image { ctx in
+                UIColor.white.setFill()
+                ctx.cgContext.fillEllipse(in: CGRect(x: 1, y: 1, width: 24, height: 24))
+                fill.setFill()
+                ctx.cgContext.fillEllipse(in: CGRect(x: 3, y: 3, width: 20, height: 20))
+                UIColor.white.setFill()
+                ctx.cgContext.fillEllipse(in: CGRect(x: 9, y: 9, width: 8, height: 8))
+            }
+        }
+
+        static func arrowImage() -> UIImage {
+            let size = CGSize(width: 24, height: 24)
+            return UIGraphicsImageRenderer(size: size).image { ctx in
+                let color = UIColor.systemBlue
+                let path = UIBezierPath()
+                path.move(to: CGPoint(x: 12, y: 2))
+                path.addLine(to: CGPoint(x: 22, y: 20))
+                path.addLine(to: CGPoint(x: 2, y: 20))
+                path.close()
+                color.setFill()
+                path.fill()
+                
+                let whitePath = UIBezierPath()
+                whitePath.move(to: CGPoint(x: 12, y: 6))
+                whitePath.addLine(to: CGPoint(x: 18, y: 17))
+                whitePath.addLine(to: CGPoint(x: 6, y: 17))
+                whitePath.close()
+                UIColor.white.setFill()
+                whitePath.fill()
+            }
+        }
+
+    }
+}
+
+// MARK: - Legend & RouteMapView
+
+/// Small overlay legend for the speed gradient (0 → max in the user's unit).
+struct RouteSpeedLegend: View {
+    var maxSpeedKmh: Double
+    var isImperial: Bool
+
+    var body: some View {
+        let maxDisplay = isImperial ? maxSpeedKmh * 0.621371 : maxSpeedKmh
+        let unitLabel = isImperial ? "mph" : "km/h"
+        return VStack(alignment: .leading, spacing: 5) {
+            Text("SPEED")
+                .font(CSTheme.textFont(size: 9, weight: .bold))
+                .foregroundColor(.white.opacity(0.85))
+            HStack(spacing: 6) {
+                Text("0")
+                    .font(CSTheme.textFont(size: 9, weight: .semibold))
+                    .foregroundColor(.white)
+                    .monospacedDigit()
+                LinearGradient(
+                    stops: RouteSpeedColor.stops.map { .init(color: Color(uiColor: $0.color), location: CGFloat($0.position)) },
+                    startPoint: .leading, endPoint: .trailing
+                )
+                .frame(width: 108, height: 6)
+                .cornerRadius(3)
+                .clipped()
+                Text(String(format: "%.0f %@", maxDisplay, unitLabel))
+                    .font(CSTheme.textFont(size: 9, weight: .semibold))
+                    .foregroundColor(.white)
+                    .monospacedDigit()
+            }
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 8)
+        .background(Color.black.opacity(0.55))
+        .cornerRadius(8)
+    }
+}
+
+/// SwiftUI trip map: renders a `TripRecord`'s route as a speed-gradient polyline
+/// with start/end pins, a speed legend, and an empty state when no GPS was recorded.
+struct RouteMapView: View {
+    let coordinates: [CLLocationCoordinate2D]
+    let startTitle: String
+    let endTitle: String
+    let speedsKmh: [Double]
+    let maxSpeedKmh: Double
+    let isImperial: Bool
+
+    init(
+        coordinates: [CLLocationCoordinate2D],
+        startTitle: String = "Point A (Start)",
+        endTitle: String = "Point B (End)",
+        speedsKmh: [Double] = [],
+        maxSpeedKmh: Double = 0,
+        isImperial: Bool = false
+    ) {
+        self.coordinates = coordinates
+        self.startTitle = startTitle
+        self.endTitle = endTitle
+        self.speedsKmh = speedsKmh
+        self.maxSpeedKmh = maxSpeedKmh
+        self.isImperial = isImperial
+    }
+
+    init(trip: TripRecord, isImperial: Bool = false, startAddress: String? = nil, endAddress: String? = nil) {
+        let coords = trip.routePoints.map { CLLocationCoordinate2D(latitude: $0.latitude, longitude: $0.longitude) }
+        let speeds = trip.routePoints.map { $0.speedKmh }
+        self.coordinates = coords
+        self.speedsKmh = speeds
+        self.maxSpeedKmh = trip.maxSpeedKmh > 0 ? trip.maxSpeedKmh : (speeds.max() ?? 0)
+        self.startTitle = startAddress ?? "Point A (Start)"
+        self.endTitle = endAddress ?? "Point B (End)"
+        self.isImperial = isImperial
+    }
+
+    var body: some View {
+        if coordinates.isEmpty {
+            VStack(spacing: 10) {
+                Image(systemName: "map")
+                    .font(CSTheme.textFont(size: 40, weight: .light))
+                    .foregroundColor(CSTheme.textSecondary.opacity(0.6))
+                Text("No GPS route was recorded for this trip.")
+                    .font(CSTheme.textFont(size: 13, weight: .medium))
+                    .foregroundColor(CSTheme.textSecondary)
+                    .multilineTextAlignment(.center)
+                    .padding(.horizontal, 24)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(Color(uiColor: .black).opacity(0.12))
+        } else {
+            RouteMapUIView(
+                coordinates: coordinates,
+                startTitle: startTitle,
+                endTitle: endTitle,
+                speedsKmh: speedsKmh,
+                maxSpeedKmh: maxSpeedKmh
+            )
+            .overlay(alignment: .bottomLeading) {
+                if !speedsKmh.isEmpty && maxSpeedKmh > 0 {
+                    RouteSpeedLegend(maxSpeedKmh: maxSpeedKmh, isImperial: isImperial)
+                        .padding(10)
+                }
+            }
         }
     }
 }

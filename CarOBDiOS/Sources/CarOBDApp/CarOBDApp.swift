@@ -2201,6 +2201,172 @@ final class OBDViewModel: ObservableObject, MCPToolDelegate {
         ]
     }
 
+    private static func encodeToJSONObject<T: Encodable>(_ value: T) -> Any {
+        let enc = JSONEncoder()
+        enc.dateEncodingStrategy = .iso8601
+        guard let data = try? enc.encode(value),
+              let obj = try? JSONSerialization.jsonObject(with: data) else {
+            return NSNull()
+        }
+        return obj
+    }
+
+    func mcpExportAll(includeRawTelemetryCSV: Bool) async -> [String: Any] {
+        let snap = await mcpSnapshot()
+        let diagnostics = await mcpGetDiagnostics()
+        let health = await mcpRunHealthCheck()
+        let tuning = await mcpGetTuning()
+        let logs = await mcpGetLogs(limit: 1500)
+        let dtcs = snap.dtcs.map {
+            ["code": $0.code, "description": $0.description, "system": $0.system]
+        }
+
+        var recorderInfo: [String: Any] = [
+            "is_recording": isRecordingCSV,
+            "sample_count": telemetryRecorder.samples.count,
+            "route_points_count": telemetryRecorder.routePoints.count,
+            "last_csv_file": lastCSVURL?.lastPathComponent ?? "",
+            "last_gpx_file": lastGPXURL?.lastPathComponent ?? ""
+        ]
+        if includeRawTelemetryCSV && !telemetryRecorder.samples.isEmpty {
+            recorderInfo["csv"] = telemetryRecorder.exportCSV()
+        }
+
+        return [
+            "format": "carobd-full-export-v1",
+            "exported_at": ISO8601DateFormatter().string(from: Date()),
+            "status": [
+                "connected": snap.isConnected,
+                "status": snap.statusText,
+                "adapter": snap.adapterInfo,
+                "vin": snap.vin,
+                "vehicle_pack": snap.selectedPack,
+                "dtc_count": snap.dtcs.count
+            ],
+            "live_pids": [
+                "snapshot_generation": snap.snapshotGeneration,
+                "pids": snap.liveValues,
+                "text_pids": snap.textValues,
+                "freshness": snap.freshness
+            ],
+            "dtcs": dtcs,
+            "diagnostics": diagnostics,
+            "health_check": health,
+            "tuning": tuning,
+            "logs": logs,
+            "saved_trips": Self.encodeToJSONObject(savedTrips),
+            "fuel_logs": Self.encodeToJSONObject(fuelLogs),
+            "maintenance_items": Self.encodeToJSONObject(maintenanceItems),
+            "coding_backups": Self.encodeToJSONObject(codingBackups),
+            "manual_odometer_km": manualOdometerKm,
+            "calculated_fuel_buckets": [
+                "elapsed_seconds": calculatedEngine.elapsedSeconds,
+                "trip": Self.encodeToJSONObject(calculatedEngine.tripBucket),
+                "today": Self.encodeToJSONObject(calculatedEngine.todayBucket),
+                "week": Self.encodeToJSONObject(calculatedEngine.weekBucket),
+                "total": Self.encodeToJSONObject(calculatedEngine.totalBucket)
+            ],
+            "calculated_sensors": calculatedSnapshot.valuesByName,
+            "telemetry_recorder": recorderInfo
+        ]
+    }
+
+    func exportAllAppDataFileURL() async -> URL? {
+        let payload = await mcpExportAll(includeRawTelemetryCSV: true)
+        guard let data = try? JSONSerialization.data(withJSONObject: payload, options: [.sortedKeys, .prettyPrinted]) else {
+            return nil
+        }
+        let fmt = DateFormatter()
+        fmt.calendar = Calendar(identifier: .gregorian)
+        fmt.locale = Locale(identifier: "en_US_POSIX")
+        fmt.dateFormat = "yyyy-MM-dd_HH-mm-ss"
+        let filename = "OBDAgent_Backup_\(fmt.string(from: Date())).json"
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(filename)
+        do {
+            try data.write(to: url, options: .atomic)
+            return url
+        } catch {
+            return nil
+        }
+    }
+
+    func importAllAppData(from url: URL) throws -> String {
+        let scoped = url.startAccessingSecurityScopedResource()
+        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+        let data = try Data(contentsOf: url)
+        guard let root = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            throw NSError(domain: "CarOBDImport", code: 1, userInfo: [NSLocalizedDescriptionKey: "Invalid backup JSON format."])
+        }
+
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        var parts: [String] = []
+
+        if let tripsObj = root["saved_trips"], !(tripsObj is NSNull),
+           let tripsData = try? JSONSerialization.data(withJSONObject: tripsObj),
+           let decodedTrips = try? decoder.decode([TripRecord].self, from: tripsData) {
+            TripLogbookStore.save(decodedTrips)
+            savedTrips = decodedTrips
+            parts.append("\(decodedTrips.count) trips")
+        }
+
+        if let fuelObj = root["fuel_logs"], !(fuelObj is NSNull),
+           let fuelData = try? JSONSerialization.data(withJSONObject: fuelObj),
+           let decodedFuel = try? decoder.decode([FuelFillUpRecord].self, from: fuelData) {
+            FuelLogStore.save(decodedFuel)
+            fuelLogs = decodedFuel
+            parts.append("\(decodedFuel.count) fuel logs")
+        }
+
+        if let maintObj = root["maintenance_items"], !(maintObj is NSNull),
+           let maintData = try? JSONSerialization.data(withJSONObject: maintObj),
+           let decodedMaint = try? decoder.decode([MaintenanceItem].self, from: maintData) {
+            MaintenanceStore.save(decodedMaint)
+            maintenanceItems = decodedMaint
+            parts.append("\(decodedMaint.count) maintenance")
+        }
+
+        if let backupsObj = root["coding_backups"], !(backupsObj is NSNull),
+           let backupsData = try? JSONSerialization.data(withJSONObject: backupsObj),
+           let decodedBackups = try? decoder.decode([CodingBackupRecord].self, from: backupsData) {
+            if let encoded = try? JSONEncoder().encode(decodedBackups) {
+                try? encoded.write(to: CodingBackupStore.defaultFileURL(), options: .atomic)
+            }
+            codingBackups = decodedBackups
+            parts.append("\(decodedBackups.count) backups")
+        }
+
+        if let odo = root["manual_odometer_km"] as? Double {
+            setManualOdometer(odo)
+            parts.append("odometer")
+        }
+
+        if let tuningObj = root["tuning"] as? [String: Any],
+           let innerTuning = tuningObj["tuning"] as? [String: Any] {
+            _ = awaitMainSyncApplyTuning(innerTuning)
+        }
+
+        if parts.isEmpty {
+            throw NSError(domain: "CarOBDImport", code: 2, userInfo: [NSLocalizedDescriptionKey: "No recognizable OBDAgent backup fields found."])
+        }
+        return "Imported " + parts.joined(separator: ", ") + "."
+    }
+
+    private func awaitMainSyncApplyTuning(_ values: [String: Any]) -> Bool {
+        var applied = false
+        updateSettings { s in
+            if let v = values["coolantIntervalTicks"] as? Int { s.schedulerTuning.coolantIntervalTicks = max(1, min(30, v)); applied = true }
+            if let v = values["demandedCustomTickInterval"] as? Int { s.schedulerTuning.demandedCustomTickInterval = max(1, min(30, v)); applied = true }
+            if let v = values["heroSecondaryEveryCycles"] as? Int { s.schedulerTuning.heroSecondaryEveryCycles = max(1, min(12, v)); applied = true }
+            if let v = values["slowSecondaryLimit"] as? Int { s.schedulerTuning.slowSecondaryLimit = max(1, min(6, v)); applied = true }
+            if let v = values["slowTickMsOverride"] as? Int { s.schedulerTuning.slowTickMsOverride = max(0, min(5000, v)); applied = true }
+            if let v = values["fastBatchTimeoutScale"] as? Double { s.schedulerTuning.fastBatchTimeoutScale = max(0.5, min(1.5, v)); applied = true }
+            if let v = values["customRequestTimeoutSeconds"] as? Double { s.schedulerTuning.customRequestTimeoutSeconds = max(0.3, min(2.0, v)); applied = true }
+            if let v = values["slowRequestTimeoutSeconds"] as? Double { s.schedulerTuning.slowRequestTimeoutSeconds = max(0.3, min(2.0, v)); applied = true }
+        }
+        return applied
+    }
+
     func mcpGetDiagnostics() async -> [String: Any] {
         let probes = ecuProbeResults.map { res -> [String: Any] in
             [

@@ -59,7 +59,7 @@ struct ConnectionStageView: View {
         switch state {
         case .done:
             Image(systemName: "checkmark.circle.fill")
-                .font(.system(size: compact ? 10 : 12, weight: .bold))
+                .font(CSTheme.textFont(size: compact ? 10 : 12, weight: .bold))
                 .foregroundColor(CSTheme.connectGreen)
         case .current:
             ProgressView()
@@ -70,7 +70,7 @@ struct ConnectionStageView: View {
                 .padding(2)
         case .failed:
             Image(systemName: "xmark.circle.fill")
-                .font(.system(size: compact ? 10 : 12, weight: .bold))
+                .font(CSTheme.textFont(size: compact ? 10 : 12, weight: .bold))
                 .foregroundColor(CSTheme.disconnectRed)
         }
     }
