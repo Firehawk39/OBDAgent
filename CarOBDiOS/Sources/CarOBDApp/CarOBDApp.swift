@@ -2218,7 +2218,7 @@ final class OBDViewModel: ObservableObject, MCPToolDelegate {
         let tuning = await mcpGetTuning()
         let logs = await mcpGetLogs(limit: 1500)
         let dtcs = snap.dtcs.map {
-            ["code": $0.code, "description": $0.description, "system": $0.system]
+            ["code": $0.code, "description": $0.description]
         }
 
         var recorderInfo: [String: Any] = [

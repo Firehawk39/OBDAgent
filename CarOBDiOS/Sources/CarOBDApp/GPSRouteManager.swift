@@ -2,6 +2,7 @@ import Foundation
 import CoreLocation
 import SwiftUI
 import MapKit
+import CarOBDCore
 
 @MainActor
 final class GPSRouteManager: NSObject, ObservableObject, CLLocationManagerDelegate {
@@ -195,8 +196,8 @@ final class SpeedGradientPolylineRenderer: MKPolylineRenderer {
         context.setStrokeColor(UIColor(white: 0, alpha: 0.22).cgColor)
         for i in 0..<(points.count - 1) {
             context.beginPath()
-            context.move(to: map(points[i]))
-            context.addLine(to: map(points[i + 1]))
+            context.move(to: point(for: points[i]))
+            context.addLine(to: point(for: points[i + 1]))
             context.strokePath()
         }
 
@@ -212,8 +213,8 @@ final class SpeedGradientPolylineRenderer: MKPolylineRenderer {
             }
             context.setStrokeColor(RouteSpeedColor.color(for: t).cgColor)
             context.beginPath()
-            context.move(to: map(points[i]))
-            context.addLine(to: map(points[i + 1]))
+            context.move(to: point(for: points[i]))
+            context.addLine(to: point(for: points[i + 1]))
             context.strokePath()
         }
     }
@@ -292,7 +293,6 @@ struct RouteMapUIView: UIViewRepresentable {
 
     final class Coordinator: NSObject, MKMapViewDelegate {
         var appliedSignature: String?
-        var appliedSignature: String?
         var speedsKmh: [Double] = []
         var maxSpeedKmh: Double = 0
         var startTitle: String = "Point A (Start)"
@@ -353,16 +353,10 @@ struct RouteMapUIView: UIViewRepresentable {
             arrow.coordinate = CLLocationCoordinate2D(latitude: lat, longitude: lon)
         }
 
-        var speedsKmh: [Double] = []
-        var maxSpeedKmh: Double = 0
-        var startTitle: String = "Point A (Start)"
-        var endTitle: String = "Point B (End)"
-
         func mapView(_ mapView: MKMapView, rendererFor overlay: MKOverlay) -> MKOverlayRenderer {
             guard let poly = overlay as? MKPolyline else { return MKOverlayRenderer(overlay: overlay) }
-            var pts: [MKMapPoint] = []
-            pts.reserveCapacity(poly.pointCount)
-            for i in 0..<poly.pointCount { pts.append(poly.point(at: i)) }
+            let rawPts = poly.points()
+            let pts = Array(UnsafeBufferPointer(start: rawPts, count: poly.pointCount))
             return SpeedGradientPolylineRenderer(polyline: poly, points: pts, speedsKmh: speedsKmh, maxSpeedKmh: maxSpeedKmh)
         }
 

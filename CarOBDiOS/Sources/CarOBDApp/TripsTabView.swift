@@ -13,7 +13,7 @@ struct TripsTabView: View {
                     // Active Trip & Data Recording Header Card
                     VStack(alignment: .leading, spacing: 10) {
                         HStack {
-                            VStack(alignment: .leading, spacing: 2)
+                            VStack(alignment: .leading, spacing: 2) {
                                 Text(vm.activeTrip.isActive ? "Active Drive Recording" : "Point A \u{2192} Point B Trips")
                                     .font(CSTheme.textFont(size: 15, weight: .bold))
                                     .foregroundColor(CSTheme.textPrimary)
@@ -22,6 +22,7 @@ struct TripsTabView: View {
                                      : "Auto-records GPS routes & OBD telemetry when polling starts.")
                                     .font(CSTheme.textFont(size: 12, weight: .regular))
                                     .foregroundColor(vm.activeTrip.isActive ? CSTheme.connectGreen : CSTheme.textSecondary)
+                            }
                             Spacer()
                             Button(vm.activeTrip.isActive ? "End & Save" : "Start") {
                                 if vm.activeTrip.isActive {
