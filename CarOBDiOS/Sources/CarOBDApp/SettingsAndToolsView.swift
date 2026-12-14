@@ -378,8 +378,13 @@ private struct InterfaceSettingsPage: View {
 
 private struct FuelAndGPSSettingsPage: View {
     @EnvironmentObject var vm: OBDViewModel
+    @Environment(\.carobdThemeStamp) private var themeStamp
+    @State private var odometerText = ""
+    @State private var savedOdometerNotice = false
 
     var body: some View {
+        let accent = csAccentColor(for: themeStamp)
+
         ZStack {
             CSTheme.background.ignoresSafeArea()
             ScrollView {
@@ -404,12 +409,55 @@ private struct FuelAndGPSSettingsPage: View {
                     }
                     .padding(12)
                     .csCard()
+
+                    VStack(alignment: .leading, spacing: 10) {
+                        Text("VEHICLE ODOMETER (KM)")
+                            .font(CSTheme.textFont(size: 11, weight: .bold))
+                            .foregroundColor(CSTheme.textSecondary)
+
+                        HStack(spacing: 10) {
+                            TextField("e.g. 24500", text: $odometerText)
+                                .keyboardType(.decimalPad)
+                                .font(CSTheme.headFont(size: 16, weight: .bold))
+                                .monospacedDigit()
+                                .foregroundColor(CSTheme.textPrimary)
+                                .padding(10)
+                                .background(CSTheme.surfaceElevated)
+                                .cornerRadius(8)
+
+                            Button("Save") {
+                                if let val = Double(odometerText.trimmingCharacters(in: .whitespacesAndNewlines)), val >= 0 {
+                                    vm.updateManualOdometer(val)
+                                    savedOdometerNotice = true
+                                }
+                            }
+                            .font(CSTheme.textFont(size: 14, weight: .bold))
+                            .foregroundColor(.black)
+                            .padding(.horizontal, 16)
+                            .frame(minHeight: 40)
+                            .background(accent)
+                            .cornerRadius(8)
+                        }
+
+                        Text(savedOdometerNotice
+                             ? "Saved: \(Int(vm.manualOdometerKm)) km"
+                             : "Current effective odometer: \(Int(vm.effectiveOdometerKm)) km (used by Care & Fuel logs).")
+                            .font(CSTheme.textFont(size: 12, weight: .regular))
+                            .foregroundColor(savedOdometerNotice ? CSTheme.connectGreen : CSTheme.textSecondary)
+                    }
+                    .padding(12)
+                    .csCard()
                 }
                 .padding(12)
             }
         }
         .navigationTitle("Fuel consumption & GPS")
         .navigationBarTitleDisplayMode(.inline)
+        .onAppear {
+            if odometerText.isEmpty && vm.effectiveOdometerKm > 0 {
+                odometerText = String(format: "%.0f", vm.effectiveOdometerKm)
+            }
+        }
     }
 }
 
