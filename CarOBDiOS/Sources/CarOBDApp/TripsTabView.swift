@@ -14,15 +14,14 @@ struct TripsTabView: View {
                     VStack(alignment: .leading, spacing: 10) {
                         HStack {
                             VStack(alignment: .leading, spacing: 2)
-                                Text(vm.activeTrip.isActive ? "Active Drive Recording" : "Point A \u2192 Point B Trips")
+                                Text(vm.activeTrip.isActive ? "Active Drive Recording" : "Point A \u{2192} Point B Trips")
                                     .font(CSTheme.textFont(size: 15, weight: .bold))
                                     .foregroundColor(CSTheme.textPrimary)
                                 Text(vm.activeTrip.isActive
-                                     ? String(format: "%.2f km \u2022 %d stops \u2022 %.0f km/h max", vm.activeTrip.distanceKm, vm.activeTrip.stopsCount, vm.activeTrip.maxSpeedKmh)
+                                     ? String(format: "%.2f km \u{2022} %d stops \u{2022} %.0f km/h max", vm.activeTrip.distanceKm, vm.activeTrip.stopsCount, vm.activeTrip.maxSpeedKmh)
                                      : "Auto-records GPS routes & OBD telemetry when polling starts.")
                                     .font(CSTheme.textFont(size: 12, weight: .regular))
                                     .foregroundColor(vm.activeTrip.isActive ? CSTheme.connectGreen : CSTheme.textSecondary)
-                            }
                             Spacer()
                             Button(vm.activeTrip.isActive ? "End & Save" : "Start") {
                                 if vm.activeTrip.isActive {
@@ -81,7 +80,7 @@ struct TripsTabView: View {
                             } label: {
                                 VStack(alignment: .leading, spacing: 6) {
                                     HStack {
-                                        Text("\(trip.startPlace) \u2192 \(trip.endPlace)")
+                                        Text("\(trip.startPlace) \u{2192} \(trip.endPlace)")
                                             .font(CSTheme.textFont(size: 15, weight: .semibold))
                                             .foregroundColor(CSTheme.textPrimary)
                                             .lineLimit(1)

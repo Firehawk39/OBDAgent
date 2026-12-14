@@ -46,7 +46,6 @@ struct CareTabView: View {
                 
                 ScrollView {
                     VStack(spacing: 12) {
-                        // Image 3 2x2 KPI Summary Cards
                         LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
                             careKPICard(icon: "calendar", title: "Scheduled", count: scheduled.count, sub: "Odometer: \(Int(odo)) km")
                             careKPICard(icon: "exclamationmark.circle", title: "Overdue", count: overdue.count, sub: overdue.isEmpty ? "No overdue services" : "Attention needed")
@@ -87,8 +86,6 @@ struct CareTabView: View {
         .sheet(isPresented: $showAddKit) {
             SelectServiceKitSheet()
         }
-    }
-
     private func careKPICard(icon: String, title: String, count: Int, sub: String) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 8) {
@@ -183,155 +180,30 @@ struct CareTabView: View {
                             .fill(overdue ? CSTheme.disconnectRed : CSTheme.amber)
                             .frame(width: max(6, geo.size.width * ratio))
                     }
-                                VStack(alignment: .leading, spacing: 10) {
-                                    Text("Custom Maintenance Task")
-                                        .font(CSTheme.textFont(size: 14, weight: .bold))
-                                        .foregroundColor(CSTheme.textPrimary)
-                                    TextField("Task name (e.g. Wiper Blades)", text: $customTitle)
-                                        .padding(10)
-                                        .background(CSTheme.surfaceElevated)
-                                        .cornerRadius(8)
-                                        .foregroundColor(CSTheme.textPrimary)
-                                    TextField("Interval (km)", text: $customIntervalKm)
-                                        .keyboardType(.numberPad)
-                                        .padding(10)
-                                        .background(CSTheme.surfaceElevated)
-                                        .cornerRadius(8)
-                                        .foregroundColor(CSTheme.textPrimary)
-                                    Button("Add Schedule") {
-                                        guard !customTitle.isEmpty else { return }
-                                        vm.addMaintenanceItem(MaintenanceItem(
-                                            title: customTitle,
-                                            intervalKm: Double(customIntervalKm) ?? 10000,
-                                            lastDoneOdometerKm: vm.effectiveOdometerKm
-                                        ))
-                                        dismiss()
-                                    }
-                                    .font(CSTheme.textFont(size: 15, weight: .bold))
-                                    .foregroundColor(.black)
-                                    .frame(maxWidth: .infinity, minHeight: 44)
-                                    .background(CSTheme.amber)
-                                    .cornerRadius(10)
-                                }
-                                .padding(14)
-                                .csCard()
-                            }
-                        }
-                        .padding(.horizontal, 14)
-                        .padding(.bottom, 16)
-                    }
                 }
+                .frame(height: 8)
             }
-            .navigationTitle("Select Type")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel") { dismiss() }
-                }
-            }
-        }
-    }
-}
-
-
-private struct SelectServiceKitSheet: View {
-    @EnvironmentObject var vm: OBDViewModel
-    @Environment(\.dismiss) private var dismiss
-    @State private var mode = 0 // 0=Kit, 1=All
-    @State private var customTitle = ""
-    @State private var customIntervalKm = "10000"
-
-    var body: some View {
-        NavigationView {
-            ZStack {
-                CSTheme.background.ignoresSafeArea()
-                VStack(spacing: 12) {
-                    Picker("Type", selection: $mode) {
-                        Text("Kit").tag(0)
-                        Text("All").tag(1)
-                    }
-                    .pickerStyle(.segmented)
-                    .padding(.horizontal, 14)
-                    .padding(.top, 8)
-
-                    ScrollView {
-                        VStack(alignment: .leading, spacing: 10) {
-                            if mode == 0 {
-                                Text("Suggested (\(ServiceKitTemplate.i20NLineTemplates.count))")
-                                    .font(CSTheme.textFont(size: 12, weight: .semibold))
-                                    .foregroundColor(CSTheme.textSecondary)
-
-                                ForEach(ServiceKitTemplate.i20NLineTemplates) { kit in
-                                    Button {
-                                        vm.addMaintenanceItem(MaintenanceItem(
-                                            title: kit.title,
-                                            subTasks: kit.subTasks,
-                                            intervalKm: kit.intervalKm,
-                                            intervalMonths: kit.intervalMonths,
-                                            lastDoneOdometerKm: vm.effectiveOdometerKm
-                                        ))
-                                        dismiss()
-                                    } label: {
-                                        VStack(alignment: .leading, spacing: 8) {
-                                            HStack {
-                                                Image(systemName: kit.iconName)
-                                                    .foregroundColor(CSTheme.amber)
-                                                VStack(alignment: .leading, spacing: 1) {
-                                                    Text(kit.title)
-                                                        .font(CSTheme.textFont(size: 15, weight: .bold))
-                                                        .foregroundColor(CSTheme.textPrimary)
-                                                    Text("Every \(kit.intervalMonths) months or \(Int(kit.intervalKm)) km")
-                                                        .font(CSTheme.textFont(size: 11, weight: .regular))
-                                                        .foregroundColor(CSTheme.textSecondary)
-                                                }
-                                                Spacer()
-                                                Text(kit.badge)
-                                                    .font(CSTheme.textFont(size: 11, weight: .semibold))
-                                                    .foregroundColor(CSTheme.amber)
-                                            }
-                                            Text(kit.description)
-                                                .font(CSTheme.textFont(size: 12.5, weight: .regular))
-                                                .foregroundColor(CSTheme.textSecondary)
-                                                .multilineTextAlignment(.leading)
-
-                                            ForEach(kit.subTasks, id: \.self) { sub in
-                                                HStack(spacing: 6) {
-                                                    Image(systemName: "checkmark.circle.fill")
-                                                        .font(CSTheme.textFont(size: 10, weight: .regular))
-                                                        .foregroundColor(CSTheme.amber)
-                                                    Text(sub)
-                                                        .font(CSTheme.textFont(size: 11.5, weight: .regular))
-                                                        .foregroundColor(CSTheme.textSecondary)
-                                                }
-                                            }
-                                        }
-                                        .padding(14)
-                                        .csCard()
-                                    }
-                                }
-                            } else {
-
-                }
-                .frame(height: 5)
-                
-                HStack {
-                    Spacer()
+            
+            HStack {
+                if !item.isCompleted {
                     Button("Mark Completed") {
                         vm.completeMaintenanceItem(id: item.id, odometerKm: currentOdo)
                     }
-                    .font(CSTheme.textFont(size: 11.5, weight: .bold))
+                    .font(CSTheme.textFont(size: 12, weight: .bold))
                     .foregroundColor(CSTheme.amber)
                 }
+                Spacer()
+                Button("Delete", role: .destructive) {
+                    vm.deleteMaintenanceItem(id: item.id)
+                }
+                .font(CSTheme.textFont(size: 12, weight: .bold))
+                .foregroundColor(CSTheme.disconnectRed)
             }
         }
         .padding(12)
         .csCard()
-        .contextMenu {
-            Button("Delete", role: .destructive) {
-                vm.deleteMaintenanceItem(id: item.id)
-            }
-        }
     }
 }
 
-}
+    }
+

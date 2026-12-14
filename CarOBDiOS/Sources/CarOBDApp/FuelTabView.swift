@@ -49,7 +49,7 @@ struct FuelTabView: View {
                                                 .cornerRadius(4)
                                         }
                                     }
-                                    Text(String(format: "%.0f km \u2022 ₹%.2f/L", entry.odometerKm, entry.pricePerLiter))
+                                    Text(String(format: "%.0f km \u{2022} ₹%.2f/L", entry.odometerKm, entry.pricePerLiter))
                                         .font(CSTheme.textFont(size: 12, weight: .regular))
                                         .foregroundColor(CSTheme.textSecondary)
                                 }

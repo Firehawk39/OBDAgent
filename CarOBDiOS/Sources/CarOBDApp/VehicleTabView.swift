@@ -29,7 +29,7 @@ struct VehicleTabView: View {
                                 Text("2022 Hyundai i20 N Line")
                                     .font(CSTheme.textFont(size: 16, weight: .bold))
                                     .foregroundColor(CSTheme.textPrimary)
-                                Text("1.0 T-GDI \u2022 BI3 \u2022 iMT \u2022 \(Int(vm.effectiveOdometerKm)) km")
+                                Text("1.0 T-GDI \u{2022} BI3 \u{2022} iMT \u{2022} \(Int(vm.effectiveOdometerKm)) km")
                                     .font(CSTheme.textFont(size: 12, weight: .regular))
                                     .foregroundColor(CSTheme.textSecondary)
                             }
@@ -49,7 +49,7 @@ struct VehicleTabView: View {
                             CSHomeTile(title: "Trouble Codes", systemImage: "exclamationmark.triangle", tint: vm.dtcs.isEmpty ? CSTheme.amber : CSTheme.disconnectRed, badge: vm.dtcs.isEmpty ? nil : "\(vm.dtcs.count)", compact: isLandscape)
                         }
                         NavigationLink(destination: SpeedTestView()) {
-                            CSHomeTile(title: "0\u2013100 Timer", systemImage: "stopwatch", tint: CSTheme.amber, compact: isLandscape)
+                            CSHomeTile(title: "0\u{2013}100 Timer", systemImage: "stopwatch", tint: CSTheme.amber, compact: isLandscape)
                         }
                         NavigationLink(destination: ECUInfoView()) {
                             CSHomeTile(title: "ECU Info", systemImage: "cpu", tint: CSTheme.amber, compact: isLandscape)
