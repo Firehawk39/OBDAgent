@@ -2337,7 +2337,7 @@ final class OBDViewModel: ObservableObject, MCPToolDelegate {
         }
 
         if let odo = root["manual_odometer_km"] as? Double {
-            setManualOdometer(odo)
+            updateManualOdometer(odo)
             parts.append("odometer")
         }
 
