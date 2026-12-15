@@ -84,7 +84,9 @@ struct LiveDataChartView: View {
                     title: selectedTitle,
                     values: samples,
                     color: CSTheme.brandBlue,
-                    unit: selectedUnit
+                    unit: selectedUnit,
+                    minSpan: inferredMinSpan(key: selectedKey, unit: selectedUnit),
+                    deadband: selectedUnit.contains("°") ? 1.0 : 0.0
                 )
                 .padding(.horizontal, 12)
 
@@ -107,6 +109,15 @@ struct LiveDataChartView: View {
         }
         .navigationTitle("Live data")
         .navigationBarTitleDisplayMode(.inline)
+    }
+
+    private func inferredMinSpan(key: String, unit: String) -> Double {
+        if key == "STD_0C" || unit.localizedCaseInsensitiveContains("rpm") { return 500 }
+        if key == "CALC_BOOST" || unit.localizedCaseInsensitiveContains("psi") { return 4 }
+        if unit == "V" || unit.localizedCaseInsensitiveContains("volt") { return 1.0 }
+        if unit.contains("°") { return 30 }
+        if unit.contains("%") || unit.contains("km/h") || unit.contains("mph") { return 10 }
+        return 2.0
     }
 }
 
@@ -1026,22 +1037,25 @@ struct CSVReplayView: View {
                     RoundedRectangle(cornerRadius: 6)
                         .fill(Color(red: 0.05, green: 0.07, blue: 0.10))
                     if pts.count >= 2 {
-                        let minV = pts.min() ?? 0
-                        let maxV = pts.max() ?? 1
-                        let span = max(1e-3, maxV - minV)
-
-                        Path { p in
-                            for (idx, val) in pts.enumerated() {
-                                let x = geo.size.width * CGFloat(idx) / CGFloat(max(1, pts.count - 1))
-                                let y = geo.size.height - ((CGFloat(val - minV) / CGFloat(span)) * (geo.size.height - 14) + 7)
-                                if idx == 0 { p.move(to: CGPoint(x: x, y: y)) }
-                                else { p.addLine(to: CGPoint(x: x, y: y)) }
-                            }
+                        let filteredPts = CSChartMath.smoothPoints(
+                            CSChartMath.applyDeadband(pts, threshold: replayDeadband(for: activeColumn)),
+                            passes: 2
+                        )
+                        let range = CSChartMath.scaledRange(for: filteredPts, minSpan: replayMinSpan(for: activeColumn))
+                        let minV = range.minV
+                        let span = range.span
+                        let coords: [CGPoint] = filteredPts.enumerated().map { idx, val in
+                            let x = geo.size.width * CGFloat(idx) / CGFloat(max(1, filteredPts.count - 1))
+                            let y = geo.size.height - ((CGFloat(val - minV) / CGFloat(span)) * (geo.size.height - 14) + 7)
+                            return CGPoint(x: x, y: y)
                         }
-                        .stroke(CSTheme.iconBlue, lineWidth: 2)
 
-                        let cx = geo.size.width * CGFloat(currentIndex) / CGFloat(max(1, pts.count - 1))
-                        let cy = geo.size.height - ((CGFloat(curVal - minV) / CGFloat(span)) * (geo.size.height - 14) + 7)
+                        CSChartMath.smoothCurvePath(coords)
+                            .stroke(CSTheme.iconBlue, style: StrokeStyle(lineWidth: 2, lineCap: .round, lineJoin: .round))
+
+                        let curFiltered = (currentIndex < filteredPts.count) ? filteredPts[currentIndex] : curVal
+                        let cx = geo.size.width * CGFloat(currentIndex) / CGFloat(max(1, filteredPts.count - 1))
+                        let cy = geo.size.height - ((CGFloat(curFiltered - minV) / CGFloat(span)) * (geo.size.height - 14) + 7)
                         Path { p in
                             p.move(to: CGPoint(x: cx, y: 0))
                             p.addLine(to: CGPoint(x: cx, y: geo.size.height))
@@ -1059,6 +1073,24 @@ struct CSVReplayView: View {
         }
         .padding(10)
         .csCard()
+    }
+
+    private func replayMinSpan(for column: String) -> Double {
+        let lower = column.lowercased()
+        if lower.contains("rpm") { return 500 }
+        if lower.contains("boost") || lower.contains("psi") { return 4 }
+        if lower.contains("volt") || lower.contains("battery") { return 1.0 }
+        if lower.contains("temp") || lower.contains("coolant") || lower.contains("intake") || lower.contains("oil") { return 30 }
+        if lower.contains("speed") || lower.contains("throttle") || lower.contains("load") { return 10 }
+        return 2.0
+    }
+
+    private func replayDeadband(for column: String) -> Double {
+        let lower = column.lowercased()
+        if lower.contains("temp") || lower.contains("coolant") || lower.contains("intake") || lower.contains("oil") {
+            return 1.0
+        }
+        return 0.0
     }
 
     private func startPlayback() {

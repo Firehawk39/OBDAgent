@@ -28,7 +28,7 @@ struct ContentView: View {
     @State private var hideLandscapeChrome = false
     @State private var showConnectionSheet = false
 
-    private let livePageTitles = ["Cockpit", "Track", "Charts", "Custom"]
+    private let livePageTitles = ["Cockpit", "Track", "Charts"]
     private var isLandscape: Bool { verticalSizeClass == .compact }
 
     var body: some View {
@@ -366,7 +366,7 @@ struct ContentView: View {
         case 0: return "speedometer"
         case 1: return "flag.fill"
         case 2: return "chart.xyaxis.line"
-        default: return "square.grid.2x2"
+        default: return "speedometer"
         }
     }
 

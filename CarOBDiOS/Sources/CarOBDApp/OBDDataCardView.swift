@@ -63,9 +63,10 @@ struct OBDDataCardView: View {
                     RoundedRectangle(cornerRadius: 8)
                         .fill(CSTheme.background.opacity(0.6))
                     if vals.count >= 2 {
-                        filledLineChart(vals, size: geo.size, color: selectedChannel == 0 ? CSTheme.cyanAccent : CSTheme.amber)
+                        let filteredVals = CSChartMath.applyDeadband(vals, threshold: selectedChannel == 3 ? 1.0 : 0.0)
+                        filledLineChart(filteredVals, size: geo.size, color: selectedChannel == 0 ? CSTheme.cyanAccent : CSTheme.amber, minSpan: channelMinSpan(for: selectedChannel))
                         if selectedChannel == 1 && speedVals.count >= 2 {
-                            lineOnlyChart(speedVals, size: geo.size, color: CSTheme.cyanAccent)
+                            lineOnlyChart(speedVals, size: geo.size, color: CSTheme.cyanAccent, minSpan: channelMinSpan(for: 0))
                         }
                     } else {
                         Text("Detailed time-series will appear on newly recorded drives.")
@@ -139,47 +140,52 @@ struct OBDDataCardView: View {
         }
     }
     
+    private func channelMinSpan(for idx: Int) -> Double {
+        switch idx {
+        case 0: return 10   // Speed
+        case 1: return 500  // RPM
+        case 2: return 10   // Throttle %
+        default: return 30  // Coolant °C
+        }
+    }
+
     @ViewBuilder
-    private func filledLineChart(_ pts: [Double], size: CGSize, color: Color) -> some View {
-        let minV = pts.min() ?? 0
-        let maxV = pts.max() ?? 1
-        let span = max(1e-3, maxV - minV)
+    private func filledLineChart(_ pts: [Double], size: CGSize, color: Color, minSpan: Double) -> some View {
+        let smooth = CSChartMath.smoothPoints(pts, passes: 2)
+        let range = CSChartMath.scaledRange(for: smooth, minSpan: minSpan)
+        let minV = range.minV
+        let span = range.span
+        let coords: [CGPoint] = smooth.enumerated().map { i, v in
+            let x = size.width * CGFloat(i) / CGFloat(max(1, smooth.count - 1))
+            let y = size.height - ((CGFloat(v - minV) / CGFloat(span)) * (size.height - 16) + 8)
+            return CGPoint(x: x, y: y)
+        }
         ZStack {
             Path { p in
-                p.move(to: CGPoint(x: 0, y: size.height))
-                for (i, v) in pts.enumerated() {
-                    let x = size.width * CGFloat(i) / CGFloat(max(1, pts.count - 1))
-                    let y = size.height - ((CGFloat(v - minV) / CGFloat(span)) * (size.height - 16) + 8)
-                    p.addLine(to: CGPoint(x: x, y: y))
+                p.addPath(CSChartMath.smoothCurvePath(coords))
+                if let last = coords.last, let first = coords.first {
+                    p.addLine(to: CGPoint(x: last.x, y: size.height))
+                    p.addLine(to: CGPoint(x: first.x, y: size.height))
+                    p.closeSubpath()
                 }
-                p.addLine(to: CGPoint(x: size.width, y: size.height))
-                p.closeSubpath()
             }
             .fill(LinearGradient(colors: [color.opacity(0.35), color.opacity(0.03)], startPoint: .top, endPoint: .bottom))
             
-            Path { p in
-                for (i, v) in pts.enumerated() {
-                    let x = size.width * CGFloat(i) / CGFloat(max(1, pts.count - 1))
-                    let y = size.height - ((CGFloat(v - minV) / CGFloat(span)) * (size.height - 16) + 8)
-                    if i == 0 { p.move(to: CGPoint(x: x, y: y)) }
-                    else { p.addLine(to: CGPoint(x: x, y: y)) }
-                }
-            }
-            .stroke(color, lineWidth: 2)
+            CSChartMath.smoothCurvePath(coords)
+                .stroke(color, style: StrokeStyle(lineWidth: 2, lineCap: .round, lineJoin: .round))
         }
     }
     
-    private func lineOnlyChart(_ pts: [Double], size: CGSize, color: Color) -> Path {
-        let minV = pts.min() ?? 0
-        let maxV = pts.max() ?? 1
-        let span = max(1e-3, maxV - minV)
-        var p = Path()
-        for (i, v) in pts.enumerated() {
-            let x = size.width * CGFloat(i) / CGFloat(max(1, pts.count - 1))
+    private func lineOnlyChart(_ pts: [Double], size: CGSize, color: Color, minSpan: Double) -> Path {
+        let smooth = CSChartMath.smoothPoints(pts, passes: 2)
+        let range = CSChartMath.scaledRange(for: smooth, minSpan: minSpan)
+        let minV = range.minV
+        let span = range.span
+        let coords: [CGPoint] = smooth.enumerated().map { i, v in
+            let x = size.width * CGFloat(i) / CGFloat(max(1, smooth.count - 1))
             let y = size.height - ((CGFloat(v - minV) / CGFloat(span)) * (size.height - 16) + 8)
-            if i == 0 { p.move(to: CGPoint(x: x, y: y)) }
-            else { p.addLine(to: CGPoint(x: x, y: y)) }
+            return CGPoint(x: x, y: y)
         }
-        return p
+        return CSChartMath.smoothCurvePath(coords)
     }
 }

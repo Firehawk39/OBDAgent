@@ -246,6 +246,8 @@ struct WRRadialGaugeTile: View {
     /// Pages keep their tiles alive inside a paging TabView. Only the visible
     /// page should run a render clock.
     var isActive: Bool = true
+    /// Smoothly interpolates the numeric readout in lockstep with the gauge arc.
+    var animateDigits: Bool = false
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.scenePhase) private var scenePhase
@@ -285,31 +287,40 @@ struct WRRadialGaugeTile: View {
                         // Ticks are drawn inside the Canvas to save 150 layers.
                         TimelineView(.animation(minimumInterval: 1.0 / (CSTheme.isLegacyDevice ? 30.0 : 60.0),
                                                 paused: !isActive || scenePhase != .active)) { context in
-                            Canvas { ctx, size in
-                                if reduceMotion {
-                                    motion.snap(to: progress)
-                                } else {
-                                    motion.advance(to: context.date)
-                                }
-                                
-                                // Draw ticks
-                                for idx in 0..<25 {
-                                    let frac = Double(idx) / 24.0
-                                    let deg = -130.0 + frac * 260.0
-                                    let isMajor = idx % 4 == 0
-                                    drawTick(ctx: ctx, size: size, angle: deg, isMajor: isMajor, dialSize: dialSize)
+                            ZStack {
+                                Canvas { ctx, size in
+                                    if reduceMotion {
+                                        motion.snap(to: progress)
+                                    } else {
+                                        motion.advance(to: context.date)
+                                    }
+                                    
+                                    // Draw ticks
+                                    for idx in 0..<25 {
+                                        let frac = Double(idx) / 24.0
+                                        let deg = -130.0 + frac * 260.0
+                                        let isMajor = idx % 4 == 0
+                                        drawTick(ctx: ctx, size: size, angle: deg, isMajor: isMajor, dialSize: dialSize)
+                                    }
+
+                                    drawGaugeArc(
+                                        ctx: ctx,
+                                        size: size,
+                                        strokeW: strokeW,
+                                        ringInset: ringInset,
+                                        startTrim: startTrim,
+                                        sweepSpan: sweepSpan,
+                                        progress: motion.progress,
+                                        color: activeColor
+                                    )
                                 }
 
-                                drawGaugeArc(
-                                    ctx: ctx,
-                                    size: size,
-                                    strokeW: strokeW,
-                                    ringInset: ringInset,
-                                    startTrim: startTrim,
-                                    sweepSpan: sweepSpan,
-                                    progress: motion.progress,
-                                    color: activeColor
-                                )
+                                if animateDigits {
+                                    let shown = reduceMotion || value > maxValue
+                                        ? value
+                                        : (minValue + motion.progress * (maxValue - minValue))
+                                    gaugeReadout(displayedValue: shown, dialSize: dialSize)
+                                }
                             }
                         }
                         .onAppear { motion.snap(to: progress) }
@@ -318,18 +329,9 @@ struct WRRadialGaugeTile: View {
                             if reduceMotion { motion.snapToTarget() }
                         }
 
-                        VStack(spacing: 0) {
-                            Text(String(format: format, value))
-                                .font(CSTheme.headFont(size: max(16, dialSize * 0.24), weight: .medium))
-                                .monospacedDigit()
-                                .foregroundColor(hudMirrored ? .green : CSTheme.textPrimary)
-                                .lineLimit(1)
-                                .minimumScaleFactor(0.6)
-                            Text(unit)
-                                .font(CSTheme.textFont(size: max(9, dialSize * 0.10), weight: .medium))
-                                .foregroundColor(hudMirrored ? .green.opacity(0.8) : CSTheme.textSecondary)
+                        if !animateDigits {
+                            gaugeReadout(displayedValue: value, dialSize: dialSize)
                         }
-                        .padding(.bottom, dialSize * 0.06)
 
                         VStack {
                             Spacer()
@@ -347,6 +349,21 @@ struct WRRadialGaugeTile: View {
             }
         }
         .csCard(cornerRadius: 14, borderColor: hudMirrored ? Color.green.opacity(0.35) : CSTheme.border, backgroundColor: hudMirrored ? Color.black : CSTheme.surface)
+    }
+
+    private func gaugeReadout(displayedValue: Double, dialSize: CGFloat) -> some View {
+        VStack(spacing: 0) {
+            Text(String(format: format, displayedValue))
+                .font(CSTheme.headFont(size: max(16, dialSize * 0.24), weight: .medium))
+                .monospacedDigit()
+                .foregroundColor(hudMirrored ? .green : CSTheme.textPrimary)
+                .lineLimit(1)
+                .minimumScaleFactor(0.6)
+            Text(unit)
+                .font(CSTheme.textFont(size: max(9, dialSize * 0.10), weight: .medium))
+                .foregroundColor(hudMirrored ? .green.opacity(0.8) : CSTheme.textSecondary)
+        }
+        .padding(.bottom, dialSize * 0.06)
     }
 
     private func normalizedProgress(for value: Double) -> Double {
@@ -417,6 +434,62 @@ struct WRRadialGaugeTile: View {
 
 // MARK: - 2. Area-Fill Live Sparkline Tile (Image 1 Coolant / Outside Style)
 
+enum CSChartMath {
+    /// Holds the last plotted anchor until a sample moves by at least `threshold`.
+    static func applyDeadband(_ pts: [Double], threshold: Double) -> [Double] {
+        guard threshold > 0, let first = pts.first else { return pts }
+        var result: [Double] = []
+        result.reserveCapacity(pts.count)
+        var anchor = first
+        result.append(anchor)
+        for v in pts.dropFirst() {
+            if abs(v - anchor) >= threshold {
+                anchor = v
+            }
+            result.append(anchor)
+        }
+        return result
+    }
+
+    static func scaledRange(for pts: [Double], minSpan: Double) -> (minV: Double, span: Double) {
+        let rawMin = pts.min() ?? 0
+        let rawMax = pts.max() ?? 1
+        let rawSpan = rawMax - rawMin
+        let span = max(minSpan, rawSpan)
+        let minV = rawSpan < minSpan ? ((rawMin + rawMax) / 2.0 - span / 2.0) : rawMin
+        return (minV, span)
+    }
+
+    static func smoothPoints(_ pts: [Double], passes: Int = 2) -> [Double] {
+        guard pts.count >= 4, passes > 0 else { return pts }
+        var cur = pts
+        for _ in 0..<passes {
+            var next = cur
+            for i in 1..<(cur.count - 1) {
+                next[i] = cur[i - 1] * 0.25 + cur[i] * 0.5 + cur[i + 1] * 0.25
+            }
+            cur = next
+        }
+        return cur
+    }
+
+    static func smoothCurvePath(_ coords: [CGPoint]) -> Path {
+        var path = Path()
+        guard coords.count >= 2 else { return path }
+        path.move(to: coords[0])
+        for i in 0..<(coords.count - 1) {
+            let p0 = i > 0 ? coords[i - 1] : coords[i]
+            let p1 = coords[i]
+            let p2 = coords[i + 1]
+            let p3 = (i + 2 < coords.count) ? coords[i + 2] : p2
+            let c1 = CGPoint(x: p1.x + (p2.x - p0.x) / 6.0, y: p1.y + (p2.y - p0.y) / 6.0)
+            let c2 = CGPoint(x: p2.x - (p3.x - p1.x) / 6.0, y: p2.y - (p3.y - p1.y) / 6.0)
+            path.addCurve(to: p2, control1: c1, control2: c2)
+        }
+        return path
+    }
+}
+
 struct WRAreaSparkTile: View {
     let title: String
     let valueText: String
@@ -425,6 +498,8 @@ struct WRAreaSparkTile: View {
     let history: [Double]
     var accent: Color? = nil
     var hudMirrored: Bool = false
+    var minSpan: Double = 30.0
+    var deadband: Double = 1.0
 
     @Environment(\.carobdThemeStamp) private var themeStamp
 
@@ -458,21 +533,25 @@ struct WRAreaSparkTile: View {
                         .foregroundColor(CSTheme.textSecondary.opacity(0.6))
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else {
-                let pts = history
-                let minV = pts.min() ?? 0
-                let maxV = pts.max() ?? 1
-                let span = max(1e-3, maxV - minV)
+                let pts = CSChartMath.smoothPoints(CSChartMath.applyDeadband(history, threshold: deadband), passes: 2)
+                let range = CSChartMath.scaledRange(for: pts, minSpan: minSpan)
+                let minV = range.minV
+                let span = range.span
+                let coords: [CGPoint] = pts.enumerated().map { idx, val in
+                    let x = geo.size.width * CGFloat(idx) / CGFloat(max(1, pts.count - 1))
+                    let y = geo.size.height - ((CGFloat(val - minV) / CGFloat(span)) * (geo.size.height * 0.72) + 4)
+                    return CGPoint(x: x, y: y)
+                }
 
                 ZStack(alignment: .bottom) {
                     Path { p in
-                        p.move(to: CGPoint(x: 0, y: geo.size.height))
-                        for (idx, val) in pts.enumerated() {
-                            let x = geo.size.width * CGFloat(idx) / CGFloat(max(1, pts.count - 1))
-                            let y = geo.size.height - ((CGFloat(val - minV) / CGFloat(span)) * (geo.size.height * 0.72) + 4)
-                            p.addLine(to: CGPoint(x: x, y: y))
+                        let line = CSChartMath.smoothCurvePath(coords)
+                        p.addPath(line)
+                        if let last = coords.last, let first = coords.first {
+                            p.addLine(to: CGPoint(x: last.x, y: geo.size.height))
+                            p.addLine(to: CGPoint(x: first.x, y: geo.size.height))
+                            p.closeSubpath()
                         }
-                        p.addLine(to: CGPoint(x: geo.size.width, y: geo.size.height))
-                        p.closeSubpath()
                     }
                     .fill(
                         LinearGradient(
@@ -482,15 +561,8 @@ struct WRAreaSparkTile: View {
                         )
                     )
 
-                    Path { p in
-                        for (idx, val) in pts.enumerated() {
-                            let x = geo.size.width * CGFloat(idx) / CGFloat(max(1, pts.count - 1))
-                            let y = geo.size.height - ((CGFloat(val - minV) / CGFloat(span)) * (geo.size.height * 0.72) + 4)
-                            if idx == 0 { p.move(to: CGPoint(x: x, y: y)) }
-                            else { p.addLine(to: CGPoint(x: x, y: y)) }
-                        }
-                    }
-                    .stroke(activeColor, lineWidth: 2)
+                    CSChartMath.smoothCurvePath(coords)
+                        .stroke(activeColor, style: StrokeStyle(lineWidth: 2, lineCap: .round, lineJoin: .round))
                 }
                 }
             }

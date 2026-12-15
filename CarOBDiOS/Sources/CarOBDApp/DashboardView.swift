@@ -8,8 +8,6 @@ struct DashboardView: View {
     @Binding var selectedPage: Int
     var onToggleFullscreen: (() -> Void)? = nil
 
-    @State private var canvasWidgets: [DashboardCanvasWidget] = DashboardCanvasStore.loadWidgets()
-    @State private var theme: DashboardTheme = DashboardCanvasStore.loadTheme()
     @State private var chartSlots: [ChartMetricOption] = ChartMetricOption.loadSlots()
     @State private var editingChartSlot: Int? = nil
     @State private var showChartPicker = false
@@ -60,13 +58,6 @@ struct DashboardView: View {
                                 .padding(geo.size.height <= 420 ? 5 : 8)
                         }
                         .tag(2)
-
-                        ScrollView {
-                            FreeformDashboardCanvas(widgets: $canvasWidgets, theme: $theme)
-                                .padding(10)
-                        }
-                        .simultaneousGesture(pageSwipeGesture)
-                        .tag(3)
                     }
                     .tabViewStyle(.page(indexDisplayMode: .never))
                     .animation(.easeInOut(duration: 0.22), value: selectedPage)
@@ -76,7 +67,6 @@ struct DashboardView: View {
                     .onAppear { reportSensorDemand() }
                     .onDisappear { vm.reportSensorDemand(SensorPollDemand()) }
                     .onChange(of: selectedPage) { _ in reportSensorDemand() }
-                    .onChange(of: canvasWidgets) { _ in reportSensorDemand() }
                     .onChange(of: chartSlots) { _ in reportSensorDemand() }
                 }
             }
@@ -92,7 +82,7 @@ struct DashboardView: View {
                 let v = value.translation.height
                 guard abs(h) > 60, abs(h) > abs(v) * 1.6 else { return }
                 let next = selectedPage + (h < 0 ? 1 : -1)
-                guard (0...3).contains(next) else { return }
+                guard (0...2).contains(next) else { return }
                 withAnimation(.easeInOut(duration: 0.22)) { selectedPage = next }
             }
     }
@@ -120,7 +110,7 @@ struct DashboardView: View {
         let wide = isLandscape || size.width > size.height
 
         let tSpeed = WRRadialGaugeTile(title: "Speed", value: speedConv.value, minValue: 0, maxValue: vm.settings.speedUnit == .kmh ? 220 : 140, unit: speedConv.unit, format: "%.0f", iconName: "speedometer", isActive: selectedPage == 0)
-        let tRPM = WRRadialGaugeTile(title: "RPM", value: rpm, minValue: 0, maxValue: 7000, unit: "rpm", format: "%.0f", iconName: "flame.fill", isActive: selectedPage == 0)
+        let tRPM = WRRadialGaugeTile(title: "RPM", value: rpm, minValue: 0, maxValue: 7000, unit: "rpm", format: "%.0f", iconName: "flame.fill", isActive: selectedPage == 0, animateDigits: true)
         let tLoad = WRRadialGaugeTile(title: "Load", value: load, minValue: 0, maxValue: 100, unit: "%", format: "%.0f", iconName: "gauge", isActive: selectedPage == 0)
         let tThrottle = WRRadialGaugeTile(title: "Throttle", value: throttle, minValue: 0, maxValue: 100, unit: "%", format: "%.0f", iconName: "slider.horizontal.3", isActive: selectedPage == 0)
         let tCoolant = WRAreaSparkTile(title: "Coolant", valueText: String(format: "%.0f", coolantConv.value), unit: coolantConv.unit, iconName: "thermometer", history: snap.histories["STD_05"] ?? [])
@@ -512,7 +502,9 @@ struct DashboardView: View {
             secondaryValues: [],
             color: CSTheme.amber,
             secondaryColor: CSTheme.amber.opacity(0.45),
-            unit: opt.unit(vm: vm)
+            unit: opt.unit(vm: vm),
+            minSpan: opt.minSpan,
+            deadband: opt.deadband
         )
         .contentShape(Rectangle())
         .onLongPressGesture(minimumDuration: 0.45) {
@@ -557,15 +549,7 @@ struct DashboardView: View {
             for metric in chartSlots { stdIDs.formUnion(metric.requiredStandardIDs) }
             addCustomMatching(["Engine oil temperature"])
         default:
-            for widget in canvasWidgets {
-                if widget.isStandardPID, let byte = UInt8(widget.pidKey, radix: 16) {
-                    stdIDs.insert(byte)
-                } else if !widget.isStandardPID && !widget.pidKey.hasPrefix("CALC_") {
-                    // CALC_* widgets read calculated sensors whose inputs are
-                    // already covered by the core always-on poll set.
-                    customIDs.insert(widget.pidKey)
-                }
-            }
+            break
         }
         vm.reportSensorDemand(SensorPollDemand(standardIDs: stdIDs, customIDs: customIDs))
     }
@@ -587,6 +571,24 @@ private enum ChartMetricOption: String, CaseIterable, Identifiable {
         case .load: return "Engine Load"
         case .intake: return "Intake Air Temp"
         case .voltage: return "Battery Voltage"
+        }
+    }
+
+    var minSpan: Double {
+        switch self {
+        case .rpm: return 500
+        case .speed: return 10
+        case .boost: return 4
+        case .coolant, .oilTemp, .intake: return 30
+        case .throttle, .load: return 10
+        case .voltage: return 1.0
+        }
+    }
+
+    var deadband: Double {
+        switch self {
+        case .coolant, .oilTemp, .intake: return 1.0
+        default: return 0.0
         }
     }
 
@@ -663,6 +665,8 @@ struct CSLineChartCard: View {
     let color: Color
     var secondaryColor: Color = .orange
     let unit: String
+    var minSpan: Double = 1.0
+    var deadband: Double = 0.0
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
@@ -781,10 +785,11 @@ struct CSLineChartCard: View {
     }
 
     private func chartPoints(_ pts: [Double], size: CGSize) -> [CGPoint] {
-        let smooth = smoothedValues(pts)
-        let minV = smooth.min() ?? 0
-        let maxV = smooth.max() ?? 1
-        let span = max(1e-3, maxV - minV)
+        let filtered = CSChartMath.applyDeadband(pts, threshold: deadband)
+        let smooth = smoothedValues(filtered)
+        let range = CSChartMath.scaledRange(for: smooth, minSpan: minSpan)
+        let minV = range.minV
+        let span = range.span
         let padX: CGFloat = 4
         let usableW = max(1, size.width - padX * 2)
         return smooth.enumerated().map { idx, val in
@@ -810,19 +815,6 @@ struct CSLineChartCard: View {
     }
 
     private func sparkPath(_ pts: [Double], size: CGSize) -> Path {
-        let coords = chartPoints(pts, size: size)
-        var path = Path()
-        guard coords.count >= 2 else { return path }
-        path.move(to: coords[0])
-        for i in 0..<(coords.count - 1) {
-            let p0 = i > 0 ? coords[i - 1] : coords[i]
-            let p1 = coords[i]
-            let p2 = coords[i + 1]
-            let p3 = (i + 2 < coords.count) ? coords[i + 2] : p2
-            let c1 = CGPoint(x: p1.x + (p2.x - p0.x) / 6.0, y: p1.y + (p2.y - p0.y) / 6.0)
-            let c2 = CGPoint(x: p2.x - (p3.x - p1.x) / 6.0, y: p2.y - (p3.y - p1.y) / 6.0)
-            path.addCurve(to: p2, control1: c1, control2: c2)
-        }
-        return path
+        CSChartMath.smoothCurvePath(chartPoints(pts, size: size))
     }
 }
