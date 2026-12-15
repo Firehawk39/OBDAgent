@@ -180,6 +180,43 @@ enum CSTheme {
     }
 }
 
+struct RollingNumberText: View {
+    let value: Double
+    let minValue: Double
+    let maxValue: Double
+    let format: String
+    var isActive: Bool = true
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.scenePhase) private var scenePhase
+    @State private var motion = GaugeMotionEngine()
+
+    private func normalized(_ v: Double) -> Double {
+        let span = max(1e-3, maxValue - minValue)
+        return min(1.0, max(0.0, (v - minValue) / span))
+    }
+
+    var body: some View {
+        TimelineView(.animation(minimumInterval: 1.0 / (CSTheme.isLegacyDevice ? 30.0 : 60.0),
+                                paused: !isActive || scenePhase != .active)) { context in
+            let shown: Double = {
+                if reduceMotion || value > maxValue {
+                    motion.snap(to: normalized(value))
+                    return value
+                }
+                motion.advance(to: context.date)
+                return minValue + motion.progress * (maxValue - minValue)
+            }()
+            Text(String(format: format, shown))
+        }
+        .onAppear { motion.snap(to: normalized(value)) }
+        .onChange(of: value) { newValue in
+            motion.setTarget(normalized(newValue))
+            if reduceMotion { motion.snapToTarget() }
+        }
+    }
+}
+
 struct CSCardModifier: ViewModifier {
     var cornerRadius: CGFloat = 15
     var borderColor: Color? = nil

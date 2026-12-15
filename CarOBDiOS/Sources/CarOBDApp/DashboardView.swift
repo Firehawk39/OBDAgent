@@ -109,7 +109,7 @@ struct DashboardView: View {
 
         let wide = isLandscape || size.width > size.height
 
-        let tSpeed = WRRadialGaugeTile(title: "Speed", value: speedConv.value, minValue: 0, maxValue: vm.settings.speedUnit == .kmh ? 220 : 140, unit: speedConv.unit, format: "%.0f", iconName: "speedometer", isActive: selectedPage == 0)
+        let tSpeed = WRRadialGaugeTile(title: "Speed", value: speedConv.value, minValue: 0, maxValue: vm.settings.speedUnit == .kmh ? 220 : 140, unit: speedConv.unit, format: "%.0f", iconName: "speedometer", isActive: selectedPage == 0, animateDigits: true)
         let tRPM = WRRadialGaugeTile(title: "RPM", value: rpm, minValue: 0, maxValue: 7000, unit: "rpm", format: "%.0f", iconName: "flame.fill", isActive: selectedPage == 0, animateDigits: true)
         let tLoad = WRRadialGaugeTile(title: "Load", value: load, minValue: 0, maxValue: 100, unit: "%", format: "%.0f", iconName: "gauge", isActive: selectedPage == 0)
         let tThrottle = WRRadialGaugeTile(title: "Throttle", value: throttle, minValue: 0, maxValue: 100, unit: "%", format: "%.0f", iconName: "slider.horizontal.3", isActive: selectedPage == 0)
@@ -188,8 +188,10 @@ struct DashboardView: View {
 
         let centerTop = nTrackRPMCard(
             rpm: rpm,
-            speedText: String(format: "%.0f", speedConv.value),
-            speedUnit: speedConv.unit
+            speedValue: speedConv.value,
+            maxSpeed: vm.settings.speedUnit == .kmh ? 220 : 140,
+            speedUnit: speedConv.unit,
+            isActive: selectedPage == 1
         )
 
         let centerBottom = nTrackCard(
@@ -318,7 +320,7 @@ struct DashboardView: View {
         .shadow(color: Color.black.opacity(CSTheme.isLight ? 0.06 : 0.40), radius: 8, x: 0, y: 4)
     }
 
-    private func nTrackRPMCard(rpm: Double, speedText: String, speedUnit: String) -> some View {
+    private func nTrackRPMCard(rpm: Double, speedValue: Double, maxSpeed: Double, speedUnit: String, isActive: Bool) -> some View {
         let maxRpm = 8000.0
         let rpmRatio = min(1.0, max(0.0, rpm / maxRpm))
         let accent = CSTheme.amber
@@ -371,7 +373,13 @@ struct DashboardView: View {
                 HStack(alignment: .lastTextBaseline, spacing: 16) {
                     Spacer()
                     HStack(alignment: .lastTextBaseline, spacing: 3) {
-                        Text(speedText)
+                        RollingNumberText(
+                            value: speedValue,
+                            minValue: 0,
+                            maxValue: maxSpeed,
+                            format: "%.0f",
+                            isActive: isActive
+                        )
                             .font(CSTheme.headFont(size: 40, weight: .bold))
                             .italic()
                             .monospacedDigit()
