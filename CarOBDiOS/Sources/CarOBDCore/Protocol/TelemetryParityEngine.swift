@@ -113,6 +113,8 @@ public final class CalculatedSensorEngine {
         speedCorrectionFactor: Double = 1.0,
         gpsSpeedKmh: Double? = nil,
         gpsAltitudeMeters: Double? = nil,
+        fuelCalibrationFactor: Double = 1.0,
+        customValues: [String: Double] = [:],
         at timestamp: Date = Date()
     ) -> CalculatedSensorSnapshot {
         let rpm = standardValues[0x0C] ?? 0
@@ -146,13 +148,32 @@ public final class CalculatedSensorEngine {
 
         // Deceleration fuel cut-off (DFCO) check
         let isFuelCut = (rpm > 1400 && throttlePct < 15.5 && mapKpa < 34.0)
+        // Primary fuel-rate source: injector pulse width (PID 22E002 → custom
+        // IDs 15950024/25/26). Falls back to Speed-Density when unavailable.
+        let pulseWidthsMs = ["15950024", "15950025", "15950026"]
+            .compactMap { customValues[$0] }
+            .filter { $0.isFinite && $0 >= 0 }
         let fuelRateLh: Double
-        if isFuelCut || rpm <= 50 {
+        if rpm > 50 && !pulseWidthsMs.isEmpty {
+            let pwSumMs = pulseWidthsMs.count == 3
+                ? pulseWidthsMs.reduce(0, +)
+                : (pulseWidthsMs.reduce(0, +) / Double(pulseWidthsMs.count)) * 3.0
+            if pwSumMs <= 0.05 {
+                // DFCO: all cylinders report cut
+                fuelRateLh = 0
+            } else {
+                // Empirically calibrated against exported_records/2026-10-09
+                // 20-11-28.csv (849 RPM, 0.8192 ms × 3 cyl ≈ 0.7717 L/h).
+                fuelRateLh = ((pwSumMs / 1000.0) * (rpm / 120.0) * 3600.0 * 0.01233) * fuelCalibrationFactor
+            }
+        } else if isFuelCut || rpm <= 50 {
             fuelRateLh = 0
         } else {
             let safeLambda = max(0.65, min(1.5, lambda))
             let gramsFuelPerSec = effectiveMAF / (14.7 * safeLambda)
-            fuelRateLh = (gramsFuelPerSec / 740.0) * 3600.0
+            // Fuel calibration factor (user adjustable, 0.85–1.15) scales the
+            // modelled fuel rate to match factory MID readings.
+            fuelRateLh = ((gramsFuelPerSec / 740.0) * 3600.0) * fuelCalibrationFactor
         }
 
         // 4. Instant engine power (based on fuel consumption) (hp) — PID_Id 238

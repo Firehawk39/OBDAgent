@@ -327,6 +327,7 @@ public final class MockTransport: OBDTransport {
         case 0x0D: return [0x3C]             // 60 km/h
         case 0x0F: return [0x46]             // 30 °C
         case 0x11: return [0x40]             // ~25% actual throttle
+        case 0x34: return [0x80, 0x00, 0x80, 0x00] // lambda=1.0 (14.7 AFR), 0.0 mA
         case 0x42: return [0x37, 0x14]       // 14.10 V
         case 0x45: return [0x20]             // ~12% relative throttle
         case 0x47: return [0x20]             // ~12% absolute throttle B

@@ -355,15 +355,15 @@ final class OBDViewModel: ObservableObject, MCPToolDelegate {
     }
 
     func setLightTheme(_ light: Bool) {
-        useLightTheme = light
         CSTheme.isLight = light
+        useLightTheme = light
         UserDefaults.standard.set(light, forKey: "CarOBD.LightTheme")
         CarOBDApp.applyNavBarAppearance(light: light, accentIndex: accentIndex)
     }
 
     func setAccentIndex(_ idx: Int) {
-        accentIndex = idx
         CSTheme.accentIndex = idx
+        accentIndex = idx
         UserDefaults.standard.set(idx, forKey: "CarOBD.AccentIndex")
         CarOBDApp.applyNavBarAppearance(light: useLightTheme, accentIndex: idx)
     }
@@ -931,6 +931,8 @@ final class OBDViewModel: ObservableObject, MCPToolDelegate {
                     speedCorrectionFactor: settings.speedCorrectionFactor,
                     gpsSpeedKmh: gpsEnabled ? gpsManager.latestSpeedKmh : nil,
                     gpsAltitudeMeters: gpsEnabled ? gpsManager.latestAltitudeMeters : nil,
+                    fuelCalibrationFactor: settings.fuelCalibrationFactor,
+                    customValues: customValues,
                     at: now
                 )
                 calculatedSnapshot = calcSnap
@@ -1116,11 +1118,11 @@ final class OBDViewModel: ObservableObject, MCPToolDelegate {
 
             // Tier 2 (every tier2Every ticks):  coolant, throttle 2, voltage,
             //                       oil temp (22E001), knock/misfire
-            //                       (22E00A, 22E00D) — ~1 Hz.
+            //                       (22E00A, 22E00D), injector pulse width
+            //                       (22E002 — primary fuel-rate source) — ~1 Hz.
 
             // Tier 3 (every tier3Every ticks):  GPF data (22E009),
-            //                       GPF differential pressure and injector
-            //                       pulse widths (22E002) — ~0.2 Hz.
+            //                       GPF differential pressure — ~0.2 Hz.
             // ─────────────────────────────────────────────────────────────────
 
             while !Task.isCancelled {
@@ -1492,7 +1494,7 @@ final class OBDViewModel: ObservableObject, MCPToolDelegate {
         if settings.gpsTrackingEnabled && !gpsManager.isEnabled {
             gpsManager.setEnabled(true)
         }
-        activeTrip.start(at: Date(), startPlace: "Point A")
+        activeTrip.start(at: Date(), startPlace: "Start")
         objectWillChange.send()
         if let coord = gpsManager.latestCoordinate {
             Task {
@@ -1623,6 +1625,39 @@ final class OBDViewModel: ObservableObject, MCPToolDelegate {
         }
         DashboardCanvasStore.saveWidgets(imported.widgets)
         return imported.result
+    }
+
+    func exportTelemetryCSVFileURL() -> URL? {
+        if let url = lastCSVURL, FileManager.default.fileExists(atPath: url.path) {
+            return url
+        }
+        let liveCSV = telemetryRecorder.exportCSV()
+        if !liveCSV.isEmpty, liveCSV.contains("\n") {
+            let url = telemetryRecorder.saveTelemetryCSVToDocuments()
+            lastCSVURL = url
+            return url
+        }
+        return nil
+    }
+
+    func exportDashboardJSONFileURL() -> URL? {
+        let payload: [String: Any] = [
+            "format": "carobd-dashboard-v1",
+            "exportedAt": ISO8601DateFormatter().string(from: Date()),
+            "chartSlots": UserDefaults.standard.stringArray(forKey: "obd.chartSlots") ?? ["rpm", "speed", "boost", "coolant"],
+            "accentIndex": accentIndex,
+            "useLightTheme": useLightTheme
+        ]
+        guard let data = try? JSONSerialization.data(withJSONObject: payload, options: [.prettyPrinted, .sortedKeys]) else {
+            return nil
+        }
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("dashboard.json")
+        do {
+            try data.write(to: url, options: .atomic)
+            return url
+        } catch {
+            return nil
+        }
     }
 
     func refreshCodingBackups() {

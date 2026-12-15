@@ -170,7 +170,11 @@ final class CarOBDCoreTests: XCTestCase {
         // The BI3 pack is curated to the car's real ECM capabilities.
         XCTAssertNil(pids.first { $0.name == "[DASH] Fuel Level" })
         XCTAssertNil(pids.first { $0.name.localizedCaseInsensitiveContains("variable oil pump") })
-        XCTAssertNil(pids.first { $0.name.localizedCaseInsensitiveContains("Intake boost throttle valve") })
+
+        let boostActual = pids.first { $0.name == "[ECM] Intake boost throttle valve - actual" }!
+        XCTAssertEqual(values[boostActual.id] ?? 0, 1248.0, accuracy: 0.1)
+        let o2Afr = pids.first { $0.name == "Oxygen sensor 1 Wide Range Equivalence ratio" }!
+        XCTAssertEqual(values[o2Afr.id] ?? 0, 14.7, accuracy: 0.05)
 
         let ecuDTCs = await session.readMultiECUDTCs()
         XCTAssertTrue(ecuDTCs.contains { $0.header == "7E1" && !$0.dtcs.isEmpty })
@@ -489,5 +493,51 @@ final class CarOBDCoreTests: XCTestCase {
         XCTAssertEqual(item.remainingKm(currentOdometerKm: 16500), 3500, accuracy: 0.1)
         XCTAssertFalse(item.isOverdue(currentOdometerKm: 16500))
         XCTAssertTrue(item.isOverdue(currentOdometerKm: 20500))
+    }
+
+    // MARK: - Fuel calibration (v1.4 plan)
+
+    func testFuelCalibrationFactorClampsOnDecode() throws {
+        let json = Data(#"{"fuelCalibrationFactor": 2.0}"#.utf8)
+        let high = try JSONDecoder().decode(AppSettings.self, from: json)
+        XCTAssertEqual(high.fuelCalibrationFactor, 1.15, accuracy: 1e-9)
+
+        let lowJSON = Data(#"{"fuelCalibrationFactor": 0.1}"#.utf8)
+        let low = try JSONDecoder().decode(AppSettings.self, from: lowJSON)
+        XCTAssertEqual(low.fuelCalibrationFactor, 0.85, accuracy: 1e-9)
+
+        let missing = try JSONDecoder().decode(AppSettings.self, from: Data("{}".utf8))
+        XCTAssertEqual(missing.fuelCalibrationFactor, 1.0, accuracy: 1e-9)
+    }
+
+    func testInjectorPulseWidthFuelRateAndCalibrationFactor() {
+        let engine = CalculatedSensorEngine()
+        let standard: [UInt8: Double] = [0x0C: 849]
+        let custom: [String: Double] = [
+            "15950024": 0.8192,
+            "15950025": 0.8192,
+            "15950026": 0.8192
+        ]
+        let snap = engine.update(standardValues: standard, fuelCalibrationFactor: 1.0, customValues: custom)
+        let rate = snap.valuesByName["Calculated instant fuel rate (L/h)"] ?? -1
+        // Empirically calibrated: 849 RPM, 0.8192 ms × 3 cyl ≈ 0.7717 L/h
+        XCTAssertEqual(rate, 0.7717, accuracy: 0.01)
+
+        let scaled = engine.update(standardValues: standard, fuelCalibrationFactor: 1.15, customValues: custom)
+        let scaledRate = scaled.valuesByName["Calculated instant fuel rate (L/h)"] ?? -1
+        XCTAssertEqual(scaledRate, rate * 1.15, accuracy: 0.001)
+    }
+
+    func testInjectorPulseWidthDFCOAndSpeedDensityFallback() {
+        let engine = CalculatedSensorEngine()
+        // DFCO: all pulse widths ~0 → zero fuel rate despite rpm
+        let dfco: [String: Double] = ["15950024": 0.0, "15950025": 0.0, "15950026": 0.0]
+        let dfcoSnap = engine.update(standardValues: [0x0C: 2000], customValues: dfco)
+        XCTAssertEqual(dfcoSnap.valuesByName["Calculated instant fuel rate (L/h)"] ?? -1, 0.0, accuracy: 1e-9)
+
+        // Fallback: no 22E002 data → speed-density model still produces a rate
+        let fallback = engine.update(standardValues: [0x0C: 2000, 0x0B: 80.0, 0x49: 30.0], customValues: [:])
+        let rate = fallback.valuesByName["Calculated instant fuel rate (L/h)"] ?? 0
+        XCTAssertGreaterThan(rate, 0)
     }
 }

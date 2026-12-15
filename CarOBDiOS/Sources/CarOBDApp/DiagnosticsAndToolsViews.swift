@@ -49,7 +49,7 @@ struct LiveDataChartView: View {
                                 .foregroundColor(CSTheme.brandBlue)
                             Text(selectedTitle)
                                 .font(CSTheme.textFont(size: 14, weight: .semibold))
-                                .foregroundColor(.white)
+                                .foregroundColor(CSTheme.textPrimary)
                                 .lineLimit(1)
                             Image(systemName: "chevron.down")
                                 .font(CSTheme.textFont(size: 11, weight: .regular))
@@ -142,7 +142,7 @@ struct AllSensorsView: View {
                         .padding(.vertical, 8)
                         .background(CSTheme.surface)
                         .cornerRadius(8)
-                        .foregroundColor(.white)
+                        .foregroundColor(CSTheme.textPrimary)
 
                     Picker("ECU", selection: $ecuFilter) {
                         ForEach(ecuCategories, id: \.self) { cat in
@@ -267,7 +267,7 @@ struct AllSensorsView: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text(name)
                     .font(CSTheme.textFont(size: 14, weight: .medium))
-                    .foregroundColor(.white)
+                    .foregroundColor(CSTheme.textPrimary)
                     .lineLimit(1)
                 Text(meta)
                     .font(CSTheme.textFont(size: 11))
@@ -358,7 +358,7 @@ struct DTCView: View {
                                     HStack {
                                         Text("\(ecu.header) • \(ecu.ecuName)")
                                             .font(CSTheme.textFont(size: 13, weight: .bold))
-                                            .foregroundColor(.white)
+                                            .foregroundColor(CSTheme.textPrimary)
                                         Spacer()
                                         Text(ecu.dtcs.isEmpty ? "OK" : "\(ecu.dtcs.count) FAULT")
                                             .font(CSTheme.textFont(size: 11, weight: .bold))
@@ -377,11 +377,11 @@ struct DTCView: View {
                                                     .foregroundColor(CSTheme.disconnectRed)
                                                 Text(dtc.description)
                                                     .font(CSTheme.textFont(size: 12, weight: .regular))
-                                                    .foregroundColor(.white)
+                                                    .foregroundColor(CSTheme.textPrimary)
                                             }
                                             .padding(8)
                                             .frame(maxWidth: .infinity, alignment: .leading)
-                                            .background(Color.black.opacity(0.25))
+                                            .background(CSTheme.surfaceElevated)
                                             .cornerRadius(6)
                                         }
                                     }
@@ -398,7 +398,7 @@ struct DTCView: View {
                                         .foregroundColor(CSTheme.disconnectRed)
                                     Text(dtc.description)
                                         .font(CSTheme.textFont(size: 13, weight: .regular))
-                                        .foregroundColor(.white)
+                                        .foregroundColor(CSTheme.textPrimary)
                                 }
                                 .padding(12)
                                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -441,9 +441,9 @@ struct StatisticsView: View {
 
                     VStack(alignment: .leading, spacing: 10) {
                         HStack {
-                            Text("Point A → Point B Trips (\(vm.savedTrips.count))")
+                            Text("Drive Log (\(vm.savedTrips.count))")
                                 .font(CSTheme.textFont(size: 14, weight: .bold))
-                                .foregroundColor(.white)
+                                .foregroundColor(CSTheme.textPrimary)
                             Spacer()
                             Button(vm.activeTrip.isActive ? "End & Save" : "Start Trip") {
                                 if vm.activeTrip.isActive {
@@ -475,7 +475,7 @@ struct StatisticsView: View {
                                         HStack {
                                             Text("\(trip.startPlace) → \(trip.endPlace)")
                                                 .font(CSTheme.textFont(size: 14, weight: .semibold))
-                                                .foregroundColor(.white)
+                                                .foregroundColor(CSTheme.textPrimary)
                                                 .lineLimit(1)
                                             Spacer()
                                             Text(String(format: "%.1f km", trip.distanceKm))
@@ -488,7 +488,7 @@ struct StatisticsView: View {
                                             .foregroundColor(CSTheme.textSecondary)
                                     }
                                     .padding(10)
-                                    .background(Color.black.opacity(0.25))
+                                    .background(CSTheme.surfaceElevated)
                                     .cornerRadius(8)
                                 }
                             }
@@ -511,12 +511,12 @@ struct StatisticsView: View {
         VStack(alignment: .leading, spacing: 8) {
             Text(title)
                 .font(CSTheme.textFont(size: 14, weight: .bold))
-                .foregroundColor(.white)
+                .foregroundColor(CSTheme.textPrimary)
             LazyVGrid(columns: [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)], spacing: 8) {
                 CSDigitalTile(title: "DISTANCE", value: String(format: "%.2f", bucket.distanceKm), unit: "km", accent: CSTheme.cyanAccent)
                 CSDigitalTile(title: "AVG ECONOMY", value: String(format: "%.1f", bucket.avgKmPerLiter), unit: "km/L", accent: CSTheme.connectGreen)
                 CSDigitalTile(title: "FUEL USED", value: String(format: "%.2f", bucket.fuelLiters), unit: "L", accent: CSTheme.warningAmber)
-                CSDigitalTile(title: "EST. COST", value: String(format: "%.0f", bucket.fuelCost(pricePerLiter: price)), unit: "", accent: .white)
+                CSDigitalTile(title: "EST. COST", value: String(format: "%.0f", bucket.fuelCost(pricePerLiter: price)), unit: "", accent: CSTheme.textPrimary)
             }
         }
         .padding(12)
@@ -534,8 +534,8 @@ struct TripSummarySheet: View {
                 if !trip.routePoints.isEmpty {
                     RouteMapView(
                         coordinates: trip.routePoints.map { CLLocationCoordinate2D(latitude: $0.latitude, longitude: $0.longitude) },
-                        startTitle: "Point A: \(trip.startPlace)",
-                        endTitle: "Point B: \(trip.endPlace)"
+                        startTitle: "Start: \(trip.startPlace)",
+                        endTitle: "End: \(trip.endPlace)"
                     )
                     .frame(height: 240)
                     .listRowInsets(EdgeInsets())
@@ -648,7 +648,7 @@ struct SpeedTestView: View {
                     } label: {
                         Text("RESET")
                             .font(CSTheme.textFont(size: 15, weight: .bold))
-                            .foregroundColor(.white)
+                            .foregroundColor(CSTheme.textPrimary)
                             .frame(width: 110, height: 46)
                             .background(CSTheme.surfaceElevated)
                             .cornerRadius(8)
@@ -674,6 +674,7 @@ struct DataRecordingView: View {
     @State private var showCSVImporter = false
     @State private var showDashboardImporter = false
     @State private var importStatus: String?
+    @State private var exportStatus: String?
 
     var body: some View {
         ZStack {
@@ -684,7 +685,7 @@ struct DataRecordingView: View {
                         HStack {
                             Text("Live CSV & GPX Recorder")
                                 .font(CSTheme.textFont(size: 15, weight: .bold))
-                                .foregroundColor(.white)
+                                .foregroundColor(CSTheme.textPrimary)
                             Spacer()
                             Text("\(vm.recordedSampleCount) samples")
                                 .font(CSTheme.textFont(size: 12))
@@ -696,7 +697,7 @@ struct DataRecordingView: View {
                             get: { vm.gpsEnabled },
                             set: { vm.toggleGPS($0) }
                         ))
-                        .foregroundColor(.white)
+                        .foregroundColor(CSTheme.textPrimary)
 
                         Button {
                             if vm.isRecordingCSV {
@@ -741,9 +742,55 @@ struct DataRecordingView: View {
                     .csCard()
 
                     VStack(alignment: .leading, spacing: 10) {
+                        Text("Export Telemetry / Dashboard")
+                            .font(CSTheme.textFont(size: 14, weight: .bold))
+                            .foregroundColor(CSTheme.textPrimary)
+
+                        HStack(spacing: 10) {
+                            Button("Export .csv Log") {
+                                if let url = vm.exportTelemetryCSVFileURL() {
+                                    exportStatus = nil
+                                    shareURL = url
+                                    showShare = true
+                                } else {
+                                    exportStatus = "No recorded telemetry yet. Start & stop a recording first."
+                                }
+                            }
+                            .font(CSTheme.textFont(size: 13, weight: .bold))
+                            .foregroundColor(.white)
+                            .frame(maxWidth: .infinity, minHeight: 40)
+                            .background(CSTheme.connectGreen)
+                            .cornerRadius(8)
+
+                            Button("Export dashboard.json") {
+                                if let url = vm.exportDashboardJSONFileURL() {
+                                    exportStatus = nil
+                                    shareURL = url
+                                    showShare = true
+                                } else {
+                                    exportStatus = "Failed to export dashboard.json."
+                                }
+                            }
+                            .font(CSTheme.textFont(size: 13, weight: .bold))
+                            .foregroundColor(CSTheme.textPrimary)
+                            .frame(maxWidth: .infinity, minHeight: 40)
+                            .background(CSTheme.surfaceElevated)
+                            .cornerRadius(8)
+                        }
+
+                        if let exportStatus = exportStatus {
+                            Text(exportStatus)
+                                .font(CSTheme.textFont(size: 12, weight: .regular))
+                                .foregroundColor(CSTheme.warningAmber)
+                        }
+                    }
+                    .padding(12)
+                    .csCard()
+
+                    VStack(alignment: .leading, spacing: 10) {
                         Text("Import Telemetry / Dashboard")
                             .font(CSTheme.textFont(size: 14, weight: .bold))
-                            .foregroundColor(.white)
+                            .foregroundColor(CSTheme.textPrimary)
 
                         HStack(spacing: 10) {
                             Button("Import .csv Log") { showCSVImporter = true }
@@ -755,7 +802,7 @@ struct DataRecordingView: View {
 
                             Button("Import dashboard.json") { showDashboardImporter = true }
                                 .font(CSTheme.textFont(size: 13, weight: .bold))
-                                .foregroundColor(.white)
+                                .foregroundColor(CSTheme.textPrimary)
                                 .frame(maxWidth: .infinity, minHeight: 40)
                                 .background(CSTheme.surfaceElevated)
                                 .cornerRadius(8)
@@ -1035,7 +1082,7 @@ struct CSVReplayView: View {
             GeometryReader { geo in
                 ZStack {
                     RoundedRectangle(cornerRadius: 6)
-                        .fill(Color(red: 0.05, green: 0.07, blue: 0.10))
+                        .fill(CSTheme.background.opacity(0.65))
                     if pts.count >= 2 {
                         let filteredPts = CSChartMath.smoothPoints(
                             CSChartMath.applyDeadband(pts, threshold: replayDeadband(for: activeColumn)),
@@ -1146,7 +1193,7 @@ struct ECUInfoView: View {
                     VStack(alignment: .leading, spacing: 8) {
                         Text("Vehicle Information (Mode 09)")
                             .font(CSTheme.textFont(size: 14, weight: .bold))
-                            .foregroundColor(.white)
+                            .foregroundColor(CSTheme.textPrimary)
                         infoRow("VIN", vm.mode09Info?.vin ?? vm.vin)
                         infoRow("Adapter", vm.adapterInfo.isEmpty ? "-" : vm.adapterInfo)
                         if let info = vm.mode09Info {
@@ -1164,7 +1211,7 @@ struct ECUInfoView: View {
                     VStack(alignment: .leading, spacing: 8) {
                         Text("CAN ECU Probe Results")
                             .font(CSTheme.textFont(size: 14, weight: .bold))
-                            .foregroundColor(.white)
+                            .foregroundColor(CSTheme.textPrimary)
                         if vm.ecuProbeResults.isEmpty {
                             Text("Tap Probe ECUs while connected to scan 7E0, 7D1, 7C6, 7A0, 7D4, 7B3.")
                                 .font(CSTheme.textFont(size: 12, weight: .regular))
@@ -1175,7 +1222,7 @@ struct ECUInfoView: View {
                                     VStack(alignment: .leading, spacing: 2) {
                                         Text("\(ecu.header) • \(ecu.ecuName)")
                                             .font(CSTheme.textFont(size: 13, weight: .semibold))
-                                            .foregroundColor(.white)
+                                            .foregroundColor(CSTheme.textPrimary)
                                         Text(ecu.summary)
                                             .font(CSTheme.textFont(size: 11, weight: .regular))
                                             .foregroundColor(CSTheme.textSecondary)
@@ -1186,7 +1233,7 @@ struct ECUInfoView: View {
                                         .foregroundColor(ecu.responded ? CSTheme.connectGreen : CSTheme.textSecondary)
                                 }
                                 .padding(8)
-                                .background(Color.black.opacity(0.22))
+                                .background(CSTheme.surfaceElevated)
                                 .cornerRadius(6)
                             }
                         }
@@ -1210,7 +1257,7 @@ struct ECUInfoView: View {
             Text(val)
                 .font(CSTheme.textFont(size: 13, weight: .medium))
                 .monospacedDigit()
-                .foregroundColor(.white)
+                .foregroundColor(CSTheme.textPrimary)
                 .multilineTextAlignment(.trailing)
         }
     }
@@ -1234,7 +1281,7 @@ struct GarageView: View {
                             VStack(alignment: .leading, spacing: 2) {
                                 Text("2022 Hyundai i20 N Line")
                                     .font(CSTheme.textFont(size: 17, weight: .bold))
-                                    .foregroundColor(.white)
+                                    .foregroundColor(CSTheme.textPrimary)
                                 Text("1.0 T-GDI • BI3 • iMT")
                                     .font(CSTheme.textFont(size: 13, weight: .regular))
                                     .foregroundColor(CSTheme.cyanAccent)
@@ -1249,7 +1296,7 @@ struct GarageView: View {
                             Spacer()
                             Text("998 cc (3-cyl Turbo)")
                                 .font(CSTheme.textFont(size: 13, weight: .semibold))
-                                .foregroundColor(.white)
+                                .foregroundColor(CSTheme.textPrimary)
                         }
                         HStack {
                             Text("Loaded Custom PIDs")
@@ -1258,7 +1305,7 @@ struct GarageView: View {
                             Spacer()
                             Text("\(vm.customPIDs.count) PIDs")
                                 .font(CSTheme.textFont(size: 13, weight: .semibold))
-                                .foregroundColor(.white)
+                                .foregroundColor(CSTheme.textPrimary)
                         }
                     }
                     .padding(14)
@@ -1276,7 +1323,7 @@ struct GarageView: View {
                                     HStack {
                                         Text(pack)
                                             .font(CSTheme.textFont(size: 14, weight: .medium))
-                                            .foregroundColor(.white)
+                                            .foregroundColor(CSTheme.textPrimary)
                                         Spacer()
                                         if vm.selectedPack == pack {
                                             Image(systemName: "checkmark.circle.fill")
@@ -1284,7 +1331,7 @@ struct GarageView: View {
                                         }
                                     }
                                     .padding(10)
-                                    .background(Color.black.opacity(0.25))
+                                    .background(CSTheme.surfaceElevated)
                                     .cornerRadius(8)
                                 }
                             }
@@ -1320,7 +1367,7 @@ struct TerminalView: View {
                             }
                             .font(CSTheme.textFont(size: 12, weight: .bold))
                             .monospacedDigit()
-                            .foregroundColor(.white)
+                            .foregroundColor(CSTheme.textPrimary)
                             .padding(.horizontal, 10)
                             .padding(.vertical, 6)
                             .background(CSTheme.surfaceElevated)
@@ -1364,7 +1411,7 @@ struct TerminalView: View {
                         .padding(10)
                         .background(CSTheme.surface)
                         .cornerRadius(8)
-                        .foregroundColor(.white)
+                        .foregroundColor(CSTheme.textPrimary)
                         .autocapitalization(.allCharacters)
                         .disableAutocorrection(true)
 
@@ -1402,7 +1449,7 @@ struct MCPBridgeView: View {
                         get: { vm.mcpEnabled },
                         set: { vm.toggleMCPServer($0) }
                     ))
-                    .foregroundColor(.white)
+                    .foregroundColor(CSTheme.textPrimary)
 
                     HStack {
                         Text("Endpoint")

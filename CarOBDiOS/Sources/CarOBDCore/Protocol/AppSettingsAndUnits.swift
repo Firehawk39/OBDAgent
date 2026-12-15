@@ -158,6 +158,8 @@ public struct AppSettings: Codable, Equatable, Sendable {
     public var pressureUnitMigrated: Bool = false
     /// Same one-time migration pattern for fuel economy → km/L.
     public var fuelEconomyUnitMigrated: Bool = false
+    /// Fuel calibration multiplier (0.85...1.15) used to match the car's factory MID.
+    public var fuelCalibrationFactor: Double = 1.0
 
     public init() {}
 
@@ -193,6 +195,8 @@ public struct AppSettings: Codable, Equatable, Sendable {
             if fuelEconomyUnit == .lPer100Km { fuelEconomyUnit = .kmPerL }
             fuelEconomyUnitMigrated = true
         }
+        fuelCalibrationFactor = try c.decodeIfPresent(Double.self, forKey: .fuelCalibrationFactor) ?? 1.0
+        fuelCalibrationFactor = min(max(fuelCalibrationFactor, 0.85), 1.15)
     }
 }
 

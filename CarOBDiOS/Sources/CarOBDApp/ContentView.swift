@@ -101,6 +101,7 @@ struct ContentView: View {
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .animation(nil, value: activeTab)
+                    .simultaneousGesture(unifiedTabSwipeGesture)
 
                     if !isWide {
                         portraitBottomBar
@@ -360,6 +361,55 @@ struct ContentView: View {
     }
 
     // MARK: - Floating Bottom Tab Bar (iPhone Portrait — Image 3 Style)
+
+    private var unifiedTabSwipeGesture: some Gesture {
+        DragGesture(minimumDistance: 40)
+            .onEnded { value in
+                handleHorizontalSwipe(
+                    horizontal: value.translation.width,
+                    vertical: value.translation.height,
+                    startX: value.startLocation.x
+                )
+            }
+    }
+
+    private func handleHorizontalSwipe(horizontal: CGFloat, vertical: CGFloat, startX: CGFloat) {
+        guard abs(horizontal) > 60, abs(horizontal) > abs(vertical) * 1.6 else { return }
+        let advancingRight = horizontal < 0
+
+        if activeTab == .live {
+            if advancingRight && selectedLivePage == livePageTitles.count - 1 {
+                withAnimation(.easeInOut(duration: 0.22)) {
+                    activeTab = .trip
+                }
+            }
+            return
+        }
+
+        // Preserve iOS interactive back-swipe from the far left edge inside NavigationView.
+        if !advancingRight && startX < 28 { return }
+
+        let tabs = AppTab.allCases
+        guard let idx = tabs.firstIndex(of: activeTab) else { return }
+        if advancingRight {
+            guard idx + 1 < tabs.count else { return } // Stop at Vehicle (last tab)
+            withAnimation(.easeInOut(duration: 0.22)) {
+                activeTab = tabs[idx + 1]
+            }
+        } else {
+            if idx > 1 {
+                withAnimation(.easeInOut(duration: 0.22)) {
+                    activeTab = tabs[idx - 1]
+                }
+            } else if idx == 1 {
+                // Swipe right from Trip lands on the last Live page (Charts)
+                withAnimation(.easeInOut(duration: 0.22)) {
+                    selectedLivePage = livePageTitles.count - 1
+                    activeTab = .live
+                }
+            }
+        }
+    }
 
     private func livePageIcon(_ idx: Int) -> String {
         switch idx {

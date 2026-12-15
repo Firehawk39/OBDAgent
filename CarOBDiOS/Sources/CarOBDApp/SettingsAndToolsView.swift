@@ -6,8 +6,10 @@ import CarOBDCore
 
 struct SettingsAndToolsView: View {
     @EnvironmentObject var vm: OBDViewModel
+    @Environment(\.carobdThemeStamp) private var themeStamp
 
     var body: some View {
+        let accent = csAccentColor(for: themeStamp)
         ZStack {
             CSTheme.background.ignoresSafeArea()
             ScrollView {
@@ -17,7 +19,7 @@ struct SettingsAndToolsView: View {
                             title: "Adapter OBDII ELM327",
                             subtitle: "\(vm.connectionType.rawValue) • \(vm.settings.elmSpeedProfile.rawValue)",
                             systemImage: "antenna.radiowaves.left.and.right",
-                            tint: CSTheme.brandBlue
+                            tint: accent
                         )
                     }
 
@@ -33,9 +35,9 @@ struct SettingsAndToolsView: View {
                     NavigationLink(destination: UnitsSettingsPage()) {
                         CSSettingsRow(
                             title: "Units",
-                            subtitle: "\(vm.settings.temperatureUnit.rawValue), \(vm.settings.speedUnit.rawValue), \(vm.settings.pressureUnit.rawValue), \(vm.settings.fuelEconomyUnit.rawValue)",
+                            subtitle: "\(vm.settings.temperatureUnit.rawValue), \(vm.settings.speedUnit.rawValue), \(vm.settings.pressureUnit.rawValue), km/L",
                             systemImage: "ruler",
-                            tint: CSTheme.warningAmber
+                            tint: accent
                         )
                     }
 
@@ -62,7 +64,7 @@ struct SettingsAndToolsView: View {
                             title: "ECU Safety Guard",
                             subtitle: vm.settings.safeReadOnlyMode ? "Safe Read-Only Mode (Zero Risk)" : "Writes Armed (Motion & Voltage Guard)",
                             systemImage: "lock.shield.fill",
-                            tint: vm.settings.safeReadOnlyMode ? CSTheme.connectGreen : CSTheme.warningAmber
+                            tint: vm.settings.safeReadOnlyMode ? CSTheme.connectGreen : accent
                         )
                     }
 
@@ -80,7 +82,7 @@ struct SettingsAndToolsView: View {
                             title: "Export & Import All Data",
                             subtitle: "\(vm.savedTrips.count) trips • \(vm.fuelLogs.count) fuel • \(vm.maintenanceItems.count) care",
                             systemImage: "square.and.arrow.up.on.square.fill",
-                            tint: CSTheme.brandBlue
+                            tint: accent
                         )
                     }
 
@@ -156,19 +158,19 @@ private struct ConnectionSettingsPage: View {
                             get: { vm.settings.batchMode01 },
                             set: { val in vm.updateSettings { $0.batchMode01 = val } }
                         ))
-                        .foregroundColor(.white)
+                        .foregroundColor(CSTheme.textPrimary)
 
                         Toggle("Single-Frame Hint (01xx1)", isOn: Binding(
                             get: { vm.settings.singleFrameHint },
                             set: { val in vm.updateSettings { $0.singleFrameHint = val } }
                         ))
-                        .foregroundColor(.white)
+                        .foregroundColor(CSTheme.textPrimary)
 
                         Toggle("Fast/Slow Tiered Polling", isOn: Binding(
                             get: { vm.settings.fastSlowTiering },
                             set: { val in vm.updateSettings { $0.fastSlowTiering = val } }
                         ))
-                        .foregroundColor(.white)
+                        .foregroundColor(CSTheme.textPrimary)
                     }
                     .padding(12)
                     .csCard()
@@ -211,11 +213,6 @@ private struct UnitsSettingsPage: View {
                         get: { vm.settings.pressureUnit },
                         set: { val in vm.updateSettings { $0.pressureUnit = val } }
                     ))
-                    unitCard("Fuel Economy", selection: Binding(
-                        get: { vm.settings.fuelEconomyUnit },
-                        set: { val in vm.updateSettings { $0.fuelEconomyUnit = val } }
-                    ))
-
                     VStack(alignment: .leading, spacing: 6) {
                         HStack {
                             Text("Speed Correction Factor")
@@ -235,6 +232,31 @@ private struct UnitsSettingsPage: View {
                             step: 0.01
                         )
                         Text("OBD PID 0x0D is often 3–4 km/h below the cluster. 1.00x is raw ECU speed. If the cluster reads ~4 km/h higher at 100, set 1.04x (displayed = OBD × factor). GPS/odometer are not changed.")
+                            .font(CSTheme.textFont(size: 12, weight: .regular))
+                            .foregroundColor(CSTheme.textSecondary)
+                    }
+                    .padding(12)
+                    .csCard()
+
+                    VStack(alignment: .leading, spacing: 6) {
+                        HStack {
+                            Text("Fuel Calibration Factor")
+                                .foregroundColor(CSTheme.textPrimary)
+                            Spacer()
+                            Text(String(format: "%.2fx", vm.settings.fuelCalibrationFactor))
+                                .font(CSTheme.textFont(size: 13, weight: .bold))
+                                .monospacedDigit()
+                                .foregroundColor(CSTheme.connectGreen)
+                        }
+                        Slider(
+                            value: Binding(
+                                get: { vm.settings.fuelCalibrationFactor },
+                                set: { v in vm.updateSettings { $0.fuelCalibrationFactor = min(max(v, 0.85), 1.15) } }
+                            ),
+                            in: 0.85...1.15,
+                            step: 0.01
+                        )
+                        Text("Scales fuel flow rate (L/h) to match the car's MID. Raise toward 1.15x if km/L reads high vs the cluster, lower toward 0.85x if km/L reads low. 1.00x uses the empirical model.")
                             .font(CSTheme.textFont(size: 12, weight: .regular))
                             .foregroundColor(CSTheme.textSecondary)
                     }
@@ -272,16 +294,12 @@ private struct UnitsSettingsPage: View {
 
 private struct InterfaceSettingsPage: View {
     @EnvironmentObject var vm: OBDViewModel
-
-    private var selectedAccent: Color {
-        (AccentColorPreset(rawValue: vm.accentIndex) ?? .amberGold).color
-    }
+    @Environment(\.carobdThemeStamp) private var themeStamp
 
     var body: some View {
+        let accent = csAccentColor(for: themeStamp)
         ZStack {
             CSTheme.background.ignoresSafeArea()
-            selectedAccent.opacity(vm.useLightTheme ? 0.10 : 0.16)
-                .ignoresSafeArea()
             ScrollView {
                 VStack(spacing: 12) {
                     VStack(alignment: .leading, spacing: 10) {
@@ -371,6 +389,8 @@ private struct InterfaceSettingsPage: View {
         }
         .navigationTitle("Interface")
         .navigationBarTitleDisplayMode(.inline)
+        .accentColor(accent)
+        .tint(accent)
     }
 }
 
@@ -394,13 +414,13 @@ private struct FuelAndGPSSettingsPage: View {
                             get: { vm.gpsEnabled },
                             set: { vm.toggleGPS($0) }
                         ))
-                        .foregroundColor(.white)
+                        .foregroundColor(CSTheme.textPrimary)
 
                         Toggle("Keep Logging in Background", isOn: Binding(
                             get: { vm.settings.backgroundLoggingEnabled },
                             set: { vm.toggleBackgroundLogging($0) }
                         ))
-                        .foregroundColor(.white)
+                        .foregroundColor(CSTheme.textPrimary)
                         .disabled(!vm.gpsEnabled)
 
                         Text("Engine displacement is configured to 0.998 L (Hyundai i20 N Line 1.0 T-GDI) for Speed-Density fuel calculation.")
@@ -476,7 +496,7 @@ private struct SafetyGuardSettingsPage: View {
                             get: { vm.settings.safeReadOnlyMode },
                             set: { val in vm.updateSettings { $0.safeReadOnlyMode = val } }
                         ))
-                        .foregroundColor(.white)
+                        .foregroundColor(CSTheme.textPrimary)
 
                         Text(vm.settings.safeReadOnlyMode
                              ? "Active: All ECU writes, coding, actuators, and DTC clears are blocked. Read-only monitoring is 100% safe."
@@ -498,14 +518,17 @@ private struct SafetyGuardSettingsPage: View {
 // MARK: - Sub-Page: Information
 
 private struct AboutAppPage: View {
+    @Environment(\.carobdThemeStamp) private var themeStamp
+
     var body: some View {
+        let _ = themeStamp
         ZStack {
             CSTheme.background.ignoresSafeArea()
             VStack(spacing: 12) {
                 VStack(alignment: .leading, spacing: 8) {
                     Text("OBDAgent")
                         .font(CSTheme.textFont(size: 17, weight: .bold))
-                        .foregroundColor(.white)
+                        .foregroundColor(CSTheme.textPrimary)
                     Text("Native SwiftUI iOS 15.0+ OBD-II telemetry, diagnostics, and coding client tailored for the 2022 Hyundai i20 N Line 1.0 T-GDI iMT (BI3).")
                         .font(CSTheme.textFont(size: 13, weight: .regular))
                         .foregroundColor(CSTheme.textSecondary)

@@ -137,7 +137,7 @@ enum CSTheme {
 
     static let connectGreen = Color(red: 0.20, green: 0.78, blue: 0.35)
     static let disconnectRed = Color(red: 0.96, green: 0.26, blue: 0.21)
-    static let warningAmber = amber
+    static var warningAmber: Color { amber }
     static let cyanAccent = Color(red: 0.12, green: 0.68, blue: 0.98)
     static let indigoAccent = Color(red: 0.35, green: 0.45, blue: 1.0)
 
@@ -182,17 +182,19 @@ enum CSTheme {
 
 struct CSCardModifier: ViewModifier {
     var cornerRadius: CGFloat = 15
-    var borderColor: Color = CSTheme.border
-    var backgroundColor: Color = CSTheme.surface
+    var borderColor: Color? = nil
+    var backgroundColor: Color? = nil
     @Environment(\.carobdThemeStamp) private var themeStamp
 
     func body(content: Content) -> some View {
         let accent = (AccentColorPreset(rawValue: themeStamp % 100) ?? .amberGold).color
         let isLight = themeStamp >= 100
+        let resolvedBg = backgroundColor ?? (isLight ? Color.white : Color(red: 0.090, green: 0.094, blue: 0.114))
+        let resolvedBorder = borderColor ?? (isLight ? Color(red: 0.85, green: 0.88, blue: 0.92) : Color(red: 0.157, green: 0.157, blue: 0.176))
         return content
             .background(
                 ZStack {
-                    backgroundColor
+                    resolvedBg
                     LinearGradient(
                         colors: [
                             Color.clear,
@@ -211,14 +213,14 @@ struct CSCardModifier: ViewModifier {
             )
             .overlay(
                 RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-                    .stroke(borderColor, lineWidth: 1)
+                    .stroke(resolvedBorder, lineWidth: 1)
             )
             .shadow(color: Color.black.opacity((isLight ? 0.065 : 0.42) * (CSTheme.isLegacyDevice ? 0 : 1)), radius: isLight ? 8 : 10, x: 0, y: 4)
     }
 }
 
 extension View {
-    func csCard(cornerRadius: CGFloat = 14, borderColor: Color = CSTheme.border, backgroundColor: Color = CSTheme.surface) -> some View {
+    func csCard(cornerRadius: CGFloat = 14, borderColor: Color? = nil, backgroundColor: Color? = nil) -> some View {
         modifier(CSCardModifier(cornerRadius: cornerRadius, borderColor: borderColor, backgroundColor: backgroundColor))
     }
 }
@@ -772,16 +774,18 @@ struct CSSettingsRow: View {
     let title: String
     var subtitle: String? = nil
     let systemImage: String
-    var tint: Color = CSTheme.amber
+    var tint: Color? = nil
     var trailingText: String? = nil
+    @Environment(\.carobdThemeStamp) private var themeStamp
 
     var body: some View {
+        let activeTint = tint ?? csAccentColor(for: themeStamp)
         HStack(spacing: 12) {
             Image(systemName: systemImage)
                 .font(CSTheme.textFont(size: 17, weight: .medium))
-                .foregroundColor(tint)
+                .foregroundColor(activeTint)
                 .frame(width: 32, height: 32)
-                .background(tint.opacity(0.15))
+                .background(activeTint.opacity(0.15))
                 .cornerRadius(8)
 
             VStack(alignment: .leading, spacing: 2) {

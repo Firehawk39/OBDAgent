@@ -295,8 +295,8 @@ struct RouteMapUIView: UIViewRepresentable {
         var appliedSignature: String?
         var speedsKmh: [Double] = []
         var maxSpeedKmh: Double = 0
-        var startTitle: String = "Point A (Start)"
-        var endTitle: String = "Point B (End)"
+        var startTitle: String = "Start"
+        var endTitle: String = "End"
         var displayLink: CADisplayLink?
         var arrowAnnotation: TripArrowAnnotation?
         var animationStartTime: CFTimeInterval?
@@ -484,8 +484,8 @@ struct RouteMapView: View {
 
     init(
         coordinates: [CLLocationCoordinate2D],
-        startTitle: String = "Point A (Start)",
-        endTitle: String = "Point B (End)",
+        startTitle: String = "Start",
+        endTitle: String = "End",
         speedsKmh: [Double] = [],
         maxSpeedKmh: Double = 0,
         isImperial: Bool = false
@@ -504,8 +504,8 @@ struct RouteMapView: View {
         self.coordinates = coords
         self.speedsKmh = speeds
         self.maxSpeedKmh = trip.maxSpeedKmh > 0 ? trip.maxSpeedKmh : (speeds.max() ?? 0)
-        self.startTitle = startAddress ?? "Point A (Start)"
-        self.endTitle = endAddress ?? "Point B (End)"
+        self.startTitle = startAddress ?? "Start"
+        self.endTitle = endAddress ?? "End"
         self.isImperial = isImperial
     }
 

@@ -14,7 +14,7 @@ struct TripsTabView: View {
                     VStack(alignment: .leading, spacing: 10) {
                         HStack {
                             VStack(alignment: .leading, spacing: 2) {
-                                Text(vm.activeTrip.isActive ? "Active Drive Recording" : "Point A \u{2192} Point B Trips")
+                                Text(vm.activeTrip.isActive ? "Active Drive Recording" : "Drive Log")
                                     .font(CSTheme.textFont(size: 15, weight: .bold))
                                     .foregroundColor(CSTheme.textPrimary)
                                 Text(vm.activeTrip.isActive

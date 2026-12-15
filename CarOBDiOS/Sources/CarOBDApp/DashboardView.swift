@@ -105,7 +105,7 @@ struct DashboardView: View {
         let boostRawKpa = (snap.values[0x0B] ?? 101.325) - baroRawKpa
         let boostConv = vm.formattedValue(boostRawKpa, unitCode: 5)
         let fuelRate = snap.calculated.valuesByName["Calculated instant fuel rate (L/h)"] ?? 0
-        let econKmL = snap.calculated.valuesByName["Calculated instant economy (km/L)"] ?? 0
+        let econKmL = snap.calculated.valuesByName["Calculated instant fuel consumption (km/L)"] ?? 0
 
         let wide = isLandscape || size.width > size.height
 
@@ -121,9 +121,8 @@ struct DashboardView: View {
         // responds. Show "--" instead of a fake 0.0 so the tile stays honest.
         let fuelRateText = fuelRate > 0.05 ? String(format: "%.1f", fuelRate) : "--"
         let econKmLText = econKmL > 0.05 ? String(format: "%.1f", econKmL) : "--"
-        let avgL100 = vm.tripComputer.avgLPer100Km
-        let avgKmL = avgL100 > 0.05 ? 100.0 / avgL100 : 0
-        let avgKmLText = avgL100 > 0.05 ? String(format: "%.1f", avgKmL) : "--"
+        let avgKmL = snap.calculated.valuesByName["Average fuel consumption (km/L)"] ?? 0
+        let avgKmLText = avgKmL > 0.05 ? String(format: "%.1f", avgKmL) : "--"
         let tFuelBars = WRGroupedBarTile(title: "Fuel", headerIcon: "fuelpump.fill", items: [
             WRBarMetricItem(icon: "drop.fill", valueText: fuelRateText, unit: "L/h", ratio: fuelRate / 18.0),
             WRBarMetricItem(icon: "leaf.fill", valueText: econKmLText, unit: "km/L", ratio: econKmL / 28.0),
@@ -436,10 +435,11 @@ struct DashboardView: View {
 
     @ViewBuilder
     private func chartsAndTripPage(size: CGSize) -> some View {
+        let snap = live.snapshot
         let distConv = vm.formattedValue(vm.tripComputer.distanceKm, unitCode: 3)
         let avgSpdConv = vm.formattedValue(vm.tripComputer.avgSpeedKmh, unitCode: 1)
         let maxSpdConv = vm.formattedValue(vm.tripComputer.maxSpeedKmh, unitCode: 1)
-        let fuelConv = vm.formattedValue(vm.tripComputer.avgLPer100Km, unitCode: 22)
+        let avgFuelKmL = snap.calculated.valuesByName["Average fuel consumption (km/L)"] ?? 0
         let wide = isLandscape || size.width > size.height
 
         Group {
@@ -459,7 +459,7 @@ struct DashboardView: View {
                         CSDigitalTile(title: "DISTANCE", value: String(format: "%.2f", distConv.value), unit: distConv.unit, accent: CSTheme.textPrimary)
                         CSDigitalTile(title: "AVG SPEED", value: String(format: "%.1f", avgSpdConv.value), unit: avgSpdConv.unit, accent: CSTheme.cyanAccent)
                         CSDigitalTile(title: "MAX SPEED", value: String(format: "%.1f", maxSpdConv.value), unit: maxSpdConv.unit, accent: CSTheme.amber)
-                        CSDigitalTile(title: "AVG FUEL", value: fuelConv.value > 0.05 ? String(format: "%.1f", fuelConv.value) : "--", unit: fuelConv.unit, accent: CSTheme.connectGreen)
+                        CSDigitalTile(title: "AVG FUEL", value: avgFuelKmL > 0.05 ? String(format: "%.1f", avgFuelKmL) : "--", unit: "km/L", accent: CSTheme.connectGreen)
                     }
                     .frame(height: bottomH)
                 }
@@ -541,13 +541,13 @@ struct DashboardView: View {
         switch selectedPage {
         case 0:
             stdIDs = [0x0D, 0x0C, 0x04, 0x49, 0x05, 0x42, 0x0F, 0x33, 0x0B]
-            addCustomMatching(["Engine oil temperature", "Battery voltage"])
+            addCustomMatching(["Engine oil temperature", "Battery voltage", "INJECTOR_PULSE_WIDTH", "Injector Pulse Width"])
         case 1:
             stdIDs = [0x0C, 0x0D, 0x49, 0x05, 0x04, 0x33, 0x0B]
-            addCustomMatching(["Engine oil temperature"])
+            addCustomMatching(["Engine oil temperature", "INJECTOR_PULSE_WIDTH", "Injector Pulse Width"])
         case 2:
             for metric in chartSlots { stdIDs.formUnion(metric.requiredStandardIDs) }
-            addCustomMatching(["Engine oil temperature"])
+            addCustomMatching(["Engine oil temperature", "INJECTOR_PULSE_WIDTH", "Injector Pulse Width"])
         default:
             break
         }
