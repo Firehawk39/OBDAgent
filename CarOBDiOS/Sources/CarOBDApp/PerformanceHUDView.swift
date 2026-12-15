@@ -1,7 +1,7 @@
 import SwiftUI
 import CarOBDCore
 
-/// Dedicated iPhone SE (1st Gen) / Performance HUD page.
+/// Live Performance & Resource HUD page.
 /// Displays live frame rate, RSS memory usage, view invalidation rate,
 /// and live readout publish stats to verify optimization impact in real time.
 struct PerformanceHUDView: View {
@@ -18,7 +18,7 @@ struct PerformanceHUDView: View {
                         Text("Performance & Resource HUD")
                             .font(CSTheme.textFont(size: 16, weight: .bold))
                             .foregroundColor(CSTheme.textPrimary)
-                        Text("Target: iPhone SE 1st Gen (A9 / 2 GB / iOS 15.8). Verifying CPU, GPU, and RAM optimizations.")
+                        Text("Live CPU, GPU, frame rate, and memory telemetry for verifying app responsiveness.")
                             .font(CSTheme.textFont(size: 12, weight: .regular))
                             .foregroundColor(CSTheme.textSecondary)
                     }
