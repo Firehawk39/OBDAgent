@@ -77,6 +77,7 @@ public final class MockTransport: OBDTransport {
         case (_, "010D"): return formatPayload("7E8", [0x41, 0x0D] + mockMode01Bytes(for: 0x0D)!)
         case (_, "0105"): return formatPayload("7E8", [0x41, 0x05] + mockMode01Bytes(for: 0x05)!)
         case (_, "0111"): return formatPayload("7E8", [0x41, 0x11] + mockMode01Bytes(for: 0x11)!)
+        case (_, "0134"): return formatPayload("7E8", [0x41, 0x34, 0x80, 0x00, 0x80, 0x00])
         case (_, "03"):   return formatPayload("7E8", [0x43, 0x01, 0x01, 0x33, 0x00, 0x00, 0x00]) // P0133
         case (_, "04"):   return formatPayload("7E8", [0x44])
         case (_, "0902"):
