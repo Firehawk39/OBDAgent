@@ -186,6 +186,7 @@ struct RollingNumberText: View {
     let maxValue: Double
     let format: String
     var isActive: Bool = true
+    var isItalic: Bool = false
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.scenePhase) private var scenePhase
@@ -207,7 +208,11 @@ struct RollingNumberText: View {
                 motion.advance(to: context.date)
                 return minValue + motion.progress * (maxValue - minValue)
             }()
-            Text(String(format: format, shown))
+            if isItalic {
+                Text(String(format: format, shown)).italic()
+            } else {
+                Text(String(format: format, shown))
+            }
         }
         .onAppear { motion.snap(to: normalized(value)) }
         .onChange(of: value) { newValue in

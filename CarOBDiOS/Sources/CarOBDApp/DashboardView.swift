@@ -378,10 +378,10 @@ struct DashboardView: View {
                             minValue: 0,
                             maxValue: maxSpeed,
                             format: "%.0f",
-                            isActive: isActive
+                            isActive: isActive,
+                            isItalic: true
                         )
                             .font(CSTheme.headFont(size: 40, weight: .bold))
-                            .italic()
                             .monospacedDigit()
                             .foregroundColor(titleColor)
                         Text(speedUnit)
