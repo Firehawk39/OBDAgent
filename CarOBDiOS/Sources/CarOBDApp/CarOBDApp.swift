@@ -648,7 +648,7 @@ final class OBDViewModel: ObservableObject, MCPToolDelegate {
         if reconnectBackoff.attempts >= 5 {
             isRelinking = false
             relinkAttempts = 0
-            relinkBackoff.reset()
+            reconnectBackoff.reset()
             disconnect(preserveTelemetry: preserveTelemetry, keepRelinking: false)
             statusText = "Disconnected (max 5 retries)"
             lastDisconnectReason = "Adapter unreachable after 5 reconnect attempts"
