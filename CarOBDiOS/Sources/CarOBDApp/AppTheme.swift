@@ -25,7 +25,6 @@ enum AccentColorPreset: Int, CaseIterable, Identifiable {
     case hyundaiNBlue = 1
     case performanceRed = 2
     case electricCyan = 3
-    case emeraldGreen = 4
     case violet = 5
     case pureWhite = 6
     case sunsetCoral = 7
@@ -40,7 +39,6 @@ enum AccentColorPreset: Int, CaseIterable, Identifiable {
         case .hyundaiNBlue: return "N Blue"
         case .performanceRed: return "Sport Red"
         case .electricCyan: return "Cyan"
-        case .emeraldGreen: return "Emerald"
         case .violet: return "Violet"
         case .pureWhite: return "White"
         case .sunsetCoral: return "Coral"
@@ -55,7 +53,6 @@ enum AccentColorPreset: Int, CaseIterable, Identifiable {
         case .hyundaiNBlue: return Color(red: 0.25, green: 0.64, blue: 0.98)
         case .performanceRed: return Color(red: 0.96, green: 0.26, blue: 0.24)
         case .electricCyan: return Color(red: 0.0, green: 0.78, blue: 0.88)
-        case .emeraldGreen: return Color(red: 0.20, green: 0.80, blue: 0.45)
         case .violet: return Color(red: 0.66, green: 0.36, blue: 0.96)
         case .pureWhite: return Color(red: 0.92, green: 0.94, blue: 0.97)
         case .sunsetCoral: return Color(red: 1.0, green: 0.42, blue: 0.29)
@@ -69,7 +66,6 @@ enum AccentColorPreset: Int, CaseIterable, Identifiable {
         case .hyundaiNBlue: return UIColor(red: 0.25, green: 0.64, blue: 0.98, alpha: 1.0)
         case .performanceRed: return UIColor(red: 0.96, green: 0.26, blue: 0.24, alpha: 1.0)
         case .electricCyan: return UIColor(red: 0.0, green: 0.78, blue: 0.88, alpha: 1.0)
-        case .emeraldGreen: return UIColor(red: 0.20, green: 0.80, blue: 0.45, alpha: 1.0)
         case .violet: return UIColor(red: 0.66, green: 0.36, blue: 0.96, alpha: 1.0)
         case .pureWhite: return UIColor(red: 0.35, green: 0.40, blue: 0.48, alpha: 1.0)
         case .sunsetCoral: return UIColor(red: 1.0, green: 0.42, blue: 0.29, alpha: 1.0)
