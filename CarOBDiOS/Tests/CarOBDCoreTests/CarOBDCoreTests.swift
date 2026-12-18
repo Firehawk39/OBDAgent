@@ -542,11 +542,10 @@ final class CarOBDCoreTests: XCTestCase {
     }
 
     func testStaleMode01SupportedPIDFrameRejected() async {
-        final class StaleFrameTransport: OBDTransport, @unchecked Sendable {
-            var state: OBDConnectionState = .connected
-            var stateStream: AsyncStream<OBDConnectionState> { AsyncStream { $0.finish() } }
-            func connect() async throws {}
-            func disconnect() async {}
+        final class StaleFrameTransport: OBDTransport {
+            var isConnected: Bool = true
+            func connect() async throws { isConnected = true }
+            func disconnect() async { isConnected = false }
             func sendAndReceive(_ command: String, timeout: TimeInterval) async throws -> String {
                 let upper = command.uppercased()
                 if upper.hasPrefix("AT") { return "OK\r>" }
