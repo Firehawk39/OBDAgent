@@ -76,11 +76,11 @@ struct DashboardView: View {
     /// Horizontal swipe that advances the live-page TabView. Needed on pages
     /// whose inner ScrollView would otherwise swallow the paging gesture.
     private var pageSwipeGesture: some Gesture {
-        DragGesture(minimumDistance: 40)
+        DragGesture(minimumDistance: 20)
             .onEnded { value in
                 let h = value.translation.width
                 let v = value.translation.height
-                guard abs(h) > 60, abs(h) > abs(v) * 1.6 else { return }
+                guard abs(h) > 36, abs(h) > abs(v) * 1.2 else { return }
                 let next = selectedPage + (h < 0 ? 1 : -1)
                 guard (0...2).contains(next) else { return }
                 withAnimation(.easeInOut(duration: 0.22)) { selectedPage = next }

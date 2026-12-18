@@ -626,6 +626,21 @@ private struct DataBackupSettingsPage: View {
                             .cornerRadius(10)
                             .overlay(RoundedRectangle(cornerRadius: 10).stroke(CSTheme.border, lineWidth: 1))
                         }
+                        .fileImporter(isPresented: $showImporter, allowedContentTypes: [.json, .plainText, .data]) { result in
+                            switch result {
+                            case .success(let url):
+                                do {
+                                    statusMessage = try vm.importAllAppData(from: url)
+                                    isError = false
+                                } catch {
+                                    statusMessage = "Import failed: \(error.localizedDescription)"
+                                    isError = true
+                                }
+                            case .failure(let err):
+                                statusMessage = "Import cancelled: \(err.localizedDescription)"
+                                isError = true
+                            }
+                        }
 
                         if let statusMessage {
                             Text(statusMessage)
@@ -644,21 +659,6 @@ private struct DataBackupSettingsPage: View {
         .sheet(isPresented: $showShareSheet) {
             if let exportURL {
                 CSShareSheet(items: [exportURL])
-            }
-        }
-        .fileImporter(isPresented: $showImporter, allowedContentTypes: [.json]) { result in
-            switch result {
-            case .success(let url):
-                do {
-                    statusMessage = try vm.importAllAppData(from: url)
-                    isError = false
-                } catch {
-                    statusMessage = "Import failed: \(error.localizedDescription)"
-                    isError = true
-                }
-            case .failure(let err):
-                statusMessage = "Import cancelled: \(err.localizedDescription)"
-                isError = true
             }
         }
     }

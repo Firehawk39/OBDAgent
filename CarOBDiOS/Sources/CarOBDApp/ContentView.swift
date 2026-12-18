@@ -24,6 +24,8 @@ struct ContentView: View {
     @Environment(\.verticalSizeClass) private var verticalSizeClass
     @Environment(\.scenePhase) private var scenePhase
     @State private var activeTab: AppTab = .live
+    /// Direction of the most recent tab change; drives the asymmetric slide transition.
+    @State private var tabTransitionForward = true
     @State private var selectedLivePage: Int = 0
     @State private var hideLandscapeChrome = false
     @State private var showConnectionSheet = false
@@ -100,14 +102,18 @@ struct ContentView: View {
                         }
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .animation(nil, value: activeTab)
+                    .id(activeTab)
+                    .transition(.asymmetric(
+                        insertion: .move(edge: tabTransitionForward ? .trailing : .leading),
+                        removal: .move(edge: tabTransitionForward ? .leading : .trailing)
+                    ))
+                    .animation(.easeInOut(duration: 0.22), value: activeTab)
                     .simultaneousGesture(unifiedTabSwipeGesture)
 
                     if !isWide {
                         portraitBottomBar
                     }
                 }
-                .animation(nil, value: activeTab)
             }
             .font(CSTheme.textFont(size: 14))
             .accentColor((AccentColorPreset(rawValue: vm.accentIndex) ?? .amberGold).color)
@@ -328,10 +334,15 @@ struct ContentView: View {
                     ForEach(AppTab.allCases, id: \.self) { tab in
                         let selected = activeTab == tab
                         Button {
+                            let oldTabIndex = AppTab.allCases.firstIndex(of: activeTab) ?? 0
+                            let newTabIndex = AppTab.allCases.firstIndex(of: tab) ?? 0
+                            tabTransitionForward = newTabIndex >= oldTabIndex
                             if tab == .live && activeTab == .live {
                                 selectedLivePage = 0
                             }
-                            activeTab = tab
+                            withAnimation(.easeInOut(duration: 0.22)) {
+                                activeTab = tab
+                            }
                         } label: {
                             Text(tab.rawValue)
                                 .font(CSTheme.textFont(size: pillFont, weight: selected ? .bold : .medium))
@@ -365,7 +376,7 @@ struct ContentView: View {
     // MARK: - Floating Bottom Tab Bar (iPhone Portrait — Image 3 Style)
 
     private var unifiedTabSwipeGesture: some Gesture {
-        DragGesture(minimumDistance: 40)
+        DragGesture(minimumDistance: 24)
             .onEnded { value in
                 handleHorizontalSwipe(
                     horizontal: value.translation.width,
@@ -376,8 +387,9 @@ struct ContentView: View {
     }
 
     private func handleHorizontalSwipe(horizontal: CGFloat, vertical: CGFloat, startX: CGFloat) {
-        guard abs(horizontal) > 60, abs(horizontal) > abs(vertical) * 1.6 else { return }
+        guard abs(horizontal) > 40, abs(horizontal) > abs(vertical) * 1.25 else { return }
         let advancingRight = horizontal < 0
+        tabTransitionForward = advancingRight
 
         if activeTab == .live {
             if advancingRight && selectedLivePage == livePageTitles.count - 1 {
@@ -427,7 +439,10 @@ struct ContentView: View {
             ForEach(AppTab.allCases, id: \.self) { tab in
                 let selected = activeTab == tab
                 Button {
-                    withAnimation(.spring(response: 0.32, dampingFraction: 0.82)) {
+                    let oldTabIndex = AppTab.allCases.firstIndex(of: activeTab) ?? 0
+                    let newTabIndex = AppTab.allCases.firstIndex(of: tab) ?? 0
+                    tabTransitionForward = newTabIndex >= oldTabIndex
+                    withAnimation(.easeInOut(duration: 0.22)) {
                         if tab == .live && activeTab == .live {
                             selectedLivePage = 0
                         }

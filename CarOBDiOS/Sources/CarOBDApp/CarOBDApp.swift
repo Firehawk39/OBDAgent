@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 import CarOBDCore
 import CoreLocation
 
@@ -366,6 +367,16 @@ final class OBDViewModel: ObservableObject, MCPToolDelegate {
         accentIndex = idx
         UserDefaults.standard.set(idx, forKey: "CarOBD.AccentIndex")
         CarOBDApp.applyNavBarAppearance(light: useLightTheme, accentIndex: idx)
+        // Swap the home-screen icon to match the chosen accent preset.
+        let iconName = (AccentColorPreset(rawValue: idx) ?? .amberGold).alternateIconName
+        if UIApplication.shared.supportsAlternateIcons,
+           UIApplication.shared.alternateIconName != iconName {
+            UIApplication.shared.setAlternateIconName(iconName) { error in
+                if let error {
+                    AppLogger.shared.warn(.app, "Alternate app icon \"\(iconName ?? "primary")\" failed: \(error.localizedDescription)")
+                }
+            }
+        }
     }
 
     func selectBLEDevice(id: UUID?, name: String) {

@@ -73,6 +73,22 @@ enum AccentColorPreset: Int, CaseIterable, Identifiable {
         case .magenta: return UIColor(red: 0.93, green: 0.28, blue: 0.60, alpha: 1.0)
         }
     }
+
+    /// Alternate app-icon asset name passed to `UIApplication.shared.setAlternateIconName`.
+    /// `nil` means the primary icon (amberGold ships as the default AppIcon).
+    var alternateIconName: String? {
+        switch self {
+        case .amberGold: return nil
+        case .hyundaiNBlue: return "AppIconNBlue"
+        case .performanceRed: return "AppIconSportRed"
+        case .electricCyan: return "AppIconCyan"
+        case .violet: return "AppIconViolet"
+        case .pureWhite: return "AppIconWhite"
+        case .sunsetCoral: return "AppIconCoral"
+        case .limeVolt: return "AppIconVoltLime"
+        case .magenta: return "AppIconMagenta"
+        }
+    }
 }
 
 enum CSTheme {
