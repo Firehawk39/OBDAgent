@@ -137,9 +137,7 @@ struct ContentView: View {
                 .environment(\.carobdThemeStamp, vm.accentIndex + (vm.useLightTheme ? 100 : 0))
         }
         .onAppear {
-            if vm.gpsEnabled {
-                vm.gpsManager.requestAuthorizationIfNeeded()
-            }
+            vm.requestInitialPermissionsIfNeeded()
             if vm.settings.autoConnectLastDevice && !vm.isConnected && !vm.isConnecting {
                 vm.connectSelectedAdapter()
             }

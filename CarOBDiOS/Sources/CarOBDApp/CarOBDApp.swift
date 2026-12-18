@@ -1,5 +1,6 @@
 import SwiftUI
 import UIKit
+import CoreBluetooth
 import CarOBDCore
 import CoreLocation
 
@@ -252,6 +253,7 @@ final class OBDViewModel: ObservableObject, MCPToolDelegate {
     }
 
     let gpsManager = GPSRouteManager()
+    private var permissionPrimerCentral: CBCentralManager?
     let calculatedEngine = CalculatedSensorEngine()
 
     private var session: ELM327Session?
@@ -1505,6 +1507,23 @@ final class OBDViewModel: ObservableObject, MCPToolDelegate {
 
     var recordedRouteCoordinates: [CLLocationCoordinate2D] {
         telemetryRecorder.routePoints.map { CLLocationCoordinate2D(latitude: $0.lat, longitude: $0.lon) }
+    }
+
+    func requestInitialPermissionsIfNeeded() {
+        if gpsEnabled {
+            gpsManager.requestAuthorizationIfNeeded()
+        }
+        if CBCentralManager.authorization == .notDetermined {
+            permissionPrimerCentral = CBCentralManager(
+                delegate: nil,
+                queue: nil,
+                options: [CBCentralManagerOptionShowPowerAlertKey: false]
+            )
+            Task { @MainActor [weak self] in
+                try? await Task.sleep(nanoseconds: 3_000_000_000)
+                self?.permissionPrimerCentral = nil
+            }
+        }
     }
 
     func toggleGPS(_ enabled: Bool) {
