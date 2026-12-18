@@ -20,6 +20,73 @@
     <string>1.4</string>
     <key>CFBundleVersion</key>
     <string>2</string>
+    <key>CFBundleIcons</key>
+    <dict>
+        <key>CFBundlePrimaryIcon</key>
+        <dict>
+            <key>CFBundleIconName</key>
+            <string>AppIcon</string>
+        </dict>
+        <key>CFBundleAlternateIcons</key>
+        <dict>
+            <key>AppIconNBlue</key>
+            <dict>
+                <key>CFBundleIconFiles</key>
+                <array><string>AppIconNBlue</string></array>
+                <key>UIPrerenderedIcon</key>
+                <false/>
+            </dict>
+            <key>AppIconSportRed</key>
+            <dict>
+                <key>CFBundleIconFiles</key>
+                <array><string>AppIconSportRed</string></array>
+                <key>UIPrerenderedIcon</key>
+                <false/>
+            </dict>
+            <key>AppIconCyan</key>
+            <dict>
+                <key>CFBundleIconFiles</key>
+                <array><string>AppIconCyan</string></array>
+                <key>UIPrerenderedIcon</key>
+                <false/>
+            </dict>
+            <key>AppIconViolet</key>
+            <dict>
+                <key>CFBundleIconFiles</key>
+                <array><string>AppIconViolet</string></array>
+                <key>UIPrerenderedIcon</key>
+                <false/>
+            </dict>
+            <key>AppIconWhite</key>
+            <dict>
+                <key>CFBundleIconFiles</key>
+                <array><string>AppIconWhite</string></array>
+                <key>UIPrerenderedIcon</key>
+                <false/>
+            </dict>
+            <key>AppIconCoral</key>
+            <dict>
+                <key>CFBundleIconFiles</key>
+                <array><string>AppIconCoral</string></array>
+                <key>UIPrerenderedIcon</key>
+                <false/>
+            </dict>
+            <key>AppIconAmberGold</key>
+            <dict>
+                <key>CFBundleIconFiles</key>
+                <array><string>AppIconAmberGold</string></array>
+                <key>UIPrerenderedIcon</key>
+                <false/>
+            </dict>
+            <key>AppIconMagenta</key>
+            <dict>
+                <key>CFBundleIconFiles</key>
+                <array><string>AppIconMagenta</string></array>
+                <key>UIPrerenderedIcon</key>
+                <false/>
+            </dict>
+        </dict>
+    </dict>
     <key>LSRequiresIPhoneOS</key>
     <true/>
     <key>MinimumOSVersion</key>

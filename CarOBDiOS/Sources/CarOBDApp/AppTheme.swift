@@ -17,7 +17,7 @@ extension EnvironmentValues {
 /// their stored inputs (title/value) do not change, so without this dependency
 /// SwiftUI would skip them and the old accent would linger until a page rebuild.
 func csAccentColor(for stamp: Int) -> Color {
-    (AccentColorPreset(rawValue: stamp % 100) ?? .amberGold).color
+    (AccentColorPreset(rawValue: stamp % 100) ?? .limeVolt).color
 }
 
 enum AccentColorPreset: Int, CaseIterable, Identifiable {
@@ -75,25 +75,29 @@ enum AccentColorPreset: Int, CaseIterable, Identifiable {
     }
 
     /// Alternate app-icon asset name passed to `UIApplication.shared.setAlternateIconName`.
-    /// `nil` means the primary icon (amberGold ships as the default AppIcon).
+    /// `nil` means the primary icon (limeVolt ships as the default AppIcon).
     var alternateIconName: String? {
         switch self {
-        case .amberGold: return nil
+        case .amberGold: return "AppIconAmberGold"
         case .hyundaiNBlue: return "AppIconNBlue"
         case .performanceRed: return "AppIconSportRed"
         case .electricCyan: return "AppIconCyan"
         case .violet: return "AppIconViolet"
         case .pureWhite: return "AppIconWhite"
         case .sunsetCoral: return "AppIconCoral"
-        case .limeVolt: return "AppIconVoltLime"
+        case .limeVolt: return nil
         case .magenta: return "AppIconMagenta"
         }
+    }
+
+    static var savedAccentIndex: Int {
+        (UserDefaults.standard.object(forKey: "CarOBD.AccentIndex") as? Int) ?? AccentColorPreset.limeVolt.rawValue
     }
 }
 
 enum CSTheme {
     static var isLight: Bool = UserDefaults.standard.bool(forKey: "CarOBD.LightTheme")
-    static var accentIndex: Int = UserDefaults.standard.integer(forKey: "CarOBD.AccentIndex")
+    static var accentIndex: Int = AccentColorPreset.savedAccentIndex
 
     /// Optimization: true if device is an iPhone SE 1st Gen or similar small/legacy device.
     /// Used to automatically scale down render fidelity (e.g. drop shadows).
@@ -118,7 +122,7 @@ enum CSTheme {
     // Core OLED + Customizable Accent Infotainment Palette
     static var brandBlue: Color { amber }
     static var amber: Color {
-        (AccentColorPreset(rawValue: accentIndex) ?? .amberGold).color
+        (AccentColorPreset(rawValue: accentIndex) ?? .limeVolt).color
     }
     static var amberSoft: Color {
         amber.opacity(0.16)
@@ -251,7 +255,7 @@ struct CSCardModifier: ViewModifier {
     @Environment(\.carobdThemeStamp) private var themeStamp
 
     func body(content: Content) -> some View {
-        let accent = (AccentColorPreset(rawValue: themeStamp % 100) ?? .amberGold).color
+        let accent = (AccentColorPreset(rawValue: themeStamp % 100) ?? .limeVolt).color
         let isLight = themeStamp >= 100
         let resolvedBg = backgroundColor ?? (isLight ? Color.white : Color(red: 0.090, green: 0.094, blue: 0.114))
         let resolvedBorder = borderColor ?? (isLight ? Color(red: 0.85, green: 0.88, blue: 0.92) : Color(red: 0.157, green: 0.157, blue: 0.176))

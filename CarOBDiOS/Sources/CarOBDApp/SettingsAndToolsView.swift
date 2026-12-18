@@ -557,12 +557,57 @@ private struct AboutAppPage: View {
 
 // MARK: - Sub-Page: Export & Import All Data
 
+private enum BackupSheet: Identifiable {
+    case share(URL)
+    case importPicker
+
+    var id: String {
+        switch self {
+        case .share(let url): return "share-\(url.lastPathComponent)"
+        case .importPicker: return "import-picker"
+        }
+    }
+}
+
+private struct CSDocumentPickerView: UIViewControllerRepresentable {
+    let types: [UTType]
+    let onPick: (URL) -> Void
+    let onCancel: () -> Void
+
+    func makeCoordinator() -> Coordinator { Coordinator(onPick: onPick, onCancel: onCancel) }
+
+    func makeUIViewController(context: Context) -> UIDocumentPickerViewController {
+        let picker = UIDocumentPickerViewController(forOpeningContentTypes: types, asCopy: true)
+        picker.allowsMultipleSelection = false
+        picker.delegate = context.coordinator
+        return picker
+    }
+
+    func updateUIViewController(_ uiViewController: UIDocumentPickerViewController, context: Context) {}
+
+    final class Coordinator: NSObject, UIDocumentPickerDelegate {
+        let onPick: (URL) -> Void
+        let onCancel: () -> Void
+
+        init(onPick: @escaping (URL) -> Void, onCancel: @escaping () -> Void) {
+            self.onPick = onPick
+            self.onCancel = onCancel
+        }
+
+        func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
+            if let url = urls.first { onPick(url) } else { onCancel() }
+        }
+
+        func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) {
+            onCancel()
+        }
+    }
+}
+
 private struct DataBackupSettingsPage: View {
     @EnvironmentObject var vm: OBDViewModel
     @Environment(\.carobdThemeStamp) private var themeStamp
-    @State private var exportURL: URL?
-    @State private var showShareSheet = false
-    @State private var showImporter = false
+    @State private var activeSheet: BackupSheet?
     @State private var statusMessage: String?
     @State private var isError = false
     @State private var isExporting = false
@@ -590,8 +635,7 @@ private struct DataBackupSettingsPage: View {
                                 let url = await vm.exportAllAppDataFileURL()
                                 isExporting = false
                                 if let url {
-                                    exportURL = url
-                                    showShareSheet = true
+                                    activeSheet = .share(url)
                                     statusMessage = "Prepared \(url.lastPathComponent)"
                                     isError = false
                                 } else {
@@ -613,7 +657,7 @@ private struct DataBackupSettingsPage: View {
                         .disabled(isExporting)
 
                         Button {
-                            showImporter = true
+                            activeSheet = .importPicker
                         } label: {
                             HStack {
                                 Image(systemName: "square.and.arrow.down")
@@ -625,21 +669,6 @@ private struct DataBackupSettingsPage: View {
                             .background(CSTheme.surfaceElevated)
                             .cornerRadius(10)
                             .overlay(RoundedRectangle(cornerRadius: 10).stroke(CSTheme.border, lineWidth: 1))
-                        }
-                        .fileImporter(isPresented: $showImporter, allowedContentTypes: [.json, .plainText, .data]) { result in
-                            switch result {
-                            case .success(let url):
-                                do {
-                                    statusMessage = try vm.importAllAppData(from: url)
-                                    isError = false
-                                } catch {
-                                    statusMessage = "Import failed: \(error.localizedDescription)"
-                                    isError = true
-                                }
-                            case .failure(let err):
-                                statusMessage = "Import cancelled: \(err.localizedDescription)"
-                                isError = true
-                            }
                         }
 
                         if let statusMessage {
@@ -656,9 +685,23 @@ private struct DataBackupSettingsPage: View {
         }
         .navigationTitle("Export & Import All Data")
         .navigationBarTitleDisplayMode(.inline)
-        .sheet(isPresented: $showShareSheet) {
-            if let exportURL {
-                CSShareSheet(items: [exportURL])
+        .sheet(item: $activeSheet) { sheet in
+            switch sheet {
+            case .share(let url):
+                CSShareSheet(items: [url])
+            case .importPicker:
+                CSDocumentPickerView(types: [.json, .plainText, .data]) { url in
+                    activeSheet = nil
+                    do {
+                        statusMessage = try vm.importAllAppData(from: url)
+                        isError = false
+                    } catch {
+                        statusMessage = "Import failed: \(error.localizedDescription)"
+                        isError = true
+                    }
+                } onCancel: {
+                    activeSheet = nil
+                }
             }
         }
     }

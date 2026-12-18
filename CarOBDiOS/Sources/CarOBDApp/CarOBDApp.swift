@@ -9,14 +9,14 @@ struct CarOBDApp: App {
 
     init() {
         let light = UserDefaults.standard.bool(forKey: "CarOBD.LightTheme")
-        let idx = UserDefaults.standard.integer(forKey: "CarOBD.AccentIndex")
+        let idx = AccentColorPreset.savedAccentIndex
         Self.applyNavBarAppearance(light: light, accentIndex: idx)
     }
 
-    static func applyNavBarAppearance(light: Bool, accentIndex: Int = UserDefaults.standard.integer(forKey: "CarOBD.AccentIndex")) {
+    static func applyNavBarAppearance(light: Bool, accentIndex: Int = AccentColorPreset.savedAccentIndex) {
         let appearance = UINavigationBarAppearance()
         appearance.configureWithOpaqueBackground()
-        let accentUI = (AccentColorPreset(rawValue: accentIndex) ?? .amberGold).uiColor
+        let accentUI = (AccentColorPreset(rawValue: accentIndex) ?? .limeVolt).uiColor
         let titleColor = light ? UIColor(red: 0.08, green: 0.10, blue: 0.14, alpha: 1.0) : UIColor.white
         let headFont = UIFont(name: "HyundaiSansHeadOffice-Bold", size: 17) ?? UIFont.boldSystemFont(ofSize: 17)
         let largeHeadFont = UIFont(name: "HyundaiSansHeadOffice-Bold", size: 32) ?? UIFont.boldSystemFont(ofSize: 32)
@@ -78,7 +78,7 @@ final class OBDViewModel: ObservableObject, MCPToolDelegate {
             CSTheme.isLight = useLightTheme
         }
     }
-    @Published var accentIndex: Int = UserDefaults.standard.integer(forKey: "CarOBD.AccentIndex") {
+    @Published var accentIndex: Int = AccentColorPreset.savedAccentIndex {
         didSet {
             CSTheme.accentIndex = accentIndex
         }
@@ -368,12 +368,15 @@ final class OBDViewModel: ObservableObject, MCPToolDelegate {
         UserDefaults.standard.set(idx, forKey: "CarOBD.AccentIndex")
         CarOBDApp.applyNavBarAppearance(light: useLightTheme, accentIndex: idx)
         // Swap the home-screen icon to match the chosen accent preset.
-        let iconName = (AccentColorPreset(rawValue: idx) ?? .amberGold).alternateIconName
-        if UIApplication.shared.supportsAlternateIcons,
-           UIApplication.shared.alternateIconName != iconName {
+        let iconName = (AccentColorPreset(rawValue: idx) ?? .limeVolt).alternateIconName
+        if !UIApplication.shared.supportsAlternateIcons {
+            AppLogger.shared.warn(.app, "Alternate app icons not supported by current bundle Info.plist")
+        } else if UIApplication.shared.alternateIconName != iconName {
             UIApplication.shared.setAlternateIconName(iconName) { error in
                 if let error {
                     AppLogger.shared.warn(.app, "Alternate app icon \"\(iconName ?? "primary")\" failed: \(error.localizedDescription)")
+                } else {
+                    AppLogger.shared.info(.app, "Alternate app icon set to \(iconName ?? "primary")")
                 }
             }
         }
