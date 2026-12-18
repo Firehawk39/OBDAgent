@@ -170,15 +170,23 @@ final class TripArrowAnnotation: NSObject, MKAnnotation {
 
 /// Draws the trip polyline as a per-segment speed gradient (green → red).
 final class SpeedGradientPolylineRenderer: MKPolylineRenderer {
-    private let points: [MKMapPoint]
-    private let speedsKmh: [Double]
-    private let maxSpeedKmh: Double
+    private var points: [MKMapPoint] = []
+    private var speedsKmh: [Double] = []
+    private var maxSpeedKmh: Double = 0
 
-    init(polyline: MKPolyline, points: [MKMapPoint], speedsKmh: [Double], maxSpeedKmh: Double) {
+    override init(overlay: MKOverlay) {
+        super.init(overlay: overlay)
+    }
+
+    override init(polyline: MKPolyline) {
+        super.init(polyline: polyline)
+    }
+
+    convenience init(polyline: MKPolyline, points: [MKMapPoint], speedsKmh: [Double], maxSpeedKmh: Double) {
+        self.init(polyline: polyline)
         self.points = points
         self.speedsKmh = speedsKmh
         self.maxSpeedKmh = maxSpeedKmh
-        super.init(polyline: polyline)
     }
 
     required init(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
