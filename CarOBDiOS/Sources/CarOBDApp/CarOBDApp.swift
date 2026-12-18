@@ -645,6 +645,17 @@ final class OBDViewModel: ObservableObject, MCPToolDelegate {
         relinkTask?.cancel()
         relinkTask = nil
 
+        if reconnectBackoff.attempts >= 5 {
+            isRelinking = false
+            relinkAttempts = 0
+            relinkBackoff.reset()
+            disconnect(preserveTelemetry: preserveTelemetry, keepRelinking: false)
+            statusText = "Disconnected (max 5 retries)"
+            lastDisconnectReason = "Adapter unreachable after 5 reconnect attempts"
+            logEvent("Stopped auto-reconnect after 5 attempts", level: .warn)
+            return
+        }
+
         isRelinking = true
         if !reason.isEmpty { relinkReason = reason }
         lastDisconnectReason = relinkReason
@@ -712,6 +723,9 @@ final class OBDViewModel: ObservableObject, MCPToolDelegate {
         statusText = "Disconnected"
         if !keepRelinking {
             connectionStage = .idle
+            if !activeTrip.isActive && !isRecordingCSV && gpsManager.isEnabled {
+                gpsManager.setEnabled(false)
+            }
         }
         if !preserveTelemetry { clearTelemetryState() }
         Task {
@@ -1543,6 +1557,9 @@ final class OBDViewModel: ObservableObject, MCPToolDelegate {
                 }
             }
         }
+        if !isConnected && !isRelinking && !isRecordingCSV && gpsManager.isEnabled {
+            gpsManager.setEnabled(false)
+        }
     }
 
     var effectiveOdometerKm: Double {
@@ -1602,6 +1619,9 @@ final class OBDViewModel: ObservableObject, MCPToolDelegate {
         lastCSVURL = telemetryRecorder.saveTelemetryCSVToDocuments()
         if !telemetryRecorder.routePoints.isEmpty {
             lastGPXURL = telemetryRecorder.saveGPXToDocuments()
+        }
+        if !isConnected && !isRelinking && !activeTrip.isActive && gpsManager.isEnabled {
+            gpsManager.setEnabled(false)
         }
     }
 

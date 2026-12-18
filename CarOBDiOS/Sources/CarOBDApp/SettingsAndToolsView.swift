@@ -135,6 +135,12 @@ private struct ConnectionSettingsPage: View {
                             .background(CSTheme.surfaceElevated)
                             .cornerRadius(8)
                         }
+
+                        Toggle("Connect on Startup to Last OBD", isOn: Binding(
+                            get: { vm.settings.autoConnectLastDevice },
+                            set: { val in vm.updateSettings { $0.autoConnectLastDevice = val } }
+                        ))
+                        .foregroundColor(CSTheme.textPrimary)
                     }
                     .padding(12)
                     .csCard()
@@ -416,12 +422,16 @@ private struct FuelAndGPSSettingsPage: View {
                         ))
                         .foregroundColor(CSTheme.textPrimary)
 
-                        Toggle("Keep Logging in Background", isOn: Binding(
+                        Toggle("Background GPS Location Recording", isOn: Binding(
                             get: { vm.settings.backgroundLoggingEnabled },
                             set: { vm.toggleBackgroundLogging($0) }
                         ))
                         .foregroundColor(CSTheme.textPrimary)
                         .disabled(!vm.gpsEnabled)
+
+                        Text("Stops GPS automatically when the OBD disconnects and no trip is active so your battery isn't drained overnight.")
+                            .font(CSTheme.textFont(size: 11.5, weight: .regular))
+                            .foregroundColor(CSTheme.textSecondary)
 
                         Text("Engine displacement is configured to 0.998 L (Hyundai i20 N Line 1.0 T-GDI) for Speed-Density fuel calculation.")
                             .font(CSTheme.textFont(size: 12, weight: .regular))

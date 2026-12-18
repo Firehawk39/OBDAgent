@@ -250,12 +250,12 @@ struct ContentView: View {
                         Circle()
                             .fill(vm.isConnected ? CSTheme.connectGreen : (vm.isConnecting ? CSTheme.amber : CSTheme.disconnectRed))
                             .frame(width: isPad ? 10 : 8, height: isPad ? 10 : 8)
-                            .scaleEffect((vm.isConnecting || vm.isDashboardPolling) ? 1.25 : 1.0)
+                            .scaleEffect((vm.isConnecting || vm.isRelinking) ? 1.25 : 1.0)
                             .animation(
-                                (vm.isConnecting || vm.isDashboardPolling)
+                                (vm.isConnecting || vm.isRelinking)
                                     ? .easeInOut(duration: 0.85).repeatForever(autoreverses: true)
                                     : .default,
-                                value: vm.isConnecting || vm.isDashboardPolling
+                                value: vm.isConnecting || vm.isRelinking
                             )
                         Text(vm.isDemoMode && vm.isConnected ? "DEMO" : "OBDAgent")
                             .font(CSTheme.headFont(size: isPad ? 18 : (isWide ? 15 : 17), weight: .bold))
@@ -531,7 +531,7 @@ struct AdapterQuickSheet: View {
                                 .foregroundColor(CSTheme.textSecondary)
                             }
 
-                            if vm.connectionStage.isInProgress || vm.connectionStage.isFailure || vm.connectionStage.isRelinking {
+                            if vm.isConnected || vm.connectionStage.isInProgress || vm.connectionStage.isFailure || vm.connectionStage.isRelinking {
                                 ConnectionStageView(stage: vm.connectionStage, compact: true)
                                     .padding(.top, 4)
                             }
