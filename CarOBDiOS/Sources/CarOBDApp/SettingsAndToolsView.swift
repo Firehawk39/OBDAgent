@@ -28,7 +28,7 @@ struct SettingsAndToolsView: View {
                             title: "Connection profile",
                             subtitle: "Hyundai i20 N Line 1.0 T-GDI (BI3 / iMT)",
                             systemImage: "car.fill",
-                            tint: CSTheme.cyanAccent
+                            tint: accent
                         )
                     }
 
@@ -46,7 +46,7 @@ struct SettingsAndToolsView: View {
                             title: "Interface",
                             subtitle: "Theme, polling rate (\(vm.settings.pollingIntervalMs) ms)",
                             systemImage: "paintpalette.fill",
-                            tint: CSTheme.indigoAccent
+                            tint: accent
                         )
                     }
 
@@ -55,7 +55,7 @@ struct SettingsAndToolsView: View {
                             title: "Fuel consumption & GPS",
                             subtitle: vm.gpsEnabled ? "GPS + Background logging enabled" : "GPS tracking off",
                             systemImage: "fuelpump.fill",
-                            tint: CSTheme.connectGreen
+                            tint: accent
                         )
                     }
 
@@ -64,7 +64,7 @@ struct SettingsAndToolsView: View {
                             title: "ECU Safety Guard",
                             subtitle: vm.settings.safeReadOnlyMode ? "Safe Read-Only Mode (Zero Risk)" : "Writes Armed (Motion & Voltage Guard)",
                             systemImage: "lock.shield.fill",
-                            tint: vm.settings.safeReadOnlyMode ? CSTheme.connectGreen : accent
+                            tint: accent
                         )
                     }
 
@@ -73,7 +73,7 @@ struct SettingsAndToolsView: View {
                             title: "Agent MCP Bridge",
                             subtitle: vm.mcpEnabled ? vm.mcpEndpointText : "Off",
                             systemImage: "network",
-                            tint: Color(red: 0.0, green: 0.78, blue: 0.33)
+                            tint: accent
                         )
                     }
 
@@ -91,7 +91,7 @@ struct SettingsAndToolsView: View {
                             title: "Information",
                             subtitle: "CarOBD / OBDAgent • iOS 15.0+",
                             systemImage: "info.circle.fill",
-                            tint: CSTheme.textSecondary
+                            tint: accent
                         )
                     }
                 }
