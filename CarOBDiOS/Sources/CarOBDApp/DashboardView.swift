@@ -551,7 +551,7 @@ struct DashboardView: View {
             stdIDs = [0x0D, 0x0C, 0x04, 0x49, 0x05, 0x42, 0x0F, 0x33, 0x0B]
             addCustomMatching(["Engine oil temperature", "Battery voltage", "INJECTOR_PULSE_WIDTH", "Injector Pulse Width"])
         case 1:
-            stdIDs = [0x0C, 0x0D, 0x49, 0x05, 0x04, 0x33, 0x0B]
+            stdIDs = [0x0C, 0x0D, 0x49, 0x05, 0x04, 0x0F, 0x33, 0x0B]
             addCustomMatching(["Engine oil temperature", "INJECTOR_PULSE_WIDTH", "Injector Pulse Width"])
         case 2:
             for metric in chartSlots { stdIDs.formUnion(metric.requiredStandardIDs) }

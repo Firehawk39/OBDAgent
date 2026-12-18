@@ -587,13 +587,14 @@ struct WRAreaSparkTile: View {
             .padding(.top, 8)
 
             GeometryReader { geo in
-                if history.count < 2 {
+                if history.isEmpty {
                     Text("No data")
                         .font(CSTheme.textFont(size: 10, weight: .medium))
                         .foregroundColor(CSTheme.textSecondary.opacity(0.6))
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else {
-                let pts = CSChartMath.smoothPoints(CSChartMath.applyDeadband(history, threshold: deadband), passes: 2)
+                let seedHistory = history.count == 1 ? [history[0], history[0]] : history
+                let pts = CSChartMath.smoothPoints(CSChartMath.applyDeadband(seedHistory, threshold: deadband), passes: 2)
                 let range = CSChartMath.stabilizedRange(for: pts, minSpan: minSpan)
                 let minV = range.minV
                 let span = range.span
