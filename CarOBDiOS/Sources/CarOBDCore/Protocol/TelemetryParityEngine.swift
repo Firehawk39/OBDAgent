@@ -117,13 +117,20 @@ public final class CalculatedSensorEngine {
         customValues: [String: Double] = [:],
         at timestamp: Date = Date()
     ) -> CalculatedSensorSnapshot {
-        let rpm = standardValues[0x0C] ?? 0
-        let rawSpeed = standardValues[0x0D] ?? 0
-        let speedKmh = max(0, rawSpeed * speedCorrectionFactor)
-        let mapKpa = standardValues[0x0B] ?? 101.325
-        let baroKpa = standardValues[0x33] ?? 101.325
-        let iatC = standardValues[0x0F] ?? 25.0
-        let throttlePct = standardValues[0x49] ?? 0
+        let rawRPM = standardValues[0x0C] ?? 0
+        let rpm = (rawRPM.isFinite && rawRPM >= 0 && rawRPM <= 8500) ? rawRPM : 0
+        let rawSpeedVal = standardValues[0x0D] ?? 0
+        let rawSpeed = (rawSpeedVal.isFinite && rawSpeedVal >= 0 && rawSpeedVal <= 250) ? rawSpeedVal : 0
+        let scaledSpeed = max(0, rawSpeed * speedCorrectionFactor)
+        let speedKmh = (scaledSpeed.isFinite && scaledSpeed <= 250) ? scaledSpeed : 0
+        let rawMap = standardValues[0x0B] ?? 101.325
+        let mapKpa = (rawMap.isFinite && rawMap >= 0 && rawMap <= 350) ? rawMap : 101.325
+        let rawBaro = standardValues[0x33] ?? 101.325
+        let baroKpa = (rawBaro.isFinite && rawBaro >= 50 && rawBaro <= 120) ? rawBaro : 101.325
+        let rawIat = standardValues[0x0F] ?? 25.0
+        let iatC = (rawIat.isFinite && rawIat >= -40 && rawIat <= 140) ? rawIat : 25.0
+        let rawThrottle = standardValues[0x49] ?? 0
+        let throttlePct = (rawThrottle.isFinite && rawThrottle >= 0 && rawThrottle <= 100) ? rawThrottle : 0
         let lambda = standardValues[0x44] ?? 1.0
 
         // 1. Calculated boost (psi) — PID_Id 237

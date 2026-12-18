@@ -184,7 +184,7 @@ final class SpeedGradientPolylineRenderer: MKPolylineRenderer {
     required init(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
     override func draw(_ mapRect: MKMapRect, zoomScale: MKZoomScale, in context: CGContext) {
-        guard points.count >= 2 else { return }
+        guard points.count >= 2, zoomScale > 0 else { return }
         let width = max(3.0 / zoomScale, min(14.0 / zoomScale, MKRoadWidthAtZoomScale(zoomScale) * 1.4))
         context.setLineCap(.round)
         context.setLineJoin(.round)
@@ -289,6 +289,10 @@ struct RouteMapUIView: UIViewRepresentable {
         }
     }
 
+    static func dismantleUIView(_ uiView: MKMapView, coordinator: Coordinator) {
+        coordinator.stopAnimation()
+    }
+
     func makeCoordinator() -> Coordinator { Coordinator() }
 
     final class Coordinator: NSObject, MKMapViewDelegate {
@@ -301,55 +305,77 @@ struct RouteMapUIView: UIViewRepresentable {
         var arrowAnnotation: TripArrowAnnotation?
         var animationStartTime: CFTimeInterval?
         var currentCoordinates: [CLLocationCoordinate2D] = []
+        weak var mapView: MKMapView?
+
+        deinit {
+            displayLink?.invalidate()
+            displayLink = nil
+        }
 
         func stopAnimation() {
             displayLink?.invalidate()
             displayLink = nil
+            if let arrow = arrowAnnotation {
+                mapView?.removeAnnotation(arrow)
+            }
             arrowAnnotation = nil
+            animationStartTime = nil
         }
 
         func startAnimation(on map: MKMapView, coordinates: [CLLocationCoordinate2D]) {
             stopAnimation()
             guard coordinates.count > 1 else { return }
-            
+
+            self.mapView = map
             currentCoordinates = coordinates
             let startCoord = coordinates[0]
-            arrowAnnotation = TripArrowAnnotation(coordinate: startCoord)
-            if let arrow = arrowAnnotation {
-                map.addAnnotation(arrow)
-            }
-            
-            animationStartTime = CACurrentMediaTime()
-            displayLink = CADisplayLink(target: self, selector: #selector(handleDisplayLink))
-            displayLink?.add(to: .main, forMode: .common)
+            let arrow = TripArrowAnnotation(coordinate: startCoord)
+            arrowAnnotation = arrow
+            map.addAnnotation(arrow)
+
+            animationStartTime = nil
+            let link = CADisplayLink(target: self, selector: #selector(handleDisplayLink))
+            displayLink = link
+            link.add(to: .main, forMode: .common)
         }
 
         @objc func handleDisplayLink(link: CADisplayLink) {
-            guard let startTime = animationStartTime,
-                  let arrow = arrowAnnotation,
-                  !currentCoordinates.isEmpty else { return }
-            
-            let elapsed = link.timestamp - startTime
+            guard currentCoordinates.count >= 2,
+                  let arrow = arrowAnnotation else {
+                stopAnimation()
+                return
+            }
+
+            let startTime: CFTimeInterval
+            if let existing = animationStartTime {
+                startTime = existing
+            } else {
+                animationStartTime = link.timestamp
+                startTime = link.timestamp
+            }
+
+            let elapsed = max(0, link.timestamp - startTime)
             let duration: CFTimeInterval = 3.0 // 3 seconds for the sweep
-            let progress = min(1.0, elapsed / duration)
-            
+            let progress = min(1.0, max(0.0, elapsed / duration))
+
             if progress >= 1.0 {
                 stopAnimation()
                 return
             }
-            
-            // Interpolate position
+
+            // Interpolate position with strict bounds clamping
             let totalSegments = Double(currentCoordinates.count - 1)
             let currentSegmentFloat = progress * totalSegments
-            let index = Int(floor(currentSegmentFloat))
-            let segmentProgress = currentSegmentFloat - Double(index)
-            
+            let maxIndex = currentCoordinates.count - 2
+            let index = min(maxIndex, max(0, Int(floor(currentSegmentFloat))))
+            let segmentProgress = min(1.0, max(0.0, currentSegmentFloat - Double(index)))
+
             let p1 = currentCoordinates[index]
             let p2 = currentCoordinates[index + 1]
-            
+
             let lat = p1.latitude + (p2.latitude - p1.latitude) * segmentProgress
             let lon = p1.longitude + (p2.longitude - p1.longitude) * segmentProgress
-            
+
             arrow.coordinate = CLLocationCoordinate2D(latitude: lat, longitude: lon)
         }
 

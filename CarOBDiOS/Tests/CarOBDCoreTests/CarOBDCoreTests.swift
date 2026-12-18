@@ -540,4 +540,49 @@ final class CarOBDCoreTests: XCTestCase {
         let rate = fallback.valuesByName["Calculated instant fuel rate (L/h)"] ?? 0
         XCTAssertGreaterThan(rate, 0)
     }
+
+    func testStaleMode01SupportedPIDFrameRejected() async {
+        final class StaleFrameTransport: OBDTransport, @unchecked Sendable {
+            var state: OBDConnectionState = .connected
+            var stateStream: AsyncStream<OBDConnectionState> { AsyncStream { $0.finish() } }
+            func connect() async throws {}
+            func disconnect() async {}
+            func sendAndReceive(_ command: String, timeout: TimeInterval) async throws -> String {
+                let upper = command.uppercased()
+                if upper.hasPrefix("AT") { return "OK\r>" }
+                // Stale Mode 01 PID 00 bitmask (41 00 BE 3E B8 13) arriving during 010C/010D/0105
+                return "7E8 06 41 00 BE 3E B8 13\r>"
+            }
+        }
+
+        let session = ELM327Session(transport: StaleFrameTransport(), profile: .hyundaiI20BI3)
+        let rpmDef = PIDRegistry.standardPIDs.first(where: { $0.id == 0x0C })!
+        let spdDef = PIDRegistry.standardPIDs.first(where: { $0.id == 0x0D })!
+        let cltDef = PIDRegistry.standardPIDs.first(where: { $0.id == 0x05 })!
+        let singleResult = await session.queryMode01Batch([rpmDef, spdDef, cltDef], useBatch: false, singleFrameHint: false)
+        XCTAssertNil(singleResult[0x0C])
+        XCTAssertNil(singleResult[0x0D])
+        XCTAssertNil(singleResult[0x05])
+
+        let batchResult = await session.queryMode01Batch([rpmDef, spdDef, cltDef], useBatch: true, singleFrameHint: false)
+        XCTAssertNil(batchResult[0x0C])
+        XCTAssertNil(batchResult[0x0D])
+        XCTAssertNil(batchResult[0x05])
+    }
+
+    func testActiveTripTrackerRejectsImpossibleAndSingleFrameSpikes() {
+        var tracker = ActiveTripTracker()
+        let t0 = Date()
+        tracker.start(at: t0, startPlace: "A")
+        tracker.update(obdSpeedKmh: 50, gpsSpeedKmh: 50, rpm: 2000, fuelRateLh: 3.5, boostPsi: 1.0, coolantC: 88, oilTempC: 90, latitude: nil, longitude: nil, altitudeMeters: nil, at: t0.addingTimeInterval(1))
+        // Single-frame spike + impossible RPM/coolant
+        tracker.update(obdSpeedKmh: 190, gpsSpeedKmh: 51, rpm: 12175.5, fuelRateLh: 3.5, boostPsi: 1.0, coolantC: 150, oilTempC: 90, latitude: nil, longitude: nil, altitudeMeters: nil, at: t0.addingTimeInterval(2))
+        // Back to normal on the next poll
+        tracker.update(obdSpeedKmh: 52, gpsSpeedKmh: 52, rpm: 2100, fuelRateLh: 3.5, boostPsi: 1.0, coolantC: 89, oilTempC: 90, latitude: nil, longitude: nil, altitudeMeters: nil, at: t0.addingTimeInterval(3))
+
+        let rec = tracker.finish(at: t0.addingTimeInterval(4), endPlace: "B")!
+        XCTAssertLessThan(rec.maxSpeedKmh, 60.0)
+        XCTAssertLessThan(rec.maxRPM, 2500.0)
+        XCTAssertLessThan(rec.maxCoolantC, 100.0)
+    }
 }

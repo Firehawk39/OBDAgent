@@ -163,6 +163,7 @@ public actor ELM327Session {
     /// Used to derive a timeout that fits this adapter instead of hard-coding
     /// one: a fast clone settles near 0.8s, a slow one near 2.0s.
     private var recentMode01BatchDurations: [TimeInterval] = []
+    private var needsBufferResync = false
 
     public init(transport: OBDTransport, profile: SessionProfile = .hyundaiI20BI3) {
         self.transport = transport
@@ -171,6 +172,7 @@ public actor ELM327Session {
     }
 
     public func connect() async throws {
+        needsBufferResync = false
         try await transport.connect()
     }
 
@@ -237,7 +239,23 @@ public actor ELM327Session {
                                  )) async throws -> String {
         try OBDSafetyGuard.validateRawCommand(command, context: safetyContext)
         if Task.isCancelled { throw CancellationError() }
-        let response = try await transport.sendAndReceive(command, timeout: timeout)
+        if needsBufferResync && command.uppercased() != "ATZ" {
+            needsBufferResync = false
+            // Drain any late-arriving bytes from a timed-out command up to a fresh '>' prompt.
+            _ = try? await transport.sendAndReceive("ATI", timeout: 0.35)
+        }
+        let response: String
+        do {
+            response = try await transport.sendAndReceive(command, timeout: timeout)
+        } catch let error as OBDTransportError {
+            if case .timeout = error {
+                needsBufferResync = true
+            }
+            throw error
+        }
+        if command.uppercased() == "ATZ" {
+            needsBufferResync = false
+        }
         traceRecorder.append(SessionTraceEntry(
             profileID: profile.id,
             transport: String(describing: type(of: transport)),
@@ -323,7 +341,9 @@ public actor ELM327Session {
     }
 
     /// Queries a standard OBD-II or AT-backed hex command, returning full response bytes INCLUDING positive-response SID/PID.
-    public func queryHexBytes(_ command: String, expectedHeaderByte: UInt8? = nil, header: String = "",
+    public func queryHexBytes(_ command: String, expectedHeaderByte: UInt8? = nil,
+                              expectedResponsePrefix: [UInt8] = [],
+                              header: String = "",
                               receiveFilter: String? = nil,
                               timeoutSeconds: TimeInterval? = nil,
                               priority: RequestPriority = .bulk,
@@ -348,16 +368,24 @@ public actor ELM327Session {
             throw ELM327Error.noData(command)
         }
 
+        let matchesExpected: ([UInt8]) -> Bool = { payload in
+            if !expectedResponsePrefix.isEmpty {
+                return payload.count >= expectedResponsePrefix.count
+                    && Array(payload.prefix(expectedResponsePrefix.count)) == expectedResponsePrefix
+            }
+            if let expected = expectedHeaderByte {
+                return payload.first == expected
+            }
+            return true
+        }
+
         // Prefer ATH1 CAN 11-bit frame assembly when headers are present
         let canFrames = ISOTPAssembler.assembleCANFrames(resp, requestHeader: targetHeader)
-        if let matching = canFrames.first(where: { frame in
-            guard let expected = expectedHeaderByte else { return true }
-            return frame.payload.first == expected
-        }) ?? canFrames.first {
+        if let matching = canFrames.first(where: { matchesExpected($0.payload) }) ?? canFrames.first {
             if let neg = CAN11bitHelper.negativeResponseDescription(from: matching.payload) {
                 throw ELM327Error.negativeResponse(neg)
             }
-            if let expected = expectedHeaderByte, matching.payload.first != expected {
+            if !matchesExpected(matching.payload) {
                 throw ELM327Error.unexpectedResponse(resp)
             }
             return matching.payload
@@ -370,7 +398,7 @@ public actor ELM327Session {
         if let neg = CAN11bitHelper.negativeResponseDescription(from: bytes) {
             throw ELM327Error.negativeResponse(neg)
         }
-        if let expected = expectedHeaderByte, bytes.first != expected {
+        if !matchesExpected(bytes) {
             throw ELM327Error.unexpectedResponse(resp)
         }
         return bytes
@@ -985,11 +1013,15 @@ public actor ELM327Session {
                                    requestTimeoutSeconds: TimeInterval? = nil,
                                    priority: RequestPriority = .bulk) async -> Double? {
         if Task.isCancelled { return nil }
+        let expectedPrefix: [UInt8] = [0x41, pid.id]
         if singleFrameHint {
             let hintedCmd = pid.command + "1"
-            if let bytes = try? await queryHexBytes(hintedCmd, expectedHeaderByte: 0x41, header: header,
+            if let bytes = try? await queryHexBytes(hintedCmd, expectedHeaderByte: 0x41,
+                                                    expectedResponsePrefix: expectedPrefix,
+                                                    header: header,
                                                     timeoutSeconds: requestTimeoutSeconds, priority: priority),
                bytes.count >= 2 + pid.byteLength,
+               bytes[0] == 0x41, bytes[1] == pid.id,
                let val = pid.decode(Array(bytes.dropFirst(2))) {
                 traceRecorder.annotateLatest(profileID: profile.id, header: header, command: hintedCmd,
                                              decoder: "Mode01PID[\(String(format: "%02X", pid.id))]", value: val)
@@ -997,9 +1029,12 @@ public actor ELM327Session {
             }
         }
         if Task.isCancelled { return nil }
-        if let bytes = try? await queryHexBytes(pid.command, expectedHeaderByte: 0x41, header: header,
+        if let bytes = try? await queryHexBytes(pid.command, expectedHeaderByte: 0x41,
+                                                expectedResponsePrefix: expectedPrefix,
+                                                header: header,
                                                 timeoutSeconds: requestTimeoutSeconds, priority: priority),
-           bytes.count >= 2 + pid.byteLength {
+           bytes.count >= 2 + pid.byteLength,
+           bytes[0] == 0x41, bytes[1] == pid.id {
             let value = pid.decode(Array(bytes.dropFirst(2)))
             traceRecorder.annotateLatest(profileID: profile.id, header: header, command: pid.command,
                                          decoder: "Mode01PID[\(String(format: "%02X", pid.id))]", value: value)
@@ -1009,8 +1044,10 @@ public actor ELM327Session {
     }
 
     private static func decodeBatchMode01Response(bytes: [UInt8], expectedPIDs: [OBDPIDDefinition]) -> [UInt8: Double] {
-        guard bytes.first == 0x41 else { return [:] }
+        guard bytes.first == 0x41, bytes.count >= 3 else { return [:] }
         let byID = Dictionary(uniqueKeysWithValues: expectedPIDs.map { ($0.id, $0) })
+        // Reject stale/unrelated Mode 01 replies (e.g. 41 00 BE 3E supported-PID bitmasks).
+        guard byID[bytes[1]] != nil else { return [:] }
         var out: [UInt8: Double] = [:]
         var i = 1
         while i < bytes.count {

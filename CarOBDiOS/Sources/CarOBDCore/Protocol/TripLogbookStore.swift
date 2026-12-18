@@ -190,6 +190,9 @@ public struct ActiveTripTracker: Sendable {
     private var lastRouteLat: Double?
     private var lastRouteLon: Double?
     private var lastTelemetrySampleTime: Date?
+    private var lastAcceptedRPM: Double?
+    private var pendingPeakSpeed: Double?
+    private var pendingPeakRPM: Double?
 
     public init() {}
 
@@ -221,12 +224,54 @@ public struct ActiveTripTracker: Sendable {
         at timestamp: Date = Date()
     ) {
         guard isActive else { return }
-        let speed = max(0, obdSpeedKmh ?? gpsSpeedKmh ?? 0)
-        maxSpeedKmh = max(maxSpeedKmh, speed)
-        if let r = rpm { maxRPM = max(maxRPM, r) }
-        if let b = boostPsi { maxBoostPsi = max(maxBoostPsi, b) }
-        if let c = coolantC { maxCoolantC = max(maxCoolantC, c) }
-        if let o = oilTempC { maxOilTempC = max(maxOilTempC, o) }
+        let rawSpeed = max(0, obdSpeedKmh ?? gpsSpeedKmh ?? 0)
+        let validSpeed = (rawSpeed.isFinite && rawSpeed <= 250.0) ? rawSpeed : (lastSpeedKmh ?? 0)
+        let dtSinceLast = lastUpdate.map { timestamp.timeIntervalSince($0) }
+
+        // Slew-rate / single-frame glitch gate for Speed peak
+        let speed: Double
+        if let prevSpeed = lastSpeedKmh, let dt = dtSinceLast, dt > 0 && dt < 2.0,
+           (validSpeed - prevSpeed) > 60.0 {
+            if let pending = pendingPeakSpeed, validSpeed >= pending - 20.0 {
+                speed = validSpeed
+                pendingPeakSpeed = nil
+                maxSpeedKmh = max(maxSpeedKmh, speed)
+            } else {
+                pendingPeakSpeed = validSpeed
+                speed = prevSpeed
+            }
+        } else {
+            pendingPeakSpeed = nil
+            speed = validSpeed
+            maxSpeedKmh = max(maxSpeedKmh, speed)
+        }
+
+        // Physical bounds + single-frame glitch gate for RPM peak
+        let sanitizedRPM: Double?
+        if let r = rpm, r.isFinite, r >= 0, r <= 8500.0 {
+            if let prevR = lastAcceptedRPM, let dt = dtSinceLast, dt > 0 && dt < 1.5,
+               (r - prevR) > 4000.0 {
+                if let pending = pendingPeakRPM, r >= pending - 1000.0 {
+                    sanitizedRPM = r
+                    pendingPeakRPM = nil
+                    maxRPM = max(maxRPM, r)
+                } else {
+                    pendingPeakRPM = r
+                    sanitizedRPM = prevR
+                }
+            } else {
+                pendingPeakRPM = nil
+                sanitizedRPM = r
+                maxRPM = max(maxRPM, r)
+            }
+            lastAcceptedRPM = sanitizedRPM
+        } else {
+            sanitizedRPM = lastAcceptedRPM
+        }
+
+        if let b = boostPsi, b.isFinite, b >= -15.0, b <= 35.0 { maxBoostPsi = max(maxBoostPsi, b) }
+        if let c = coolantC, c.isFinite, c >= -40.0, c <= 145.0 { maxCoolantC = max(maxCoolantC, c) }
+        if let o = oilTempC, o.isFinite, o >= -40.0, o <= 165.0 { maxOilTempC = max(maxOilTempC, o) }
 
         if let alt = altitudeMeters {
             if let prevAlt = lastAltitude, alt > prevAlt && (alt - prevAlt) < 50.0 {
@@ -304,12 +349,14 @@ public struct ActiveTripTracker: Sendable {
         if let start = startTime {
             let shouldSample = lastTelemetrySampleTime.map { timestamp.timeIntervalSince($0) >= 2.0 } ?? true
             if shouldSample && telemetryPoints.count < 1800 {
+                let validCoolant = coolantC.flatMap { ($0.isFinite && $0 >= -40.0 && $0 <= 145.0) ? $0 : nil }
+                let validThrottle = throttlePct.flatMap { ($0.isFinite && $0 >= 0.0 && $0 <= 100.0) ? $0 : nil }
                 telemetryPoints.append(TripTelemetryPoint(
                     timeOffsetSec: max(0, timestamp.timeIntervalSince(start)),
                     speedKmh: speed,
-                    rpm: rpm ?? 0,
-                    throttlePct: throttlePct ?? 0,
-                    coolantC: coolantC ?? 0
+                    rpm: sanitizedRPM ?? 0,
+                    throttlePct: validThrottle ?? 0,
+                    coolantC: validCoolant ?? 0
                 ))
                 lastTelemetrySampleTime = timestamp
             }
