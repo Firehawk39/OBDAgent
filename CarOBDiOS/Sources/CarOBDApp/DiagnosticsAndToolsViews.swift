@@ -548,7 +548,7 @@ struct TripSummarySheet: View {
                     HStack { Text("Starts & Stops"); Spacer(); Text("\(trip.stopsCount) stops") }
                 }
                 Section("Speed & Economy") {
-                    HStack { Text("Max Speed"); Spacer(); Text(String(format: "%.1f km/h", trip.maxSpeedKmh)) }
+                    HStack { Text("Top Speed"); Spacer(); Text(String(format: "%.1f km/h", trip.maxSpeedKmh)) }
                     HStack { Text("Avg Speed"); Spacer(); Text(String(format: "%.1f km/h", trip.avgSpeedKmh)) }
                     HStack { Text("Avg Economy"); Spacer(); Text(String(format: "%.2f km/L (%.1f L/100km)", trip.avgKmPerLiter, trip.avgLPer100Km)) }
                     HStack { Text("Fuel Used"); Spacer(); Text(String(format: "%.2f L", trip.fuelUsedLiters)) }
@@ -1279,7 +1279,7 @@ struct GarageView: View {
                                 .font(CSTheme.textFont(size: 26, weight: .regular))
                                 .foregroundColor(CSTheme.brandBlue)
                             VStack(alignment: .leading, spacing: 2) {
-                                Text("2022 Hyundai i20 N Line")
+                                Text("i20 N Line")
                                     .font(CSTheme.textFont(size: 17, weight: .bold))
                                     .foregroundColor(CSTheme.textPrimary)
                                 Text("1.0 T-GDI • BI3 • iMT")

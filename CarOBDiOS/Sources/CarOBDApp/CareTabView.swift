@@ -50,7 +50,7 @@ struct CareTabView: View {
                             careKPICard(icon: "calendar", title: "Scheduled", count: scheduled.count, sub: "Odometer: \(Int(odo)) km")
                             careKPICard(icon: "exclamationmark.circle", title: "Overdue", count: overdue.count, sub: overdue.isEmpty ? "No overdue services" : "Attention needed")
                             careKPICard(icon: "checkmark.circle", title: "Completed", count: completed.count, sub: "Logged services")
-                            careKPICard(icon: "drop.fill", title: "Oil Changes This Year", count: oilThisYear, sub: "i20 1.0 T-GDI")
+                            careKPICard(icon: "drop.fill", title: "Oil Changes This Year", count: oilThisYear, sub: "i20 N Line")
                         }
                         
                         if filteredItems.isEmpty {

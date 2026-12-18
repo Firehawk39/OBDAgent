@@ -85,9 +85,7 @@ struct TripDetailView: View {
     private var heroHeader: some View {
         let distVal = isImperial ? trip.distanceKm * 0.621371 : trip.distanceKm
         let distUnit = isImperial ? "mi" : "km"
-        let vehicleTitle = vm.selectedPack.isEmpty
-            ? "OBDAgent Vehicle"
-            : vm.selectedPack.replacingOccurrences(of: "_", with: " ")
+        let vehicleTitle = "i20 N Line"
         let dateStr = Self.dateRangeFormatter.string(from: trip.startTime)
         let startStr = Self.timeOnlyFormatter.string(from: trip.startTime)
         let endStr = Self.timeOnlyFormatter.string(from: trip.endTime)
@@ -157,8 +155,8 @@ struct TripDetailView: View {
 
         return LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
             statTile(icon: "clock", label: "Duration", value: formatDuration(trip.drivingSeconds), accent: accent)
-            statTile(icon: "speedometer", label: "Avg Speed", value: String(format: "%.0f %@", trip.avgSpeedKmh * speedScale, speedUnit), accent: accent)
-            statTile(icon: "gauge.high", label: "Max Speed", value: String(format: "%.0f %@", trip.maxSpeedKmh * speedScale, speedUnit), accent: accent)
+            statTile(icon: "gauge", label: "Avg Speed", value: String(format: "%.0f %@", trip.avgSpeedKmh * speedScale, speedUnit), accent: accent)
+            statTile(icon: "speedometer", label: "Top Speed", value: String(format: "%.0f %@", trip.maxSpeedKmh * speedScale, speedUnit), accent: accent)
             statTile(icon: "waveform.path.ecg", label: "Max RPM", value: String(format: "%.0f rpm", trip.maxRPM), accent: accent)
             statTile(icon: "exclamationmark.triangle", label: "Harsh Brakes", value: "\(trip.harshBrakingCount)", accent: accent)
             statTile(icon: "bolt.fill", label: "Rapid Accels", value: "\(trip.rapidAccelCount)", accent: accent)

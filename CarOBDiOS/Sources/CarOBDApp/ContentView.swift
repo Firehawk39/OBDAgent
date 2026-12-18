@@ -116,7 +116,7 @@ struct ContentView: View {
                 }
             }
             .font(CSTheme.textFont(size: 14))
-            .accentColor((AccentColorPreset(rawValue: vm.accentIndex) ?? .limeVolt).color)
+            .accentColor((AccentColorPreset(rawValue: vm.accentIndex) ?? .hyundaiNBlue).color)
             .environment(\.carobdThemeStamp, vm.accentIndex + (vm.useLightTheme ? 100 : 0))
             .preferredColorScheme(vm.useLightTheme ? .light : .dark)
             .statusBar(hidden: isWide)
@@ -137,6 +137,9 @@ struct ContentView: View {
                 .environment(\.carobdThemeStamp, vm.accentIndex + (vm.useLightTheme ? 100 : 0))
         }
         .onAppear {
+            if vm.gpsEnabled {
+                vm.gpsManager.requestAuthorizationIfNeeded()
+            }
             if vm.settings.autoConnectLastDevice && !vm.isConnected && !vm.isConnecting {
                 vm.connectSelectedAdapter()
             }
@@ -303,7 +306,7 @@ struct ContentView: View {
                                     .frame(width: isPad ? 20 : 18, height: isPad ? 20 : 18)
                                 Image(systemName: "chevron.down")
                                     .font(CSTheme.textFont(size: isPad ? 10.5 : 9.5, weight: .semibold))
-                                    .foregroundColor((AccentColorPreset(rawValue: vm.accentIndex) ?? .limeVolt).color)
+                                    .foregroundColor((AccentColorPreset(rawValue: vm.accentIndex) ?? .hyundaiNBlue).color)
                             }
                             .frame(width: isPad ? 56 : 48, height: btnSize)
                             .background(CSTheme.surface)

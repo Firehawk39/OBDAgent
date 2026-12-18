@@ -16,7 +16,7 @@ struct CarOBDApp: App {
     static func applyNavBarAppearance(light: Bool, accentIndex: Int = AccentColorPreset.savedAccentIndex) {
         let appearance = UINavigationBarAppearance()
         appearance.configureWithOpaqueBackground()
-        let accentUI = (AccentColorPreset(rawValue: accentIndex) ?? .limeVolt).uiColor
+        let accentUI = (AccentColorPreset(rawValue: accentIndex) ?? .hyundaiNBlue).uiColor
         let titleColor = light ? UIColor(red: 0.08, green: 0.10, blue: 0.14, alpha: 1.0) : UIColor.white
         let headFont = UIFont(name: "HyundaiSansHeadOffice-Bold", size: 17) ?? UIFont.boldSystemFont(ofSize: 17)
         let largeHeadFont = UIFont(name: "HyundaiSansHeadOffice-Bold", size: 32) ?? UIFont.boldSystemFont(ofSize: 32)
@@ -368,7 +368,7 @@ final class OBDViewModel: ObservableObject, MCPToolDelegate {
         UserDefaults.standard.set(idx, forKey: "CarOBD.AccentIndex")
         CarOBDApp.applyNavBarAppearance(light: useLightTheme, accentIndex: idx)
         // Swap the home-screen icon to match the chosen accent preset.
-        let iconName = (AccentColorPreset(rawValue: idx) ?? .limeVolt).alternateIconName
+        let iconName = (AccentColorPreset(rawValue: idx) ?? .hyundaiNBlue).alternateIconName
         if !UIApplication.shared.supportsAlternateIcons {
             AppLogger.shared.warn(.app, "Alternate app icons not supported by current bundle Info.plist")
         } else if UIApplication.shared.alternateIconName != iconName {
@@ -1522,6 +1522,7 @@ final class OBDViewModel: ObservableObject, MCPToolDelegate {
         if settings.gpsTrackingEnabled && !gpsManager.isEnabled {
             gpsManager.setEnabled(true)
         }
+        AppLogger.shared.info(.app, "Trip started (gpsEnabled=\(gpsEnabled), auth=\(gpsManager.authorizationStatus.rawValue), bg=\(settings.backgroundLoggingEnabled))")
         activeTrip.start(at: Date(), startPlace: "Start")
         objectWillChange.send()
         if let coord = gpsManager.latestCoordinate {

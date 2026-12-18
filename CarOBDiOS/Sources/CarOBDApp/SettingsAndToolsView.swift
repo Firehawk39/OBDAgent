@@ -26,7 +26,7 @@ struct SettingsAndToolsView: View {
                     NavigationLink(destination: GarageView()) {
                         CSSettingsRow(
                             title: "Connection profile",
-                            subtitle: "Hyundai i20 N Line 1.0 T-GDI (BI3 / iMT)",
+                            subtitle: "i20 N Line",
                             systemImage: "car.fill",
                             tint: accent
                         )
@@ -433,7 +433,7 @@ private struct FuelAndGPSSettingsPage: View {
                             .font(CSTheme.textFont(size: 11.5, weight: .regular))
                             .foregroundColor(CSTheme.textSecondary)
 
-                        Text("Engine displacement is configured to 0.998 L (Hyundai i20 N Line 1.0 T-GDI) for Speed-Density fuel calculation.")
+                        Text("Engine displacement is configured to 0.998 L (i20 N Line) for Speed-Density fuel calculation.")
                             .font(CSTheme.textFont(size: 12, weight: .regular))
                             .foregroundColor(CSTheme.textSecondary)
                     }
@@ -539,7 +539,7 @@ private struct AboutAppPage: View {
                     Text("OBDAgent")
                         .font(CSTheme.textFont(size: 17, weight: .bold))
                         .foregroundColor(CSTheme.textPrimary)
-                    Text("Native SwiftUI iOS 15.0+ OBD-II telemetry, diagnostics, and coding client tailored for the 2022 Hyundai i20 N Line 1.0 T-GDI iMT (BI3).")
+                    Text("Native SwiftUI iOS 15.0+ OBD-II telemetry, diagnostics, and coding client tailored for the i20 N Line.")
                         .font(CSTheme.textFont(size: 13, weight: .regular))
                         .foregroundColor(CSTheme.textSecondary)
                 }

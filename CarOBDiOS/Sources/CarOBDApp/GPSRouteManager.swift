@@ -27,6 +27,20 @@ final class GPSRouteManager: NSObject, ObservableObject, CLLocationManagerDelega
         authorizationStatus = manager.authorizationStatus
     }
 
+    func requestAuthorizationIfNeeded() {
+        let status = manager.authorizationStatus
+        authorizationStatus = status
+        if status == .notDetermined {
+            if backgroundLoggingEnabled {
+                manager.requestAlwaysAuthorization()
+            } else {
+                manager.requestWhenInUseAuthorization()
+            }
+        } else if backgroundLoggingEnabled && status == .authorizedWhenInUse {
+            manager.requestAlwaysAuthorization()
+        }
+    }
+
     func setEnabled(_ enabled: Bool) {
         isEnabled = enabled
         if enabled {
@@ -160,19 +174,14 @@ final class TripEndpointAnnotation: NSObject, MKAnnotation {
     }
 }
 
-/// Moving Point A → Point B arrow that sweeps once along the route when the trip map appears.
-final class TripArrowAnnotation: NSObject, MKAnnotation {
-    @objc dynamic var coordinate: CLLocationCoordinate2D
-    var title: String? { nil }
-    var subtitle: String? { nil }
-    init(coordinate: CLLocationCoordinate2D) { self.coordinate = coordinate }
-}
-
-/// Draws the trip polyline as a per-segment speed gradient (green → red).
+/// Draws the trip polyline as a per-segment speed gradient (green → red),
+/// with an optional glowing accent dot sweeping once from Point A to Point B.
 final class SpeedGradientPolylineRenderer: MKPolylineRenderer {
     private var points: [MKMapPoint] = []
     private var speedsKmh: [Double] = []
     private var maxSpeedKmh: Double = 0
+    var dotProgress: CGFloat? = nil
+    var accentColor: UIColor = AccentColorPreset.hyundaiNBlue.uiColor
 
     override init(overlay: MKOverlay) {
         super.init(overlay: overlay)
@@ -182,11 +191,13 @@ final class SpeedGradientPolylineRenderer: MKPolylineRenderer {
         super.init(polyline: polyline)
     }
 
-    convenience init(polyline: MKPolyline, points: [MKMapPoint], speedsKmh: [Double], maxSpeedKmh: Double) {
+    convenience init(polyline: MKPolyline, points: [MKMapPoint], speedsKmh: [Double], maxSpeedKmh: Double, dotProgress: CGFloat? = nil, accentColor: UIColor = AccentColorPreset.hyundaiNBlue.uiColor) {
         self.init(polyline: polyline)
         self.points = points
         self.speedsKmh = speedsKmh
         self.maxSpeedKmh = maxSpeedKmh
+        self.dotProgress = dotProgress
+        self.accentColor = accentColor
     }
 
     required init(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
@@ -224,6 +235,30 @@ final class SpeedGradientPolylineRenderer: MKPolylineRenderer {
             context.move(to: point(for: points[i]))
             context.addLine(to: point(for: points[i + 1]))
             context.strokePath()
+        }
+
+        // Option 3: Glowing accent dot with white center sweeping along the route.
+        if let rawProgress = dotProgress {
+            let clamped = min(1.0, max(0.0, rawProgress))
+            let totalSegs = CGFloat(points.count - 1)
+            let segFloat = clamped * totalSegs
+            let idx = min(points.count - 2, max(0, Int(floor(segFloat))))
+            let frac = min(1.0, max(0.0, segFloat - CGFloat(idx)))
+            let p1 = point(for: points[idx])
+            let p2 = point(for: points[idx + 1])
+            let pos = CGPoint(x: p1.x + (p2.x - p1.x) * frac, y: p1.y + (p2.y - p1.y) * frac)
+
+            let haloR = width * 2.1
+            context.setFillColor(accentColor.withAlphaComponent(0.32).cgColor)
+            context.fillEllipse(in: CGRect(x: pos.x - haloR, y: pos.y - haloR, width: haloR * 2, height: haloR * 2))
+
+            let ringR = width * 1.35
+            context.setFillColor(accentColor.cgColor)
+            context.fillEllipse(in: CGRect(x: pos.x - ringR, y: pos.y - ringR, width: ringR * 2, height: ringR * 2))
+
+            let coreR = width * 0.72
+            context.setFillColor(UIColor.white.cgColor)
+            context.fillEllipse(in: CGRect(x: pos.x - coreR, y: pos.y - coreR, width: coreR * 2, height: coreR * 2))
         }
     }
 }
@@ -263,6 +298,11 @@ struct RouteMapUIView: UIViewRepresentable {
         map.overrideUserInterfaceStyle = CSTheme.isLight ? .light : .dark
         map.showsCompass = false
         map.showsScale = false
+        map.isScrollEnabled = false
+        map.isZoomEnabled = false
+        map.isRotateEnabled = false
+        map.isPitchEnabled = false
+        map.isUserInteractionEnabled = false
         return map
     }
 
@@ -274,8 +314,8 @@ struct RouteMapUIView: UIViewRepresentable {
         context.coordinator.maxSpeedKmh = maxSpeedKmh
         context.coordinator.startTitle = startTitle
         context.coordinator.endTitle = endTitle
+        context.coordinator.stopReveal()
 
-        context.coordinator.stopAnimation()
         map.removeOverlays(map.overlays)
         map.removeAnnotations(map.annotations)
         guard !coordinates.isEmpty else { return }
@@ -289,17 +329,19 @@ struct RouteMapUIView: UIViewRepresentable {
         if let last = coordinates.last, coordinates.count > 1 {
             map.addAnnotation(TripEndpointAnnotation(coordinate: last, isStart: false, title: endTitle))
         }
-        
-        context.coordinator.startAnimation(on: map, coordinates: coordinates)
-        
+
+        if coordinates.count > 1 {
+            context.coordinator.startReveal()
+        }
+
         let rect = polyline.boundingMapRect
         if !rect.isNull && !rect.isEmpty {
-            map.setVisibleMapRect(rect, edgePadding: UIEdgeInsets(top: 32, left: 32, bottom: 32, right: 32), animated: true)
+            map.setVisibleMapRect(rect, edgePadding: UIEdgeInsets(top: 32, left: 32, bottom: 32, right: 32), animated: false)
         }
     }
 
     static func dismantleUIView(_ uiView: MKMapView, coordinator: Coordinator) {
-        coordinator.stopAnimation()
+        coordinator.stopReveal()
     }
 
     func makeCoordinator() -> Coordinator { Coordinator() }
@@ -310,100 +352,73 @@ struct RouteMapUIView: UIViewRepresentable {
         var maxSpeedKmh: Double = 0
         var startTitle: String = "Start"
         var endTitle: String = "End"
-        var displayLink: CADisplayLink?
-        var arrowAnnotation: TripArrowAnnotation?
-        var animationStartTime: CFTimeInterval?
-        var currentCoordinates: [CLLocationCoordinate2D] = []
-        weak var mapView: MKMapView?
+        private weak var activeRenderer: SpeedGradientPolylineRenderer?
+        private var displayLink: CADisplayLink?
+        private var revealStartTime: CFTimeInterval?
 
         deinit {
             displayLink?.invalidate()
             displayLink = nil
         }
 
-        func stopAnimation() {
+        func stopReveal() {
             displayLink?.invalidate()
             displayLink = nil
-            if let arrow = arrowAnnotation {
-                mapView?.removeAnnotation(arrow)
-            }
-            arrowAnnotation = nil
-            animationStartTime = nil
+            revealStartTime = nil
+            activeRenderer?.dotProgress = nil
+            activeRenderer?.setNeedsDisplay()
+            activeRenderer = nil
         }
 
-        func startAnimation(on map: MKMapView, coordinates: [CLLocationCoordinate2D]) {
-            stopAnimation()
-            guard coordinates.count > 1 else { return }
-
-            self.mapView = map
-            currentCoordinates = coordinates
-            let startCoord = coordinates[0]
-            let arrow = TripArrowAnnotation(coordinate: startCoord)
-            arrowAnnotation = arrow
-            map.addAnnotation(arrow)
-
-            animationStartTime = nil
-            let link = CADisplayLink(target: self, selector: #selector(handleDisplayLink))
+        func startReveal() {
+            displayLink?.invalidate()
+            displayLink = nil
+            revealStartTime = nil
+            let link = CADisplayLink(target: self, selector: #selector(handleRevealTick))
             displayLink = link
             link.add(to: .main, forMode: .common)
         }
 
-        @objc func handleDisplayLink(link: CADisplayLink) {
-            guard currentCoordinates.count >= 2,
-                  let arrow = arrowAnnotation else {
-                stopAnimation()
-                return
-            }
-
-            let startTime: CFTimeInterval
-            if let existing = animationStartTime {
-                startTime = existing
+        @objc private func handleRevealTick(_ link: CADisplayLink) {
+            guard let renderer = activeRenderer else { return }
+            let start: CFTimeInterval
+            if let existing = revealStartTime {
+                start = existing
             } else {
-                animationStartTime = link.timestamp
-                startTime = link.timestamp
+                revealStartTime = link.timestamp
+                start = link.timestamp
             }
-
-            let elapsed = max(0, link.timestamp - startTime)
-            let duration: CFTimeInterval = 3.0 // 3 seconds for the sweep
+            let elapsed = max(0, link.timestamp - start)
+            let duration: CFTimeInterval = 2.0
             let progress = min(1.0, max(0.0, elapsed / duration))
-
+            renderer.dotProgress = CGFloat(progress)
+            renderer.setNeedsDisplay()
             if progress >= 1.0 {
-                stopAnimation()
-                return
+                stopReveal()
             }
-
-            // Interpolate position with strict bounds clamping
-            let totalSegments = Double(currentCoordinates.count - 1)
-            let currentSegmentFloat = progress * totalSegments
-            let maxIndex = currentCoordinates.count - 2
-            let index = min(maxIndex, max(0, Int(floor(currentSegmentFloat))))
-            let segmentProgress = min(1.0, max(0.0, currentSegmentFloat - Double(index)))
-
-            let p1 = currentCoordinates[index]
-            let p2 = currentCoordinates[index + 1]
-
-            let lat = p1.latitude + (p2.latitude - p1.latitude) * segmentProgress
-            let lon = p1.longitude + (p2.longitude - p1.longitude) * segmentProgress
-
-            arrow.coordinate = CLLocationCoordinate2D(latitude: lat, longitude: lon)
         }
 
         func mapView(_ mapView: MKMapView, rendererFor overlay: MKOverlay) -> MKOverlayRenderer {
             guard let poly = overlay as? MKPolyline else { return MKOverlayRenderer(overlay: overlay) }
             let rawPts = poly.points()
             let pts = Array(UnsafeBufferPointer(start: rawPts, count: poly.pointCount))
-            return SpeedGradientPolylineRenderer(polyline: poly, points: pts, speedsKmh: speedsKmh, maxSpeedKmh: maxSpeedKmh)
+            let accent = (AccentColorPreset(rawValue: CSTheme.accentIndex) ?? .hyundaiNBlue).uiColor
+            let initialDot: CGFloat? = (displayLink != nil && pts.count >= 2) ? 0.0 : nil
+            let renderer = SpeedGradientPolylineRenderer(
+                polyline: poly,
+                points: pts,
+                speedsKmh: speedsKmh,
+                maxSpeedKmh: maxSpeedKmh,
+                dotProgress: initialDot,
+                accentColor: accent
+            )
+            if displayLink != nil {
+                activeRenderer = renderer
+            }
+            return renderer
         }
 
         func mapView(_ mapView: MKMapView, viewFor annotation: MKAnnotation) -> MKAnnotationView? {
-            if let arrow = annotation as? TripArrowAnnotation {
-                let reuseID = "CS_TRIP_ARROW"
-                let view = mapView.dequeueReusableAnnotationView(withIdentifier: reuseID) ?? MKAnnotationView(annotation: arrow, reuseIdentifier: reuseID)
-                view.frame = CGRect(x: 0, y: 0, width: 24, height: 24)
-                view.image = Self.arrowImage()
-                return view
-            }
-            
             guard let endpoint = annotation as? TripEndpointAnnotation else { return nil }
             let reuseID = endpoint.isStart ? "CS_TRIP_START" : "CS_TRIP_END"
             let view = MKAnnotationView(annotation: endpoint, reuseIdentifier: reuseID)
@@ -440,28 +455,6 @@ struct RouteMapUIView: UIViewRepresentable {
                 ctx.cgContext.fillEllipse(in: CGRect(x: 3, y: 3, width: 20, height: 20))
                 UIColor.white.setFill()
                 ctx.cgContext.fillEllipse(in: CGRect(x: 9, y: 9, width: 8, height: 8))
-            }
-        }
-
-        static func arrowImage() -> UIImage {
-            let size = CGSize(width: 24, height: 24)
-            return UIGraphicsImageRenderer(size: size).image { ctx in
-                let color = UIColor.systemBlue
-                let path = UIBezierPath()
-                path.move(to: CGPoint(x: 12, y: 2))
-                path.addLine(to: CGPoint(x: 22, y: 20))
-                path.addLine(to: CGPoint(x: 2, y: 20))
-                path.close()
-                color.setFill()
-                path.fill()
-                
-                let whitePath = UIBezierPath()
-                whitePath.move(to: CGPoint(x: 12, y: 6))
-                whitePath.addLine(to: CGPoint(x: 18, y: 17))
-                whitePath.addLine(to: CGPoint(x: 6, y: 17))
-                whitePath.close()
-                UIColor.white.setFill()
-                whitePath.fill()
             }
         }
 

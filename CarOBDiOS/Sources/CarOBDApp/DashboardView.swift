@@ -466,7 +466,7 @@ struct DashboardView: View {
                     HStack(spacing: gap) {
                         CSDigitalTile(title: "DISTANCE", value: String(format: "%.2f", distConv.value), unit: distConv.unit, accent: CSTheme.textPrimary)
                         CSDigitalTile(title: "AVG SPEED", value: String(format: "%.1f", avgSpdConv.value), unit: avgSpdConv.unit, accent: CSTheme.cyanAccent)
-                        CSDigitalTile(title: "MAX SPEED", value: String(format: "%.1f", maxSpdConv.value), unit: maxSpdConv.unit, accent: CSTheme.amber)
+                        CSDigitalTile(title: "TOP SPEED", value: String(format: "%.1f", maxSpdConv.value), unit: maxSpdConv.unit, accent: CSTheme.amber)
                         CSDigitalTile(title: "AVG FUEL", value: avgFuelKmL > 0.05 ? String(format: "%.1f", avgFuelKmL) : "--", unit: "km/L", accent: CSTheme.connectGreen)
                     }
                     .frame(height: bottomH)

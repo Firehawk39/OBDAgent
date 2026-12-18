@@ -29,10 +29,10 @@
         </dict>
         <key>CFBundleAlternateIcons</key>
         <dict>
-            <key>AppIconNBlue</key>
+            <key>AppIconVoltLime</key>
             <dict>
                 <key>CFBundleIconFiles</key>
-                <array><string>AppIconNBlue</string></array>
+                <array><string>AppIconVoltLime</string></array>
                 <key>UIPrerenderedIcon</key>
                 <false/>
             </dict>

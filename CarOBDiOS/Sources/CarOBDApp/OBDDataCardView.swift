@@ -8,7 +8,6 @@ struct OBDDataCardView: View {
     
     var body: some View {
         let vals = seriesValues(for: selectedChannel)
-        let speedVals = trip.telemetryPoints.map(\.speedKmh)
         let unit = channelUnit(for: selectedChannel)
         let minV = vals.min() ?? 0
         let avgV = vals.isEmpty ? 0 : vals.reduce(0, +) / Double(vals.count)
@@ -65,9 +64,6 @@ struct OBDDataCardView: View {
                     if vals.count >= 2 {
                         let filteredVals = CSChartMath.applyDeadband(vals, threshold: selectedChannel == 3 ? 1.0 : 0.0)
                         filledLineChart(filteredVals, size: geo.size, color: selectedChannel == 0 ? CSTheme.cyanAccent : CSTheme.amber, minSpan: channelMinSpan(for: selectedChannel))
-                        if selectedChannel == 1 && speedVals.count >= 2 {
-                            lineOnlyChart(speedVals, size: geo.size, color: CSTheme.cyanAccent, minSpan: channelMinSpan(for: 0))
-                        }
                     } else {
                         Text("Detailed time-series will appear on newly recorded drives.")
                             .font(CSTheme.textFont(size: 11, weight: .regular))
