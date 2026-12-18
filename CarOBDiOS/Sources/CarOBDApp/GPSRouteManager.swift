@@ -259,6 +259,7 @@ struct RouteMapUIView: UIViewRepresentable {
     }
 
     func updateUIView(_ map: MKMapView, context: Context) {
+        map.overrideUserInterfaceStyle = CSTheme.isLight ? .light : .dark
         guard context.coordinator.appliedSignature != routeSignature else { return }
         context.coordinator.appliedSignature = routeSignature
         context.coordinator.speedsKmh = speedsKmh

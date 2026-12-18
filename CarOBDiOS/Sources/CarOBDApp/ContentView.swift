@@ -127,6 +127,8 @@ struct ContentView: View {
         .overlay(alignment: .top) { relinkBanner }
         .sheet(isPresented: $showConnectionSheet) {
             AdapterQuickSheet()
+                .preferredColorScheme(vm.useLightTheme ? .light : .dark)
+                .environment(\.carobdThemeStamp, vm.accentIndex + (vm.useLightTheme ? 100 : 0))
         }
         .onAppear {
             if vm.settings.autoConnectLastDevice && !vm.isConnected && !vm.isConnecting {

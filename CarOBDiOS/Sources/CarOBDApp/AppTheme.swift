@@ -112,24 +112,34 @@ enum CSTheme {
     static let darkNavy = Color(red: 0.027, green: 0.165, blue: 0.447)
     static let headerBlue = Color(red: 0.071, green: 0.290, blue: 0.627)
 
-    static var background: Color {
-        isLight ? Color(red: 0.949, green: 0.957, blue: 0.973) : Color.black
+    private static func dynamicColor(light: UIColor, dark: UIColor) -> Color {
+        Color(uiColor: UIColor { $0.userInterfaceStyle == .light ? light : dark })
     }
-    static var surface: Color {
-        isLight ? Color.white : Color(red: 0.090, green: 0.094, blue: 0.114) // #17181D
-    }
-    static var surfaceElevated: Color {
-        isLight ? Color(red: 0.91, green: 0.93, blue: 0.96) : Color(red: 0.118, green: 0.118, blue: 0.133) // #1E1E22
-    }
-    static var border: Color {
-        isLight ? Color(red: 0.85, green: 0.88, blue: 0.92) : Color(red: 0.157, green: 0.157, blue: 0.176) // #28282D
-    }
-    static var textPrimary: Color {
-        isLight ? Color(red: 0.08, green: 0.10, blue: 0.14) : Color.white
-    }
-    static var textSecondary: Color {
-        isLight ? Color(red: 0.42, green: 0.47, blue: 0.54) : Color(red: 0.56, green: 0.58, blue: 0.62)
-    }
+
+    static let background: Color = dynamicColor(
+        light: UIColor(red: 0.949, green: 0.957, blue: 0.973, alpha: 1.0),
+        dark: .black
+    )
+    static let surface: Color = dynamicColor(
+        light: .white,
+        dark: UIColor(red: 0.090, green: 0.094, blue: 0.114, alpha: 1.0) // #17181D
+    )
+    static let surfaceElevated: Color = dynamicColor(
+        light: UIColor(red: 0.91, green: 0.93, blue: 0.96, alpha: 1.0),
+        dark: UIColor(red: 0.118, green: 0.118, blue: 0.133, alpha: 1.0) // #1E1E22
+    )
+    static let border: Color = dynamicColor(
+        light: UIColor(red: 0.85, green: 0.88, blue: 0.92, alpha: 1.0),
+        dark: UIColor(red: 0.157, green: 0.157, blue: 0.176, alpha: 1.0) // #28282D
+    )
+    static let textPrimary: Color = dynamicColor(
+        light: UIColor(red: 0.08, green: 0.10, blue: 0.14, alpha: 1.0),
+        dark: .white
+    )
+    static let textSecondary: Color = dynamicColor(
+        light: UIColor(red: 0.42, green: 0.47, blue: 0.54, alpha: 1.0),
+        dark: UIColor(red: 0.56, green: 0.58, blue: 0.62, alpha: 1.0)
+    )
 
     static let connectGreen = Color(red: 0.20, green: 0.78, blue: 0.35)
     static let disconnectRed = Color(red: 0.96, green: 0.26, blue: 0.21)
