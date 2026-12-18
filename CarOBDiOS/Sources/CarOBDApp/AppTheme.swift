@@ -504,6 +504,22 @@ enum CSChartMath {
         return (minV, span)
     }
 
+    /// Stepped Y-axis scaling for live scrolling charts so small ripples do not shift the entire axis vertically.
+    static func stabilizedRange(for pts: [Double], minSpan: Double) -> (minV: Double, span: Double) {
+        let rawMin = pts.min() ?? 0
+        let rawMax = pts.max() ?? 1
+        let step = max(0.5, minSpan / 4.0)
+        let flooredMin = floor(rawMin / step) * step
+        let ceiledMax = ceil(rawMax / step) * step
+        let rawSpan = ceiledMax - flooredMin
+        if rawSpan >= minSpan {
+            return (flooredMin, rawSpan)
+        }
+        let pad = floor(((minSpan - rawSpan) / 2.0) / step) * step
+        let minV = flooredMin - pad
+        return (minV, max(minSpan, ceiledMax - minV))
+    }
+
     static func smoothPoints(_ pts: [Double], passes: Int = 2) -> [Double] {
         guard pts.count >= 4, passes > 0 else { return pts }
         var cur = pts
@@ -578,7 +594,7 @@ struct WRAreaSparkTile: View {
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else {
                 let pts = CSChartMath.smoothPoints(CSChartMath.applyDeadband(history, threshold: deadband), passes: 2)
-                let range = CSChartMath.scaledRange(for: pts, minSpan: minSpan)
+                let range = CSChartMath.stabilizedRange(for: pts, minSpan: minSpan)
                 let minV = range.minV
                 let span = range.span
                 let coords: [CGPoint] = pts.enumerated().map { idx, val in

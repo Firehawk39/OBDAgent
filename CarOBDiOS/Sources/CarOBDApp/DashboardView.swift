@@ -706,7 +706,8 @@ struct CSLineChartCard: View {
                     .stroke(CSTheme.textPrimary.opacity(0.12), style: StrokeStyle(lineWidth: 1, dash: [3, 3]))
 
                     if values.count >= 2 {
-                        areaPath(values, size: geo.size)
+                        let coords = chartPoints(values, size: geo.size)
+                        areaPath(coords: coords, size: geo.size)
                             .fill(
                                 LinearGradient(
                                     colors: [color.opacity(0.32), color.opacity(0.0)],
@@ -714,11 +715,10 @@ struct CSLineChartCard: View {
                                     endPoint: .bottom
                                 )
                             )
-                        sparkPath(values, size: geo.size)
+                        CSChartMath.smoothCurvePath(coords)
                             .stroke(color, style: StrokeStyle(lineWidth: 2.2, lineCap: .round, lineJoin: .round))
-                            .animation(.easeOut(duration: 0.16), value: values)
 
-                        if let pt = lastPoint(values, size: geo.size) {
+                        if let pt = coords.last {
                             Path { p in
                                 p.move(to: CGPoint(x: pt.x, y: 4))
                                 p.addLine(to: CGPoint(x: pt.x, y: geo.size.height - 4))
@@ -773,29 +773,14 @@ struct CSLineChartCard: View {
     }
 
     private func smoothedValues(_ pts: [Double]) -> [Double] {
-        guard pts.count >= 4 else { return pts }
-        var cur = pts
-        for _ in 0..<3 {
-            var next = cur
-            for i in 1..<(cur.count - 1) {
-                next[i] = cur[i - 1] * 0.25 + cur[i] * 0.5 + cur[i + 1] * 0.25
-            }
-            cur = next
-        }
-        let targetCount = 10
-        guard cur.count > targetCount else { return cur }
-        return (0..<targetCount).map { idx in
-            let pos = Double(idx) * Double(cur.count - 1) / Double(targetCount - 1)
-            let lo = Int(pos), hi = min(cur.count - 1, lo + 1)
-            let t = pos - Double(lo)
-            return cur[lo] * (1.0 - t) + cur[hi] * t
-        }
+        let window = Array(pts.suffix(48))
+        return CSChartMath.smoothPoints(window, passes: 1)
     }
 
     private func chartPoints(_ pts: [Double], size: CGSize) -> [CGPoint] {
         let filtered = CSChartMath.applyDeadband(pts, threshold: deadband)
         let smooth = smoothedValues(filtered)
-        let range = CSChartMath.scaledRange(for: smooth, minSpan: minSpan)
+        let range = CSChartMath.stabilizedRange(for: smooth, minSpan: minSpan)
         let minV = range.minV
         let span = range.span
         let padX: CGFloat = 4
@@ -807,13 +792,8 @@ struct CSLineChartCard: View {
         }
     }
 
-    private func lastPoint(_ pts: [Double], size: CGSize) -> CGPoint? {
-        chartPoints(pts, size: size).last
-    }
-
-    private func areaPath(_ pts: [Double], size: CGSize) -> Path {
-        let coords = chartPoints(pts, size: size)
-        var path = sparkPath(pts, size: size)
+    private func areaPath(coords: [CGPoint], size: CGSize) -> Path {
+        var path = CSChartMath.smoothCurvePath(coords)
         if let last = coords.last, let first = coords.first {
             path.addLine(to: CGPoint(x: last.x, y: size.height - 4))
             path.addLine(to: CGPoint(x: first.x, y: size.height - 4))
