@@ -397,12 +397,16 @@ final class OBDViewModel: ObservableObject, MCPToolDelegate {
         CarOBDApp.applyNavBarAppearance(light: useLightTheme, accentIndex: idx)
         // Swap the home-screen icon to match the chosen accent preset.
         let iconName = (AccentColorPreset(rawValue: idx) ?? .hyundaiNBlue).alternateIconName
-        if !UIApplication.shared.supportsAlternateIcons {
+        let currentIcon = UIApplication.shared.alternateIconName
+        let supportsAlt = UIApplication.shared.supportsAlternateIcons
+        AppLogger.shared.info(.app, "setAccentIndex(\(idx)) target=\(iconName ?? "primary") current=\(currentIcon ?? "primary") supportsAlt=\(supportsAlt)")
+        if !supportsAlt {
             AppLogger.shared.warn(.app, "Alternate app icons not supported by current bundle Info.plist")
-        } else if UIApplication.shared.alternateIconName != iconName {
+        } else if currentIcon != iconName {
             UIApplication.shared.setAlternateIconName(iconName) { error in
                 if let error {
-                    AppLogger.shared.warn(.app, "Alternate app icon \"\(iconName ?? "primary")\" failed: \(error.localizedDescription)")
+                    let nsError = error as NSError
+                    AppLogger.shared.warn(.app, "Alternate app icon \"\(iconName ?? "primary")\" failed [\(nsError.domain) \(nsError.code)]: \(nsError.localizedDescription)")
                 } else {
                     AppLogger.shared.info(.app, "Alternate app icon set to \(iconName ?? "primary")")
                 }
