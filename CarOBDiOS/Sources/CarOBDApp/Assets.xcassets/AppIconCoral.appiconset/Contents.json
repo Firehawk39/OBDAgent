@@ -1,14 +1,38 @@
 {
-  "images": [
-    {
-      "filename": "AppIconCoral.png",
-      "idiom": "universal",
-      "platform": "ios",
-      "size": "1024x1024"
-    }
-  ],
-  "info": {
-    "author": "xcode",
-    "version": 1
-  }
+    "images":  [
+                   {
+                       "filename":  "AppIconCoral-60@2x.png",
+                       "idiom":  "iphone",
+                       "scale":  "2x",
+                       "size":  "60x60"
+                   },
+                   {
+                       "filename":  "AppIconCoral-60@3x.png",
+                       "idiom":  "iphone",
+                       "scale":  "3x",
+                       "size":  "60x60"
+                   },
+                   {
+                       "filename":  "AppIconCoral-76@2x.png",
+                       "idiom":  "ipad",
+                       "scale":  "2x",
+                       "size":  "76x76"
+                   },
+                   {
+                       "filename":  "AppIconCoral-83.5@2x.png",
+                       "idiom":  "ipad",
+                       "scale":  "2x",
+                       "size":  "83.5x83.5"
+                   },
+                   {
+                       "filename":  "AppIconCoral.png",
+                       "idiom":  "ios-marketing",
+                       "scale":  "1x",
+                       "size":  "1024x1024"
+                   }
+               ],
+    "info":  {
+                 "author":  "xcode",
+                 "version":  1
+             }
 }

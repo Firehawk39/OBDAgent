@@ -406,7 +406,13 @@ final class OBDViewModel: ObservableObject, MCPToolDelegate {
             UIApplication.shared.setAlternateIconName(iconName) { error in
                 if let error {
                     let nsError = error as NSError
-                    AppLogger.shared.warn(.app, "Alternate app icon \"\(iconName ?? "primary")\" failed [\(nsError.domain) \(nsError.code)]: \(nsError.localizedDescription)")
+                    let iconsDict = Bundle.main.infoDictionary?["CFBundleIcons"] as? [String: Any]
+                    let altDict = iconsDict?["CFBundleAlternateIcons"] as? [String: Any]
+                    let targetEntry = iconName.flatMap { altDict?[$0] }
+                    let bundleEntries = (try? FileManager.default.contentsOfDirectory(atPath: Bundle.main.bundlePath))?
+                        .filter { $0.hasPrefix("AppIcon") || $0 == "Assets.car" }
+                        .sorted() ?? []
+                    AppLogger.shared.warn(.app, "Alternate app icon \"\(iconName ?? "primary")\" failed [\(nsError.domain) \(nsError.code)]: \(nsError.localizedDescription) | plistEntry=\(String(describing: targetEntry)) | altCount=\(altDict?.count ?? 0) | bundleIcons=\(bundleEntries)")
                 } else {
                     AppLogger.shared.info(.app, "Alternate app icon set to \(iconName ?? "primary")")
                 }

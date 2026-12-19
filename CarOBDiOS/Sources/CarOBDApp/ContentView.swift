@@ -27,7 +27,6 @@ struct ContentView: View {
     /// Direction of the most recent tab change; drives the asymmetric slide transition.
     @State private var tabTransitionForward = true
     @State private var selectedLivePage: Int = 0
-    @State private var tabResetToken: Int = 0
     @State private var hideLandscapeChrome = false
     @State private var showConnectionSheet = false
 
@@ -103,7 +102,7 @@ struct ContentView: View {
                         }
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .id("\(activeTab.rawValue)-\(tabResetToken)")
+                    .id(activeTab)
                     .transition(.asymmetric(
                         insertion: .move(edge: tabTransitionForward ? .trailing : .leading),
                         removal: .move(edge: tabTransitionForward ? .leading : .trailing)
@@ -420,20 +419,51 @@ struct ContentView: View {
     }
 
     private func handleTabTap(_ tab: AppTab) {
+        if tab == activeTab {
+            if tab == .live {
+                guard selectedLivePage != 0 else { return }
+                withAnimation(.easeInOut(duration: 0.22)) {
+                    selectedLivePage = 0
+                }
+            } else {
+                popActiveNavigationToRoot()
+            }
+            return
+        }
         let oldTabIndex = AppTab.allCases.firstIndex(of: activeTab) ?? 0
         let newTabIndex = AppTab.allCases.firstIndex(of: tab) ?? 0
         tabTransitionForward = newTabIndex >= oldTabIndex
         withAnimation(.easeInOut(duration: 0.22)) {
-            if tab == activeTab {
-                if tab == .live {
-                    selectedLivePage = 0
-                } else {
-                    tabResetToken += 1
+            activeTab = tab
+        }
+    }
+
+    private func popActiveNavigationToRoot() {
+        for scene in UIApplication.shared.connectedScenes {
+            guard let windowScene = scene as? UIWindowScene else { continue }
+            for window in windowScene.windows where window.isKeyWindow {
+                guard let root = window.rootViewController else { continue }
+                if let nav = findDeepestPushedNavigationController(from: root) {
+                    nav.popToRootViewController(animated: true)
                 }
-            } else {
-                activeTab = tab
             }
         }
+    }
+
+    private func findDeepestPushedNavigationController(from vc: UIViewController) -> UINavigationController? {
+        if let presented = vc.presentedViewController,
+           let nav = findDeepestPushedNavigationController(from: presented) {
+            return nav
+        }
+        for child in vc.children.reversed() {
+            if let nav = findDeepestPushedNavigationController(from: child) {
+                return nav
+            }
+        }
+        if let nav = vc as? UINavigationController, nav.viewControllers.count > 1 {
+            return nav
+        }
+        return nil
     }
 
     private func livePageIcon(_ idx: Int) -> String {

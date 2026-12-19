@@ -1,14 +1,38 @@
 {
-  "images" : [
-    {
-      "filename" : "AppIconAmberGold.png",
-      "idiom" : "universal",
-      "platform" : "ios",
-      "size" : "1024x1024"
-    }
-  ],
-  "info" : {
-    "author" : "xcode",
-    "version" : 1
-  }
+    "images":  [
+                   {
+                       "filename":  "AppIconAmberGold-60@2x.png",
+                       "idiom":  "iphone",
+                       "scale":  "2x",
+                       "size":  "60x60"
+                   },
+                   {
+                       "filename":  "AppIconAmberGold-60@3x.png",
+                       "idiom":  "iphone",
+                       "scale":  "3x",
+                       "size":  "60x60"
+                   },
+                   {
+                       "filename":  "AppIconAmberGold-76@2x.png",
+                       "idiom":  "ipad",
+                       "scale":  "2x",
+                       "size":  "76x76"
+                   },
+                   {
+                       "filename":  "AppIconAmberGold-83.5@2x.png",
+                       "idiom":  "ipad",
+                       "scale":  "2x",
+                       "size":  "83.5x83.5"
+                   },
+                   {
+                       "filename":  "AppIconAmberGold.png",
+                       "idiom":  "ios-marketing",
+                       "scale":  "1x",
+                       "size":  "1024x1024"
+                   }
+               ],
+    "info":  {
+                 "author":  "xcode",
+                 "version":  1
+             }
 }
