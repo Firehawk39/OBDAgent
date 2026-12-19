@@ -81,71 +81,11 @@ struct TripsTabView: View {
                         .csCard()
 
                     } else {
+                        if isSelecting {
+                            selectionActionBar(accent: accent)
+                        }
                         ForEach(vm.savedTrips) { trip in
-                            let isSelected = selectedTripIDs.contains(trip.id)
-                            Button {
-                                if isSelecting {
-                                    if isSelected {
-                                        selectedTripIDs.remove(trip.id)
-                                    } else {
-                                        selectedTripIDs.insert(trip.id)
-                                    }
-                                } else {
-                                    selectedTrip = trip
-                                }
-                            } label: {
-                                HStack(spacing: 12) {
-                                    if isSelecting {
-                                        Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
-                                            .font(CSTheme.textFont(size: 20, weight: .semibold))
-                                            .foregroundColor(isSelected ? accent : CSTheme.textSecondary)
-                                    }
-
-                                    VStack(alignment: .leading, spacing: 6) {
-                                        HStack {
-                                            Text("\(trip.startPlace) \u{2192} \(trip.endPlace)")
-                                                .font(CSTheme.textFont(size: 15, weight: .semibold))
-                                                .foregroundColor(CSTheme.textPrimary)
-                                                .lineLimit(1)
-                                            Spacer()
-                                            Text(String(format: "%.1f km", trip.distanceKm))
-                                                .font(CSTheme.headFont(size: 14, weight: .bold))
-                                                .monospacedDigit()
-                                                .foregroundColor(accent)
-                                        }
-
-                                        HStack(spacing: 12) {
-                                            Label(String(format: "%.1f km/L", trip.avgKmPerLiter), systemImage: "fuelpump")
-                                            Label(String(format: "%.0f rpm max", trip.maxRPM), systemImage: "gauge")
-                                            Label("\(trip.stopsCount) stops", systemImage: "pause.circle")
-                                        }
-                                        .font(CSTheme.textFont(size: 11.5, weight: .regular))
-                                        .foregroundColor(CSTheme.textSecondary)
-                                    }
-                                }
-                                .padding(12)
-                                .csCard()
-                                .overlay(
-                                    RoundedRectangle(cornerRadius: 14)
-                                        .stroke(isSelecting && isSelected ? accent : Color.clear, lineWidth: 1.5)
-                                )
-                            }
-                            .contextMenu {
-                                if !isSelecting {
-                                    Button {
-                                        isSelecting = true
-                                        selectedTripIDs = [trip.id]
-                                    } label: {
-                                        Label("Select Trips", systemImage: "checkmark.circle")
-                                    }
-                                    Button(role: .destructive) {
-                                        selectedTripIDs = [trip.id]
-                                        showDeleteConfirm = true
-                                    } label: {
-                                        Label("Delete Trip", systemImage: "trash")
-                                    }
-                                }
-                            }
+                            tripRowCard(trip, accent: accent)
                         }
                     }
                 }
@@ -154,50 +94,8 @@ struct TripsTabView: View {
             .navigationTitle("Trips")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                if !vm.savedTrips.isEmpty {
-                    ToolbarItem(placement: .navigationBarLeading) {
-                        if isSelecting {
-                            let allSelected = selectedTripIDs.count == vm.savedTrips.count
-                            Button(allSelected ? "Deselect All" : "Select All") {
-                                if allSelected {
-                                    selectedTripIDs.removeAll()
-                                } else {
-                                    selectedTripIDs = Set(vm.savedTrips.map(\.id))
-                                }
-                            }
-                            .font(CSTheme.textFont(size: 14, weight: .semibold))
-                            .foregroundColor(accent)
-                        }
-                    }
-
-                    ToolbarItemGroup(placement: .navigationBarTrailing) {
-                        if isSelecting {
-                            Button(role: .destructive) {
-                                showDeleteConfirm = true
-                            } label: {
-                                Label(
-                                    selectedTripIDs.isEmpty ? "Delete" : "Delete (\(selectedTripIDs.count))",
-                                    systemImage: "trash"
-                                )
-                                .font(CSTheme.textFont(size: 14, weight: .semibold))
-                            }
-                            .foregroundColor(selectedTripIDs.isEmpty ? CSTheme.textSecondary : .red)
-                            .disabled(selectedTripIDs.isEmpty)
-
-                            Button("Done") {
-                                isSelecting = false
-                                selectedTripIDs.removeAll()
-                            }
-                            .font(CSTheme.textFont(size: 14, weight: .semibold))
-                            .foregroundColor(accent)
-                        } else {
-                            Button("Select") {
-                                isSelecting = true
-                            }
-                            .font(CSTheme.textFont(size: 14, weight: .semibold))
-                            .foregroundColor(accent)
-                        }
-                    }
+                ToolbarItem(placement: .navigationBarTrailing) {
+                    selectToggleButton(accent: accent)
                 }
             }
             .alert(
@@ -219,6 +117,122 @@ struct TripsTabView: View {
             }
             .fullScreenCover(item: $selectedTrip) { trip in
                 TripDetailView(trip: trip, isImperial: vm.settings.speedUnit == .mph)
+                    .environmentObject(vm)
+                    .environment(\.carobdThemeStamp, vm.accentIndex + (vm.useLightTheme ? 100 : 0))
+                    .preferredColorScheme(vm.useLightTheme ? .light : .dark)
+            }
+        }
+    }
+
+    private func selectToggleButton(accent: Color) -> some View {
+        Button(isSelecting ? "Done" : "Select") {
+            if isSelecting {
+                isSelecting = false
+                selectedTripIDs.removeAll()
+            } else if !vm.savedTrips.isEmpty {
+                isSelecting = true
+            }
+        }
+        .font(CSTheme.textFont(size: 14, weight: .semibold))
+        .foregroundColor(vm.savedTrips.isEmpty ? CSTheme.textSecondary.opacity(0.4) : accent)
+        .disabled(vm.savedTrips.isEmpty)
+    }
+
+    private func selectionActionBar(accent: Color) -> some View {
+        let allSelected = !vm.savedTrips.isEmpty && selectedTripIDs.count == vm.savedTrips.count
+        return HStack {
+            Button(allSelected ? "Deselect All" : "Select All") {
+                if allSelected {
+                    selectedTripIDs.removeAll()
+                } else {
+                    selectedTripIDs = Set(vm.savedTrips.map(\.id))
+                }
+            }
+            .font(CSTheme.textFont(size: 13.5, weight: .semibold))
+            .foregroundColor(accent)
+
+            Spacer()
+
+            Button(role: .destructive) {
+                showDeleteConfirm = true
+            } label: {
+                Label(
+                    selectedTripIDs.isEmpty ? "Delete" : "Delete (\(selectedTripIDs.count))",
+                    systemImage: "trash"
+                )
+                .font(CSTheme.textFont(size: 13.5, weight: .semibold))
+            }
+            .foregroundColor(selectedTripIDs.isEmpty ? CSTheme.textSecondary : .red)
+            .disabled(selectedTripIDs.isEmpty)
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+        .csCard()
+    }
+
+    private func tripRowCard(_ trip: TripRecord, accent: Color) -> some View {
+        let isSelected = selectedTripIDs.contains(trip.id)
+        return Button {
+            if isSelecting {
+                if isSelected {
+                    selectedTripIDs.remove(trip.id)
+                } else {
+                    selectedTripIDs.insert(trip.id)
+                }
+            } else {
+                selectedTrip = trip
+            }
+        } label: {
+            HStack(spacing: 12) {
+                if isSelecting {
+                    Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
+                        .font(CSTheme.textFont(size: 20, weight: .semibold))
+                        .foregroundColor(isSelected ? accent : CSTheme.textSecondary)
+                }
+
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack {
+                        Text("\(trip.startPlace) \u{2192} \(trip.endPlace)")
+                            .font(CSTheme.textFont(size: 15, weight: .semibold))
+                            .foregroundColor(CSTheme.textPrimary)
+                            .lineLimit(1)
+                        Spacer()
+                        Text(String(format: "%.1f km", trip.distanceKm))
+                            .font(CSTheme.headFont(size: 14, weight: .bold))
+                            .monospacedDigit()
+                            .foregroundColor(accent)
+                    }
+
+                    HStack(spacing: 12) {
+                        Label(String(format: "%.1f km/L", trip.avgKmPerLiter), systemImage: "fuelpump")
+                        Label(String(format: "%.0f rpm max", trip.maxRPM), systemImage: "gauge")
+                        Label("\(trip.stopsCount) stops", systemImage: "pause.circle")
+                    }
+                    .font(CSTheme.textFont(size: 11.5, weight: .regular))
+                    .foregroundColor(CSTheme.textSecondary)
+                }
+            }
+            .padding(12)
+            .csCard()
+            .overlay(
+                RoundedRectangle(cornerRadius: 14)
+                    .stroke(isSelecting && isSelected ? accent : Color.clear, lineWidth: 1.5)
+            )
+        }
+        .contextMenu {
+            if !isSelecting {
+                Button {
+                    isSelecting = true
+                    selectedTripIDs = [trip.id]
+                } label: {
+                    Label("Select Trips", systemImage: "checkmark.circle")
+                }
+                Button(role: .destructive) {
+                    selectedTripIDs = [trip.id]
+                    showDeleteConfirm = true
+                } label: {
+                    Label("Delete Trip", systemImage: "trash")
+                }
             }
         }
     }

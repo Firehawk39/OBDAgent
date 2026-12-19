@@ -4,7 +4,6 @@ import CarOBDCore
 struct TripDetailView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.carobdThemeStamp) private var themeStamp
-    @EnvironmentObject var vm: OBDViewModel
     let trip: TripRecord
     let isImperial: Bool
     @State private var selectedChannel = 2
