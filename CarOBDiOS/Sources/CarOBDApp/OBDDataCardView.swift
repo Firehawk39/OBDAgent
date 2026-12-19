@@ -2,11 +2,13 @@ import SwiftUI
 import CarOBDCore
 
 struct OBDDataCardView: View {
+    @Environment(\.carobdThemeStamp) private var themeStamp
     let trip: TripRecord
     @Binding var selectedChannel: Int
     let channels: [String]
     
     var body: some View {
+        let accent = csAccentColor(for: themeStamp)
         let vals = seriesValues(for: selectedChannel)
         let unit = channelUnit(for: selectedChannel)
         let minV = vals.min() ?? 0
@@ -15,16 +17,13 @@ struct OBDDataCardView: View {
         
         VStack(alignment: .leading, spacing: 10) {
             HStack {
-                Label("OBD Data", systemImage: "waveform.path.ecg")
-                    .font(CSTheme.textFont(size: 14, weight: .bold))
-                    .foregroundColor(CSTheme.textPrimary)
                 Spacer()
                 Text(trip.telemetryPoints.isEmpty ? "Summary" : "Time Series")
                     .font(CSTheme.textFont(size: 10.5, weight: .bold))
                     .foregroundColor(.black)
                     .padding(.horizontal, 8)
                     .padding(.vertical, 4)
-                    .background(CSTheme.amber)
+                    .background(accent)
                     .cornerRadius(8)
             }
             
@@ -40,7 +39,7 @@ struct OBDDataCardView: View {
                                 .foregroundColor(active ? .black : CSTheme.textSecondary)
                                 .padding(.horizontal, 12)
                                 .padding(.vertical, 6)
-                                .background(active ? (idx == 0 ? CSTheme.cyanAccent : CSTheme.amber) : CSTheme.surfaceElevated)
+                                .background(active ? accent : CSTheme.surfaceElevated)
                                 .cornerRadius(14)
                         }
                     }
@@ -63,7 +62,7 @@ struct OBDDataCardView: View {
                         .fill(CSTheme.background.opacity(0.6))
                     if vals.count >= 2 {
                         let filteredVals = CSChartMath.applyDeadband(vals, threshold: selectedChannel == 3 ? 1.0 : 0.0)
-                        filledLineChart(filteredVals, size: geo.size, color: selectedChannel == 0 ? CSTheme.cyanAccent : CSTheme.amber, minSpan: channelMinSpan(for: selectedChannel))
+                        filledLineChart(filteredVals, size: geo.size, color: accent, minSpan: channelMinSpan(for: selectedChannel))
                     } else {
                         Text("Detailed time-series will appear on newly recorded drives.")
                             .font(CSTheme.textFont(size: 11, weight: .regular))

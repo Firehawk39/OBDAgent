@@ -55,9 +55,9 @@ enum DashboardTheme: String, CaseIterable, Identifiable, Codable {
         }
     }
 
-    var isDarkCanvas: Bool {
+    func isDarkCanvas(isLight: Bool) -> Bool {
         switch self {
-        case .classicSport: return !CSTheme.isLight
+        case .classicSport: return !isLight
         case .hyundaiN, .neonCyberpunk, .analogRetro, .greenEco: return true
         case .minimalDigital: return false
         }
@@ -185,6 +185,7 @@ enum DashboardCanvasStore {
 }
 
 struct FreeformDashboardCanvas: View {
+    @Environment(\.carobdThemeStamp) private var themeStamp
     @EnvironmentObject var vm: OBDViewModel
     @Binding var widgets: [DashboardCanvasWidget]
     @Binding var theme: DashboardTheme
@@ -378,12 +379,13 @@ struct FreeformDashboardCanvas: View {
         let f = formatted(for: widget)
         let span = max(1e-3, widget.maxValue - widget.minValue)
         let progress = min(1.0, max(0.0, (f.value - widget.minValue) / span))
-        let foreground: Color = theme.isDarkCanvas ? .white : .primary
+        let darkCanvas = theme.isDarkCanvas(isLight: themeStamp >= 100)
+        let foreground: Color = darkCanvas ? .white : .primary
 
         VStack(spacing: 6) {
             Text(widget.title)
                 .font(CSTheme.textFont(size: 12, weight: .semibold))
-                .foregroundColor(theme.isDarkCanvas ? .white.opacity(0.8) : .secondary)
+                .foregroundColor(darkCanvas ? .white.opacity(0.8) : .secondary)
                 .lineLimit(1)
 
             switch widget.style {
@@ -407,7 +409,7 @@ struct FreeformDashboardCanvas: View {
                             .foregroundColor(foreground)
                         Text(f.unit)
                             .font(CSTheme.textFont(size: 11, weight: .regular))
-                            .foregroundColor(theme.isDarkCanvas ? .white.opacity(0.7) : .secondary)
+                            .foregroundColor(darkCanvas ? .white.opacity(0.7) : .secondary)
                     }
                 }
                 .frame(height: 88)
@@ -420,11 +422,11 @@ struct FreeformDashboardCanvas: View {
                     .foregroundColor(theme.primaryAccent)
                 Text(f.unit)
                     .font(CSTheme.textFont(size: 11, weight: .regular))
-                    .foregroundColor(theme.isDarkCanvas ? .white.opacity(0.7) : .secondary)
+                    .foregroundColor(darkCanvas ? .white.opacity(0.7) : .secondary)
                 Text(String(format: "%.0f – %.0f", widget.minValue, widget.maxValue))
                     .font(CSTheme.textFont(size: 9.5, weight: .medium))
                     .monospacedDigit()
-                    .foregroundColor(theme.isDarkCanvas ? .white.opacity(0.5) : .secondary)
+                    .foregroundColor(darkCanvas ? .white.opacity(0.5) : .secondary)
                 Spacer(minLength: 2)
 
             case .horizontalBar:

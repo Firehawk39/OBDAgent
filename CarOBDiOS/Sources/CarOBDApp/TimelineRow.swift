@@ -2,7 +2,6 @@ import SwiftUI
 import CarOBDCore
 
 struct TimelineRow: View {
-    let label: String
     let title: String
     let coordinates: String?
     let time: Date
@@ -16,20 +15,17 @@ struct TimelineRow: View {
                 .foregroundColor(color)
                 .frame(width: 24, height: 24)
             VStack(alignment: .leading, spacing: 2) {
-                HStack {
-                    Text(label)
-                        .font(CSTheme.textFont(size: 11, weight: .medium))
-                        .foregroundColor(CSTheme.textSecondary)
+                HStack(alignment: .firstTextBaseline) {
+                    Text(title)
+                        .font(CSTheme.textFont(size: 14.5, weight: .semibold))
+                        .foregroundColor(CSTheme.textPrimary)
+                        .lineLimit(2)
                     Spacer()
                     Text(time, style: .time)
                         .font(CSTheme.textFont(size: 11, weight: .regular))
                         .monospacedDigit()
                         .foregroundColor(CSTheme.textSecondary)
                 }
-                Text(title)
-                    .font(CSTheme.textFont(size: 14.5, weight: .semibold))
-                    .foregroundColor(CSTheme.textPrimary)
-                    .lineLimit(2)
                 if let coordinates, !coordinates.isEmpty {
                     Text(coordinates)
                         .font(CSTheme.textFont(size: 11.5, weight: .regular))

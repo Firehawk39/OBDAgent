@@ -28,12 +28,38 @@ struct CarOBDApp: App {
         UINavigationBar.appearance().standardAppearance = appearance
         UINavigationBar.appearance().scrollEdgeAppearance = appearance
         UINavigationBar.appearance().compactAppearance = appearance
+
+        // Update already-mounted windows & navigation bars immediately so
+        // light/dark switches don't leave existing tab nav bars stuck.
+        DispatchQueue.main.async {
+            for scene in UIApplication.shared.connectedScenes {
+                guard let windowScene = scene as? UIWindowScene else { continue }
+                for window in windowScene.windows {
+                    window.overrideUserInterfaceStyle = light ? .light : .dark
+                    applyAppearanceRecursively(in: window, appearance: appearance, tintColor: accentUI)
+                }
+            }
+        }
+    }
+
+    private static func applyAppearanceRecursively(in view: UIView, appearance: UINavigationBarAppearance, tintColor: UIColor) {
+        if let navBar = view as? UINavigationBar {
+            navBar.tintColor = tintColor
+            navBar.standardAppearance = appearance
+            navBar.scrollEdgeAppearance = appearance
+            navBar.compactAppearance = appearance
+            navBar.setNeedsLayout()
+        }
+        for subview in view.subviews {
+            applyAppearanceRecursively(in: subview, appearance: appearance, tintColor: tintColor)
+        }
     }
 
     var body: some Scene {
         WindowGroup {
             ContentView()
                 .environmentObject(store)
+                .environment(\.carobdThemeStamp, store.accentIndex + (store.useLightTheme ? 100 : 0))
                 .preferredColorScheme(store.useLightTheme ? .light : .dark)
         }
     }
@@ -1594,6 +1620,12 @@ final class OBDViewModel: ObservableObject, MCPToolDelegate {
         if !isConnected && !isRelinking && !isRecordingCSV && gpsManager.isEnabled {
             gpsManager.setEnabled(false)
         }
+    }
+
+    func deleteTrips(ids: Set<UUID>) {
+        guard !ids.isEmpty else { return }
+        savedTrips.removeAll { ids.contains($0.id) }
+        TripLogbookStore.save(savedTrips)
     }
 
     var effectiveOdometerKm: Double {

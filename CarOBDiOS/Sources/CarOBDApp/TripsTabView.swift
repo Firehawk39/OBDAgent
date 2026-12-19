@@ -2,10 +2,16 @@ import SwiftUI
 import CarOBDCore
 
 struct TripsTabView: View {
+    @Environment(\.carobdThemeStamp) private var themeStamp
     @EnvironmentObject var vm: OBDViewModel
     @State private var selectedTrip: TripRecord?
+    @State private var isSelecting = false
+    @State private var selectedTripIDs: Set<UUID> = []
+    @State private var showDeleteConfirm = false
 
     var body: some View {
+        let accent = csAccentColor(for: themeStamp)
+
         ZStack {
             CSTheme.background.ignoresSafeArea()
             ScrollView {
@@ -76,32 +82,69 @@ struct TripsTabView: View {
 
                     } else {
                         ForEach(vm.savedTrips) { trip in
+                            let isSelected = selectedTripIDs.contains(trip.id)
                             Button {
-                                selectedTrip = trip
+                                if isSelecting {
+                                    if isSelected {
+                                        selectedTripIDs.remove(trip.id)
+                                    } else {
+                                        selectedTripIDs.insert(trip.id)
+                                    }
+                                } else {
+                                    selectedTrip = trip
+                                }
                             } label: {
-                                VStack(alignment: .leading, spacing: 6) {
-                                    HStack {
-                                        Text("\(trip.startPlace) \u{2192} \(trip.endPlace)")
-                                            .font(CSTheme.textFont(size: 15, weight: .semibold))
-                                            .foregroundColor(CSTheme.textPrimary)
-                                            .lineLimit(1)
-                                        Spacer()
-                                        Text(String(format: "%.1f km", trip.distanceKm))
-                                            .font(CSTheme.headFont(size: 14, weight: .bold))
-                                            .monospacedDigit()
-                                            .foregroundColor(CSTheme.amber)
+                                HStack(spacing: 12) {
+                                    if isSelecting {
+                                        Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
+                                            .font(CSTheme.textFont(size: 20, weight: .semibold))
+                                            .foregroundColor(isSelected ? accent : CSTheme.textSecondary)
                                     }
 
-                                    HStack(spacing: 12) {
-                                        Label(String(format: "%.1f km/L", trip.avgKmPerLiter), systemImage: "fuelpump")
-                                        Label(String(format: "%.0f rpm max", trip.maxRPM), systemImage: "gauge")
-                                        Label("\(trip.stopsCount) stops", systemImage: "pause.circle")
+                                    VStack(alignment: .leading, spacing: 6) {
+                                        HStack {
+                                            Text("\(trip.startPlace) \u{2192} \(trip.endPlace)")
+                                                .font(CSTheme.textFont(size: 15, weight: .semibold))
+                                                .foregroundColor(CSTheme.textPrimary)
+                                                .lineLimit(1)
+                                            Spacer()
+                                            Text(String(format: "%.1f km", trip.distanceKm))
+                                                .font(CSTheme.headFont(size: 14, weight: .bold))
+                                                .monospacedDigit()
+                                                .foregroundColor(accent)
+                                        }
+
+                                        HStack(spacing: 12) {
+                                            Label(String(format: "%.1f km/L", trip.avgKmPerLiter), systemImage: "fuelpump")
+                                            Label(String(format: "%.0f rpm max", trip.maxRPM), systemImage: "gauge")
+                                            Label("\(trip.stopsCount) stops", systemImage: "pause.circle")
+                                        }
+                                        .font(CSTheme.textFont(size: 11.5, weight: .regular))
+                                        .foregroundColor(CSTheme.textSecondary)
                                     }
-                                    .font(CSTheme.textFont(size: 11.5, weight: .regular))
-                                    .foregroundColor(CSTheme.textSecondary)
                                 }
                                 .padding(12)
                                 .csCard()
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 14)
+                                        .stroke(isSelecting && isSelected ? accent : Color.clear, lineWidth: 1.5)
+                                )
+                            }
+                            .contextMenu {
+                                if !isSelecting {
+                                    Button {
+                                        isSelecting = true
+                                        selectedTripIDs = [trip.id]
+                                    } label: {
+                                        Label("Select Trips", systemImage: "checkmark.circle")
+                                    }
+                                    Button(role: .destructive) {
+                                        selectedTripIDs = [trip.id]
+                                        showDeleteConfirm = true
+                                    } label: {
+                                        Label("Delete Trip", systemImage: "trash")
+                                    }
+                                }
                             }
                         }
                     }
@@ -110,7 +153,71 @@ struct TripsTabView: View {
             }
             .navigationTitle("Trips")
             .navigationBarTitleDisplayMode(.inline)
-            .sheet(item: $selectedTrip) { trip in
+            .toolbar {
+                if !vm.savedTrips.isEmpty {
+                    ToolbarItem(placement: .navigationBarLeading) {
+                        if isSelecting {
+                            let allSelected = selectedTripIDs.count == vm.savedTrips.count
+                            Button(allSelected ? "Deselect All" : "Select All") {
+                                if allSelected {
+                                    selectedTripIDs.removeAll()
+                                } else {
+                                    selectedTripIDs = Set(vm.savedTrips.map(\.id))
+                                }
+                            }
+                            .font(CSTheme.textFont(size: 14, weight: .semibold))
+                            .foregroundColor(accent)
+                        }
+                    }
+
+                    ToolbarItemGroup(placement: .navigationBarTrailing) {
+                        if isSelecting {
+                            Button(role: .destructive) {
+                                showDeleteConfirm = true
+                            } label: {
+                                Label(
+                                    selectedTripIDs.isEmpty ? "Delete" : "Delete (\(selectedTripIDs.count))",
+                                    systemImage: "trash"
+                                )
+                                .font(CSTheme.textFont(size: 14, weight: .semibold))
+                            }
+                            .foregroundColor(selectedTripIDs.isEmpty ? CSTheme.textSecondary : .red)
+                            .disabled(selectedTripIDs.isEmpty)
+
+                            Button("Done") {
+                                isSelecting = false
+                                selectedTripIDs.removeAll()
+                            }
+                            .font(CSTheme.textFont(size: 14, weight: .semibold))
+                            .foregroundColor(accent)
+                        } else {
+                            Button("Select") {
+                                isSelecting = true
+                            }
+                            .font(CSTheme.textFont(size: 14, weight: .semibold))
+                            .foregroundColor(accent)
+                        }
+                    }
+                }
+            }
+            .alert(
+                "Delete \(selectedTripIDs.count) \(selectedTripIDs.count == 1 ? "Trip" : "Trips")?",
+                isPresented: $showDeleteConfirm
+            ) {
+                Button("Delete", role: .destructive) {
+                    vm.deleteTrips(ids: selectedTripIDs)
+                    selectedTripIDs.removeAll()
+                    isSelecting = false
+                }
+                Button("Cancel", role: .cancel) {
+                    if !isSelecting {
+                        selectedTripIDs.removeAll()
+                    }
+                }
+            } message: {
+                Text("This permanently removes the selected trip\(selectedTripIDs.count == 1 ? "" : "s") from your drive log.")
+            }
+            .fullScreenCover(item: $selectedTrip) { trip in
                 TripDetailView(trip: trip, isImperial: vm.settings.speedUnit == .mph)
             }
         }

@@ -5,7 +5,11 @@ struct DashboardView: View {
     @EnvironmentObject var vm: OBDViewModel
     @ObservedObject var live: LiveReadoutStore
     @Environment(\.verticalSizeClass) private var verticalSizeClass
+    @Environment(\.carobdThemeStamp) private var themeStamp
     @Binding var selectedPage: Int
+
+    private var isLight: Bool { themeStamp >= 100 }
+    private var accentColor: Color { csAccentColor(for: themeStamp) }
     var onToggleFullscreen: (() -> Void)? = nil
 
     @State private var chartSlots: [ChartMetricOption] = ChartMetricOption.loadSlots()
@@ -30,7 +34,7 @@ struct DashboardView: View {
                     .ignoresSafeArea()
                 RadialGradient(
                     colors: [
-                        CSTheme.amber.opacity(CSTheme.isLight ? 0.05 : 0.09),
+                        accentColor.opacity(isLight ? 0.05 : 0.09),
                         Color.clear
                     ],
                     center: .top,
@@ -76,11 +80,11 @@ struct DashboardView: View {
     /// Horizontal swipe that advances the live-page TabView. Needed on pages
     /// whose inner ScrollView would otherwise swallow the paging gesture.
     private var pageSwipeGesture: some Gesture {
-        DragGesture(minimumDistance: 20)
+        DragGesture(minimumDistance: 16, coordinateSpace: .global)
             .onEnded { value in
                 let h = value.translation.width
                 let v = value.translation.height
-                guard abs(h) > 36, abs(h) > abs(v) * 1.2 else { return }
+                guard abs(h) > 28, abs(h) > abs(v) * 1.1 else { return }
                 let next = selectedPage + (h < 0 ? 1 : -1)
                 guard (0...2).contains(next) else { return }
                 withAnimation(.easeInOut(duration: 0.22)) { selectedPage = next }
@@ -248,13 +252,13 @@ struct DashboardView: View {
 
     private func nTrackBackground() -> some View {
         ZStack {
-            CSTheme.isLight ? CSTheme.surface : Color(red: 0.03, green: 0.035, blue: 0.05)
+            isLight ? CSTheme.surface : Color(red: 0.03, green: 0.035, blue: 0.05)
             VStack(spacing: 0) {
                 Spacer(minLength: 0)
                 LinearGradient(
                     colors: [
                         Color.clear,
-                        CSTheme.amber.opacity(CSTheme.isLight ? 0.16 : 0.34)
+                        accentColor.opacity(isLight ? 0.16 : 0.34)
                     ],
                     startPoint: .top,
                     endPoint: .bottom
@@ -265,8 +269,8 @@ struct DashboardView: View {
     }
 
     private func nTrackCard(title: String, value: String, unit: String, ratio: Double? = nil) -> some View {
-        let accent = CSTheme.amber
-        let titleColor = CSTheme.isLight ? CSTheme.textPrimary : Color.white
+        let accent = accentColor
+        let titleColor = isLight ? CSTheme.textPrimary : Color.white
         return VStack(alignment: .leading, spacing: 2) {
             Text(title)
                 .font(CSTheme.headFont(size: 12.5, weight: .bold))
@@ -310,22 +314,22 @@ struct DashboardView: View {
             RoundedRectangle(cornerRadius: 8)
                 .stroke(
                     LinearGradient(
-                        colors: [Color.white.opacity(CSTheme.isLight ? 0.65 : 0.18), accent.opacity(0.38)],
+                        colors: [Color.white.opacity(isLight ? 0.65 : 0.18), accent.opacity(0.38)],
                         startPoint: .top,
                         endPoint: .bottom
                     ),
                     lineWidth: 1
                 )
         )
-        .shadow(color: Color.black.opacity(CSTheme.isLight ? 0.06 : 0.40), radius: 8, x: 0, y: 4)
+        .shadow(color: Color.black.opacity(isLight ? 0.06 : 0.40), radius: 8, x: 0, y: 4)
     }
 
     private func nTrackRPMCard(rpm: Double, speedValue: Double, maxSpeed: Double, speedUnit: String, isActive: Bool) -> some View {
         let maxRpm = 8000.0
         let rpmRatio = min(1.0, max(0.0, rpm / maxRpm))
-        let accent = CSTheme.amber
+        let accent = accentColor
         let nRed = Color(red: 0.95, green: 0.24, blue: 0.22)
-        let titleColor = CSTheme.isLight ? CSTheme.textPrimary : Color.white
+        let titleColor = isLight ? CSTheme.textPrimary : Color.white
 
         return HStack(spacing: 10) {
             VStack(alignment: .leading, spacing: 6) {
@@ -401,18 +405,18 @@ struct DashboardView: View {
             RoundedRectangle(cornerRadius: 8)
                 .stroke(
                     LinearGradient(
-                        colors: [Color.white.opacity(CSTheme.isLight ? 0.65 : 0.18), accent.opacity(0.38)],
+                        colors: [Color.white.opacity(isLight ? 0.65 : 0.18), accent.opacity(0.38)],
                         startPoint: .top,
                         endPoint: .bottom
                     ),
                     lineWidth: 1
                 )
         )
-        .shadow(color: Color.black.opacity(CSTheme.isLight ? 0.06 : 0.40), radius: 8, x: 0, y: 4)
+        .shadow(color: Color.black.opacity(isLight ? 0.06 : 0.40), radius: 8, x: 0, y: 4)
     }
 
     private func nTrackNShowcaseCard() -> some View {
-        let accent = CSTheme.amber
+        let accent = accentColor
         return HStack {
             Spacer()
             Image("HyundaiNLogo")
@@ -429,14 +433,14 @@ struct DashboardView: View {
             RoundedRectangle(cornerRadius: 8)
                 .stroke(
                     LinearGradient(
-                        colors: [Color.white.opacity(CSTheme.isLight ? 0.65 : 0.18), accent.opacity(0.38)],
+                        colors: [Color.white.opacity(isLight ? 0.65 : 0.18), accent.opacity(0.38)],
                         startPoint: .top,
                         endPoint: .bottom
                     ),
                     lineWidth: 1
                 )
         )
-        .shadow(color: Color.black.opacity(CSTheme.isLight ? 0.06 : 0.40), radius: 8, x: 0, y: 4)
+        .shadow(color: Color.black.opacity(isLight ? 0.06 : 0.40), radius: 8, x: 0, y: 4)
     }
 
     // MARK: - Page 2: Live Charts & Trip
@@ -450,7 +454,7 @@ struct DashboardView: View {
         let avgFuelKmL = snap.calculated.valuesByName["Average fuel consumption (km/L)"] ?? 0
         let wide = isLandscape || size.width > size.height
 
-        Group {
+        VStack(spacing: 0) {
             if wide {
                 let gap: CGFloat = size.height <= 360 ? 5 : 8
                 let bottomH: CGFloat = size.height <= 340 ? 44 : 54
@@ -487,17 +491,6 @@ struct DashboardView: View {
         // Handle clearly-horizontal drags here (simultaneously, so vertical
         // scrolling still works) and advance the page selection manually.
         .simultaneousGesture(pageSwipeGesture)
-        .confirmationDialog("Replace Chart", isPresented: $showChartPicker, titleVisibility: .visible) {
-            ForEach(ChartMetricOption.allCases.filter { !chartSlots.contains($0) }) { opt in
-                Button(opt.title) {
-                    if let slot = editingChartSlot, chartSlots.indices.contains(slot) {
-                        chartSlots[slot] = opt
-                        ChartMetricOption.saveSlots(chartSlots)
-                    }
-                }
-            }
-            Button("Cancel", role: .cancel) {}
-        }
     }
 
     @ViewBuilder
@@ -515,9 +508,15 @@ struct DashboardView: View {
             deadband: opt.deadband
         )
         .contentShape(Rectangle())
-        .onLongPressGesture(minimumDuration: 0.45) {
-            editingChartSlot = index
-            showChartPicker = true
+        .contextMenu {
+            ForEach(ChartMetricOption.allCases.filter { !chartSlots.contains($0) }) { choice in
+                Button(choice.title) {
+                    if chartSlots.indices.contains(index) {
+                        chartSlots[index] = choice
+                        ChartMetricOption.saveSlots(chartSlots)
+                    }
+                }
+            }
         }
     }
 

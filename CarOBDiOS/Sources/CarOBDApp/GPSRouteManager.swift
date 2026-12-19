@@ -271,13 +271,15 @@ struct RouteMapUIView: UIViewRepresentable {
     var endTitle: String
     var speedsKmh: [Double]
     var maxSpeedKmh: Double
+    var isLight: Bool = false
 
-    init(coordinates: [CLLocationCoordinate2D], startTitle: String, endTitle: String, speedsKmh: [Double], maxSpeedKmh: Double) {
+    init(coordinates: [CLLocationCoordinate2D], startTitle: String, endTitle: String, speedsKmh: [Double], maxSpeedKmh: Double, isLight: Bool = false) {
         self.coordinates = coordinates
         self.startTitle = startTitle
         self.endTitle = endTitle
         self.speedsKmh = speedsKmh
         self.maxSpeedKmh = maxSpeedKmh
+        self.isLight = isLight
     }
 
     /// Stable identity of the drawn route so `updateUIView` can skip redundant work
@@ -295,7 +297,7 @@ struct RouteMapUIView: UIViewRepresentable {
         map.pointOfInterestFilter = .excludingAll
         // Dark / muted map styling (plan Step 2.2) that follows the app theme.
         map.mapType = .mutedStandard
-        map.overrideUserInterfaceStyle = CSTheme.isLight ? .light : .dark
+        map.overrideUserInterfaceStyle = isLight ? .light : .dark
         map.showsCompass = false
         map.showsScale = false
         map.isScrollEnabled = false
@@ -307,7 +309,7 @@ struct RouteMapUIView: UIViewRepresentable {
     }
 
     func updateUIView(_ map: MKMapView, context: Context) {
-        map.overrideUserInterfaceStyle = CSTheme.isLight ? .light : .dark
+        map.overrideUserInterfaceStyle = isLight ? .light : .dark
         guard context.coordinator.appliedSignature != routeSignature else { return }
         context.coordinator.appliedSignature = routeSignature
         context.coordinator.speedsKmh = speedsKmh
@@ -503,6 +505,7 @@ struct RouteSpeedLegend: View {
 /// SwiftUI trip map: renders a `TripRecord`'s route as a speed-gradient polyline
 /// with start/end pins, a speed legend, and an empty state when no GPS was recorded.
 struct RouteMapView: View {
+    @Environment(\.carobdThemeStamp) private var themeStamp
     let coordinates: [CLLocationCoordinate2D]
     let startTitle: String
     let endTitle: String
@@ -557,7 +560,8 @@ struct RouteMapView: View {
                 startTitle: startTitle,
                 endTitle: endTitle,
                 speedsKmh: speedsKmh,
-                maxSpeedKmh: maxSpeedKmh
+                maxSpeedKmh: maxSpeedKmh,
+                isLight: themeStamp >= 100
             )
             .overlay(alignment: .bottomLeading) {
                 if !speedsKmh.isEmpty && maxSpeedKmh > 0 {

@@ -8,6 +8,7 @@ struct TripDetailView: View {
     let trip: TripRecord
     let isImperial: Bool
     @State private var selectedChannel = 2
+    @State private var dismissDragOffset: CGFloat = 0
 
     private let channels = ["Speed", "RPM", "Throttle", "Coolant"]
 
@@ -35,37 +36,49 @@ struct TripDetailView: View {
                 ZStack {
                     CSTheme.background.ignoresSafeArea()
 
-                    if isWide {
-                        HStack(alignment: .top, spacing: 14) {
-                            mapCard
-                                .frame(width: geo.size.width * 0.50)
-                                .frame(maxHeight: .infinity)
+                    VStack(spacing: 0) {
+                        Capsule()
+                            .fill(CSTheme.textSecondary.opacity(0.35))
+                            .frame(width: 38, height: 4)
+                            .frame(maxWidth: .infinity)
+                            .frame(height: 18)
+                            .contentShape(Rectangle())
+                            .gesture(dismissDragGesture)
 
+                        if isWide {
+                            HStack(alignment: .top, spacing: 14) {
+                                mapCard
+                                    .frame(width: geo.size.width * 0.50)
+                                    .frame(maxHeight: .infinity)
+
+                                ScrollView {
+                                    VStack(spacing: 12) {
+                                        heroHeader
+                                        locationTimelineCard(accent: accent)
+                                        statGrid(accent: accent)
+                                        ConsumptionCardView(trip: trip)
+                                        OBDDataCardView(trip: trip, selectedChannel: $selectedChannel, channels: channels)
+                                    }
+                                    .padding(.bottom, 12)
+                                }
+                                .frame(maxWidth: .infinity)
+                            }
+                            .padding(.horizontal, 12)
+                            .padding(.bottom, 12)
+                        } else {
                             ScrollView {
                                 VStack(spacing: 12) {
                                     heroHeader
+                                    mapCard
+                                        .frame(height: 220)
                                     locationTimelineCard(accent: accent)
                                     statGrid(accent: accent)
                                     ConsumptionCardView(trip: trip)
                                     OBDDataCardView(trip: trip, selectedChannel: $selectedChannel, channels: channels)
                                 }
+                                .padding(.horizontal, 12)
                                 .padding(.bottom, 12)
                             }
-                            .frame(maxWidth: .infinity)
-                        }
-                        .padding(12)
-                    } else {
-                        ScrollView {
-                            VStack(spacing: 12) {
-                                heroHeader
-                                mapCard
-                                    .frame(height: 220)
-                                locationTimelineCard(accent: accent)
-                                statGrid(accent: accent)
-                                ConsumptionCardView(trip: trip)
-                                OBDDataCardView(trip: trip, selectedChannel: $selectedChannel, channels: channels)
-                            }
-                            .padding(12)
                         }
                     }
                 }
@@ -80,6 +93,26 @@ struct TripDetailView: View {
                 }
             }
         }
+        .navigationViewStyle(.stack)
+        .offset(y: dismissDragOffset)
+    }
+
+    private var dismissDragGesture: some Gesture {
+        DragGesture(minimumDistance: 10, coordinateSpace: .global)
+            .onChanged { value in
+                guard value.translation.height > 0,
+                      value.translation.height > abs(value.translation.width) else { return }
+                dismissDragOffset = value.translation.height
+            }
+            .onEnded { value in
+                if value.translation.height > 90 || value.predictedEndTranslation.height > 140 {
+                    dismiss()
+                } else {
+                    withAnimation(.spring(response: 0.28, dampingFraction: 0.85)) {
+                        dismissDragOffset = 0
+                    }
+                }
+            }
     }
 
     private var heroHeader: some View {
@@ -123,11 +156,10 @@ struct TripDetailView: View {
 
         return VStack(alignment: .leading, spacing: 6) {
             TimelineRow(
-                label: "Start Location",
                 title: trip.startPlace,
                 coordinates: startCoord,
                 time: trip.startTime,
-                icon: "circle",
+                icon: "mappin.and.ellipse",
                 color: accent
             )
 
@@ -137,7 +169,6 @@ struct TripDetailView: View {
                 .padding(.leading, 11)
 
             TimelineRow(
-                label: "Finish Location",
                 title: trip.endPlace,
                 coordinates: endCoord,
                 time: trip.endTime,
