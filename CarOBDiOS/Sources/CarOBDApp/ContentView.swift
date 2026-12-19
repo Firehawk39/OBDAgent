@@ -27,6 +27,7 @@ struct ContentView: View {
     /// Direction of the most recent tab change; drives the asymmetric slide transition.
     @State private var tabTransitionForward = true
     @State private var selectedLivePage: Int = 0
+    @State private var tabResetToken: Int = 0
     @State private var hideLandscapeChrome = false
     @State private var showConnectionSheet = false
 
@@ -102,7 +103,7 @@ struct ContentView: View {
                         }
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .id(activeTab)
+                    .id("\(activeTab.rawValue)-\(tabResetToken)")
                     .transition(.asymmetric(
                         insertion: .move(edge: tabTransitionForward ? .trailing : .leading),
                         removal: .move(edge: tabTransitionForward ? .leading : .trailing)
@@ -335,15 +336,7 @@ struct ContentView: View {
                     ForEach(AppTab.allCases, id: \.self) { tab in
                         let selected = activeTab == tab
                         Button {
-                            let oldTabIndex = AppTab.allCases.firstIndex(of: activeTab) ?? 0
-                            let newTabIndex = AppTab.allCases.firstIndex(of: tab) ?? 0
-                            tabTransitionForward = newTabIndex >= oldTabIndex
-                            if tab == .live && activeTab == .live {
-                                selectedLivePage = 0
-                            }
-                            withAnimation(.easeInOut(duration: 0.22)) {
-                                activeTab = tab
-                            }
+                            handleTabTap(tab)
                         } label: {
                             Text(tab.rawValue)
                                 .font(CSTheme.textFont(size: pillFont, weight: selected ? .bold : .medium))
@@ -426,6 +419,23 @@ struct ContentView: View {
         }
     }
 
+    private func handleTabTap(_ tab: AppTab) {
+        let oldTabIndex = AppTab.allCases.firstIndex(of: activeTab) ?? 0
+        let newTabIndex = AppTab.allCases.firstIndex(of: tab) ?? 0
+        tabTransitionForward = newTabIndex >= oldTabIndex
+        withAnimation(.easeInOut(duration: 0.22)) {
+            if tab == activeTab {
+                if tab == .live {
+                    selectedLivePage = 0
+                } else {
+                    tabResetToken += 1
+                }
+            } else {
+                activeTab = tab
+            }
+        }
+    }
+
     private func livePageIcon(_ idx: Int) -> String {
         switch idx {
         case 0: return "speedometer"
@@ -440,15 +450,7 @@ struct ContentView: View {
             ForEach(AppTab.allCases, id: \.self) { tab in
                 let selected = activeTab == tab
                 Button {
-                    let oldTabIndex = AppTab.allCases.firstIndex(of: activeTab) ?? 0
-                    let newTabIndex = AppTab.allCases.firstIndex(of: tab) ?? 0
-                    tabTransitionForward = newTabIndex >= oldTabIndex
-                    withAnimation(.easeInOut(duration: 0.22)) {
-                        if tab == .live && activeTab == .live {
-                            selectedLivePage = 0
-                        }
-                        activeTab = tab
-                    }
+                    handleTabTap(tab)
                 } label: {
                     VStack(spacing: 3) {
                         Image(systemName: tab.icon)
