@@ -17,7 +17,7 @@ struct CarOBDApp: App {
     static func applyNavBarAppearance(light: Bool, accentIndex: Int = AccentColorPreset.savedAccentIndex) {
         let appearance = UINavigationBarAppearance()
         appearance.configureWithOpaqueBackground()
-        let accentUI = (AccentColorPreset(rawValue: accentIndex) ?? .limeVolt).uiColor
+        let accentUI = (AccentColorPreset(rawValue: accentIndex) ?? .electricCyan).uiColor
         let titleColor = light ? UIColor(red: 0.08, green: 0.10, blue: 0.14, alpha: 1.0) : UIColor.white
         let headFont = UIFont(name: "HyundaiSansHeadOffice-Bold", size: 17) ?? UIFont.boldSystemFont(ofSize: 17)
         let largeHeadFont = UIFont(name: "HyundaiSansHeadOffice-Bold", size: 32) ?? UIFont.boldSystemFont(ofSize: 32)
@@ -395,29 +395,6 @@ final class OBDViewModel: ObservableObject, MCPToolDelegate {
         accentIndex = idx
         UserDefaults.standard.set(idx, forKey: "CarOBD.AccentIndex")
         CarOBDApp.applyNavBarAppearance(light: useLightTheme, accentIndex: idx)
-        // Swap the home-screen icon to match the chosen accent preset.
-        let iconName = (AccentColorPreset(rawValue: idx) ?? .limeVolt).alternateIconName
-        let currentIcon = UIApplication.shared.alternateIconName
-        let supportsAlt = UIApplication.shared.supportsAlternateIcons
-        AppLogger.shared.info(.app, "setAccentIndex(\(idx)) target=\(iconName ?? "primary") current=\(currentIcon ?? "primary") supportsAlt=\(supportsAlt)")
-        if !supportsAlt {
-            AppLogger.shared.warn(.app, "Alternate app icons not supported by current bundle Info.plist")
-        } else if currentIcon != iconName {
-            UIApplication.shared.setAlternateIconName(iconName) { error in
-                if let error {
-                    let nsError = error as NSError
-                    let iconsDict = Bundle.main.infoDictionary?["CFBundleIcons"] as? [String: Any]
-                    let altDict = iconsDict?["CFBundleAlternateIcons"] as? [String: Any]
-                    let targetEntry = iconName.flatMap { altDict?[$0] }
-                    let bundleEntries = (try? FileManager.default.contentsOfDirectory(atPath: Bundle.main.bundlePath))?
-                        .filter { $0.hasPrefix("AppIcon") || $0 == "Assets.car" }
-                        .sorted() ?? []
-                    AppLogger.shared.warn(.app, "Alternate app icon \"\(iconName ?? "primary")\" failed [\(nsError.domain) \(nsError.code)]: \(nsError.localizedDescription) | plistEntry=\(String(describing: targetEntry)) | altCount=\(altDict?.count ?? 0) | bundleIcons=\(bundleEntries)")
-                } else {
-                    AppLogger.shared.info(.app, "Alternate app icon set to \(iconName ?? "primary")")
-                }
-            }
-        }
     }
 
     func selectBLEDevice(id: UUID?, name: String) {

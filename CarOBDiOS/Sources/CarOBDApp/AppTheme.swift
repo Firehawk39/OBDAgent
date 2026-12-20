@@ -17,7 +17,7 @@ extension EnvironmentValues {
 /// their stored inputs (title/value) do not change, so without this dependency
 /// SwiftUI would skip them and the old accent would linger until a page rebuild.
 func csAccentColor(for stamp: Int) -> Color {
-    (AccentColorPreset(rawValue: stamp % 100) ?? .limeVolt).color
+    (AccentColorPreset(rawValue: stamp % 100) ?? .electricCyan).color
 }
 
 enum AccentColorPreset: Int, CaseIterable, Identifiable {
@@ -74,24 +74,8 @@ enum AccentColorPreset: Int, CaseIterable, Identifiable {
         }
     }
 
-    /// Alternate app-icon asset name passed to `UIApplication.shared.setAlternateIconName`.
-    /// `nil` means the primary icon (limeVolt ships as the default AppIcon).
-    var alternateIconName: String? {
-        switch self {
-        case .amberGold: return "AppIconAmberGold"
-        case .hyundaiNBlue: return "AppIconNBlue"
-        case .performanceRed: return "AppIconSportRed"
-        case .electricCyan: return "AppIconCyan"
-        case .violet: return "AppIconViolet"
-        case .pureWhite: return "AppIconWhite"
-        case .sunsetCoral: return "AppIconCoral"
-        case .limeVolt: return nil
-        case .magenta: return "AppIconMagenta"
-        }
-    }
-
     static var savedAccentIndex: Int {
-        (UserDefaults.standard.object(forKey: "CarOBD.AccentIndex") as? Int) ?? AccentColorPreset.limeVolt.rawValue
+        (UserDefaults.standard.object(forKey: "CarOBD.AccentIndex") as? Int) ?? AccentColorPreset.electricCyan.rawValue
     }
 }
 
@@ -122,7 +106,7 @@ enum CSTheme {
     // Core OLED + Customizable Accent Infotainment Palette
     static var brandBlue: Color { amber }
     static var amber: Color {
-        (AccentColorPreset(rawValue: accentIndex) ?? .limeVolt).color
+        (AccentColorPreset(rawValue: accentIndex) ?? .electricCyan).color
     }
     static var amberSoft: Color {
         amber.opacity(0.16)
@@ -255,7 +239,7 @@ struct CSCardModifier: ViewModifier {
     @Environment(\.carobdThemeStamp) private var themeStamp
 
     func body(content: Content) -> some View {
-        let accent = (AccentColorPreset(rawValue: themeStamp % 100) ?? .limeVolt).color
+        let accent = (AccentColorPreset(rawValue: themeStamp % 100) ?? .electricCyan).color
         let isLight = themeStamp >= 100
         let resolvedBg = backgroundColor ?? (isLight ? Color.white : Color(red: 0.03, green: 0.035, blue: 0.05))
         return content
