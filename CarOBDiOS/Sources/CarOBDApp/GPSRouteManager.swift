@@ -181,7 +181,7 @@ final class SpeedGradientPolylineRenderer: MKPolylineRenderer {
     private var speedsKmh: [Double] = []
     private var maxSpeedKmh: Double = 0
     var dotProgress: CGFloat? = nil
-    var accentColor: UIColor = AccentColorPreset.hyundaiNBlue.uiColor
+    var accentColor: UIColor = AccentColorPreset.limeVolt.uiColor
 
     override init(overlay: MKOverlay) {
         super.init(overlay: overlay)
@@ -191,7 +191,7 @@ final class SpeedGradientPolylineRenderer: MKPolylineRenderer {
         super.init(polyline: polyline)
     }
 
-    convenience init(polyline: MKPolyline, points: [MKMapPoint], speedsKmh: [Double], maxSpeedKmh: Double, dotProgress: CGFloat? = nil, accentColor: UIColor = AccentColorPreset.hyundaiNBlue.uiColor) {
+    convenience init(polyline: MKPolyline, points: [MKMapPoint], speedsKmh: [Double], maxSpeedKmh: Double, dotProgress: CGFloat? = nil, accentColor: UIColor = AccentColorPreset.limeVolt.uiColor) {
         self.init(polyline: polyline)
         self.points = points
         self.speedsKmh = speedsKmh
@@ -404,7 +404,7 @@ struct RouteMapUIView: UIViewRepresentable {
             guard let poly = overlay as? MKPolyline else { return MKOverlayRenderer(overlay: overlay) }
             let rawPts = poly.points()
             let pts = Array(UnsafeBufferPointer(start: rawPts, count: poly.pointCount))
-            let accent = (AccentColorPreset(rawValue: CSTheme.accentIndex) ?? .hyundaiNBlue).uiColor
+            let accent = (AccentColorPreset(rawValue: CSTheme.accentIndex) ?? .limeVolt).uiColor
             let initialDot: CGFloat? = (displayLink != nil && pts.count >= 2) ? 0.0 : nil
             let renderer = SpeedGradientPolylineRenderer(
                 polyline: poly,

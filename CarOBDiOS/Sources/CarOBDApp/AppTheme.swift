@@ -17,7 +17,7 @@ extension EnvironmentValues {
 /// their stored inputs (title/value) do not change, so without this dependency
 /// SwiftUI would skip them and the old accent would linger until a page rebuild.
 func csAccentColor(for stamp: Int) -> Color {
-    (AccentColorPreset(rawValue: stamp % 100) ?? .hyundaiNBlue).color
+    (AccentColorPreset(rawValue: stamp % 100) ?? .limeVolt).color
 }
 
 enum AccentColorPreset: Int, CaseIterable, Identifiable {
@@ -75,23 +75,23 @@ enum AccentColorPreset: Int, CaseIterable, Identifiable {
     }
 
     /// Alternate app-icon asset name passed to `UIApplication.shared.setAlternateIconName`.
-    /// `nil` means the primary icon (hyundaiNBlue ships as the default AppIcon).
+    /// `nil` means the primary icon (limeVolt ships as the default AppIcon).
     var alternateIconName: String? {
         switch self {
         case .amberGold: return "AppIconAmberGold"
-        case .hyundaiNBlue: return nil
+        case .hyundaiNBlue: return "AppIconNBlue"
         case .performanceRed: return "AppIconSportRed"
         case .electricCyan: return "AppIconCyan"
         case .violet: return "AppIconViolet"
         case .pureWhite: return "AppIconWhite"
         case .sunsetCoral: return "AppIconCoral"
-        case .limeVolt: return "AppIconVoltLime"
+        case .limeVolt: return nil
         case .magenta: return "AppIconMagenta"
         }
     }
 
     static var savedAccentIndex: Int {
-        (UserDefaults.standard.object(forKey: "CarOBD.AccentIndex") as? Int) ?? AccentColorPreset.hyundaiNBlue.rawValue
+        (UserDefaults.standard.object(forKey: "CarOBD.AccentIndex") as? Int) ?? AccentColorPreset.limeVolt.rawValue
     }
 }
 
@@ -122,7 +122,7 @@ enum CSTheme {
     // Core OLED + Customizable Accent Infotainment Palette
     static var brandBlue: Color { amber }
     static var amber: Color {
-        (AccentColorPreset(rawValue: accentIndex) ?? .hyundaiNBlue).color
+        (AccentColorPreset(rawValue: accentIndex) ?? .limeVolt).color
     }
     static var amberSoft: Color {
         amber.opacity(0.16)
@@ -255,35 +255,50 @@ struct CSCardModifier: ViewModifier {
     @Environment(\.carobdThemeStamp) private var themeStamp
 
     func body(content: Content) -> some View {
-        let accent = (AccentColorPreset(rawValue: themeStamp % 100) ?? .hyundaiNBlue).color
+        let accent = (AccentColorPreset(rawValue: themeStamp % 100) ?? .limeVolt).color
         let isLight = themeStamp >= 100
-        let resolvedBg = backgroundColor ?? (isLight ? Color.white : Color(red: 0.090, green: 0.094, blue: 0.114))
-        let resolvedBorder = borderColor ?? (isLight ? Color(red: 0.85, green: 0.88, blue: 0.92) : Color(red: 0.157, green: 0.157, blue: 0.176))
+        let resolvedBg = backgroundColor ?? (isLight ? Color.white : Color(red: 0.03, green: 0.035, blue: 0.05))
         return content
             .background(
                 ZStack {
                     resolvedBg
-                    LinearGradient(
-                        colors: [
-                            Color.clear,
-                            accent.opacity(isLight ? 0.08 : 0.13)
-                        ],
-                        startPoint: .top,
-                        endPoint: .bottom
-                    )
+                    VStack(spacing: 0) {
+                        Spacer(minLength: 0)
+                        LinearGradient(
+                            colors: [
+                                Color.clear,
+                                accent.opacity(isLight ? 0.16 : 0.34)
+                            ],
+                            startPoint: .top,
+                            endPoint: .bottom
+                        )
+                        .frame(height: 160)
+                    }
                 }
             )
             .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
             .overlay(
-                RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-                    .inset(by: 1)
-                    .stroke(Color.white.opacity(isLight ? 0.75 : 0.045), lineWidth: 0.75)
+                Group {
+                    if let customBorder = borderColor {
+                        RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                            .stroke(customBorder, lineWidth: 1)
+                    } else {
+                        RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                            .stroke(
+                                LinearGradient(
+                                    colors: [
+                                        Color.white.opacity(isLight ? 0.65 : 0.18),
+                                        accent.opacity(0.38)
+                                    ],
+                                    startPoint: .top,
+                                    endPoint: .bottom
+                                ),
+                                lineWidth: 1
+                            )
+                    }
+                }
             )
-            .overlay(
-                RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-                    .stroke(resolvedBorder, lineWidth: 1)
-            )
-            .shadow(color: Color.black.opacity((isLight ? 0.065 : 0.42) * (CSTheme.isLegacyDevice ? 0 : 1)), radius: isLight ? 8 : 10, x: 0, y: 4)
+            .shadow(color: Color.black.opacity((isLight ? 0.06 : 0.40) * (CSTheme.isLegacyDevice ? 0 : 1)), radius: 8, x: 0, y: 4)
     }
 }
 
@@ -418,7 +433,7 @@ struct WRRadialGaugeTile: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
-        .csCard(cornerRadius: 14, borderColor: hudMirrored ? Color.green.opacity(0.35) : CSTheme.border, backgroundColor: hudMirrored ? Color.black : CSTheme.surface)
+        .csCard(cornerRadius: 14, borderColor: hudMirrored ? Color.green.opacity(0.35) : nil, backgroundColor: hudMirrored ? Color.black : nil)
     }
 
     private func gaugeReadout(displayedValue: Double, dialSize: CGFloat) -> some View {
@@ -661,7 +676,7 @@ struct WRAreaSparkTile: View {
                 .frame(maxWidth: .infinity)
                 .padding(.bottom, 6)
         }
-        .csCard(cornerRadius: 14, borderColor: hudMirrored ? Color.green.opacity(0.35) : CSTheme.border, backgroundColor: hudMirrored ? Color.black : CSTheme.surface)
+        .csCard(cornerRadius: 14, borderColor: hudMirrored ? Color.green.opacity(0.35) : nil, backgroundColor: hudMirrored ? Color.black : nil)
     }
 }
 
@@ -669,6 +684,7 @@ struct WRAreaSparkTile: View {
 
 struct WRBarMetricItem {
     let icon: String
+    var label: String? = nil
     let valueText: String
     let unit: String
     let ratio: Double
@@ -707,6 +723,11 @@ struct WRGroupedBarTile: View {
                             Image(systemName: item.icon)
                                 .font(CSTheme.textFont(size: 10, weight: .regular))
                                 .foregroundColor(CSTheme.textSecondary)
+                            if let label = item.label, !label.isEmpty {
+                                Text(label)
+                                    .font(CSTheme.textFont(size: 9.5, weight: .semibold))
+                                    .foregroundColor(CSTheme.textSecondary)
+                            }
                             Spacer()
                             Text(item.valueText)
                                 .font(CSTheme.headFont(size: 12.5, weight: .semibold))
@@ -739,7 +760,7 @@ struct WRGroupedBarTile: View {
             .padding(.horizontal, 9)
             .padding(.bottom, 8)
         }
-        .csCard(cornerRadius: 14, borderColor: hudMirrored ? Color.green.opacity(0.35) : CSTheme.border, backgroundColor: hudMirrored ? Color.black : CSTheme.surface)
+        .csCard(cornerRadius: 14, borderColor: hudMirrored ? Color.green.opacity(0.35) : nil, backgroundColor: hudMirrored ? Color.black : nil)
     }
 }
 

@@ -17,7 +17,7 @@ struct CarOBDApp: App {
     static func applyNavBarAppearance(light: Bool, accentIndex: Int = AccentColorPreset.savedAccentIndex) {
         let appearance = UINavigationBarAppearance()
         appearance.configureWithOpaqueBackground()
-        let accentUI = (AccentColorPreset(rawValue: accentIndex) ?? .hyundaiNBlue).uiColor
+        let accentUI = (AccentColorPreset(rawValue: accentIndex) ?? .limeVolt).uiColor
         let titleColor = light ? UIColor(red: 0.08, green: 0.10, blue: 0.14, alpha: 1.0) : UIColor.white
         let headFont = UIFont(name: "HyundaiSansHeadOffice-Bold", size: 17) ?? UIFont.boldSystemFont(ofSize: 17)
         let largeHeadFont = UIFont(name: "HyundaiSansHeadOffice-Bold", size: 32) ?? UIFont.boldSystemFont(ofSize: 32)
@@ -396,7 +396,7 @@ final class OBDViewModel: ObservableObject, MCPToolDelegate {
         UserDefaults.standard.set(idx, forKey: "CarOBD.AccentIndex")
         CarOBDApp.applyNavBarAppearance(light: useLightTheme, accentIndex: idx)
         // Swap the home-screen icon to match the chosen accent preset.
-        let iconName = (AccentColorPreset(rawValue: idx) ?? .hyundaiNBlue).alternateIconName
+        let iconName = (AccentColorPreset(rawValue: idx) ?? .limeVolt).alternateIconName
         let currentIcon = UIApplication.shared.alternateIconName
         let supportsAlt = UIApplication.shared.supportsAlternateIcons
         AppLogger.shared.info(.app, "setAccentIndex(\(idx)) target=\(iconName ?? "primary") current=\(currentIcon ?? "primary") supportsAlt=\(supportsAlt)")
@@ -889,17 +889,13 @@ final class OBDViewModel: ObservableObject, MCPToolDelegate {
                 // `recordAllSensors` + `smartSensorPolling` also reads optional
                 // supported throttle-position PIDs without changing `Throttle`.
                 let pollDemand = (settings.smartSensorPolling && !fullSensorScope) ? sensorDemand : nil
-                var fastStandardToPoll = Array(allStd.filter { pid in
-                    let requestID = String(format: "STD_%02X", pid.id)
-                    return session.profile.schedulePolicy(for: requestID, command: pid.command)?.tier == .fast
-                }.prefix(Self.maxFastLanePIDs))
-                if let demand = pollDemand {
-                    let alreadyFast = Set(fastStandardToPoll.map(\.id))
-                    let room = max(0, Self.maxFastLanePIDs - fastStandardToPoll.count)
-                    fastStandardToPoll.append(contentsOf: allStd.filter {
-                        demand.standardIDs.contains($0.id) && !alreadyFast.contains($0.id)
-                    }.prefix(room))
-                }
+                let fastStandardToPoll = StandardPIDLanePlan.resolve(
+                    allStd: allStd,
+                    profile: session.profile,
+                    demandedIDs: pollDemand?.standardIDs,
+                    coreIDs: Self.coreStandardPollIDs,
+                    maxFastLanePIDs: Self.maxFastLanePIDs
+                ).fast
 
                 // ── Hero / secondary split ──────────────────────────────────
                 // Hero PIDs go out every cycle as one ≤3-PID frame. The rest
@@ -1225,24 +1221,19 @@ final class OBDViewModel: ObservableObject, MCPToolDelegate {
                         id: id, command: pid.command, header: mode01Header, tier: tier, intervalTicks: interval
                     )
                 }
-                // The fast lane already covers the profile fast tier plus any
-                // UI-demanded standard PIDs — exclude all of it here.
-                var fastLaneRequestIDs = Set(standardRequests.filter { $0.tier == .fast }.map(\.id))
                 // Smart sensor polling reads visible + core sensors unless
                 // `recordAllSensors` requests complete reading + recording.
+                // Both lanes share `StandardPIDLanePlan.resolve` so every
+                // eligible PID is assigned to either fast or slow, never dropped.
                 let pollDemand = (settings.smartSensorPolling && !fullSensorScope) ? sensorDemand : nil
-                if let demand = pollDemand {
-                    for pid in allStd where demand.standardIDs.contains(pid.id) {
-                        fastLaneRequestIDs.insert(String(format: "STD_%02X", pid.id))
-                    }
-                }
-                // Calculated-sensor/trip inputs stay polled regardless of which
-                // page is visible; everything else follows reported demand or full scope.
-                let stdPollAllowed = { (id: UInt8) -> Bool in
-                    guard let demand = pollDemand else { return true }
-                    return Self.coreStandardPollIDs.contains(id) || demand.standardIDs.contains(id)
-                }
-                for pid in allStd where !fastLaneRequestIDs.contains(String(format: "STD_%02X", pid.id)) {
+                let slowStd = StandardPIDLanePlan.resolve(
+                    allStd: allStd,
+                    profile: session.profile,
+                    demandedIDs: pollDemand?.standardIDs,
+                    coreIDs: Self.coreStandardPollIDs,
+                    maxFastLanePIDs: Self.maxFastLanePIDs
+                ).slow
+                for pid in slowStd {
                     let requestID = String(format: "STD_%02X", pid.id)
                     guard let request = standardRequests.first(where: { $0.id == requestID }) else { continue }
                     if nextStandardRequestTick[pid.id] == nil {
@@ -1250,10 +1241,8 @@ final class OBDViewModel: ObservableObject, MCPToolDelegate {
                         nextStandardRequestTick[pid.id] = ((tick + interval - 1) / interval) * interval
                     }
                 }
-                let dueStandardCandidates = allStd.enumerated().compactMap { index, pid -> (Int, OBDPIDDefinition, Int)? in
-                    let requestID = String(format: "STD_%02X", pid.id)
-                    guard !fastLaneRequestIDs.contains(requestID), stdPollAllowed(pid.id),
-                          let dueTick = nextStandardRequestTick[pid.id], dueTick <= tick else { return nil }
+                let dueStandardCandidates = slowStd.enumerated().compactMap { index, pid -> (Int, OBDPIDDefinition, Int)? in
+                    guard let dueTick = nextStandardRequestTick[pid.id], dueTick <= tick else { return nil }
                     return (index, pid, dueTick)
                 }.sorted {
                     $0.2 == $1.2 ? $0.0 < $1.0 : $0.2 < $1.2

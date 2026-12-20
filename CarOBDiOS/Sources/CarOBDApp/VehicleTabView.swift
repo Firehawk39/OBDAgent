@@ -93,9 +93,6 @@ struct VehicleTabView: View {
                         NavigationLink(destination: MCPBridgeView()) {
                             CSHomeTile(title: "MCP Bridge", systemImage: "network", tint: vm.mcpEnabled ? CSTheme.connectGreen : CSTheme.amber, badge: vm.mcpEnabled ? "ON" : nil, compact: isLandscape)
                         }
-                        NavigationLink(destination: PerformanceHUDView()) {
-                            CSHomeTile(title: "Perf HUD", systemImage: "speedometer", tint: CSTheme.amber, compact: isLandscape)
-                        }
                         NavigationLink(destination: SettingsAndToolsView()) {
                             CSHomeTile(title: "Settings", systemImage: "gearshape.fill", tint: CSTheme.amber, compact: isLandscape)
                         }

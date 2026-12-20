@@ -103,12 +103,13 @@ struct DashboardView: View {
         let coolantConv = vm.formattedValue(snap.values[0x05] ?? 0, unitCode: 15)
         let voltage = snap.values[0x42] ?? customVal(matching: "Battery voltage") ?? 0
         let oilTempConv = vm.formattedValue(customVal(matching: "Engine oil temperature") ?? 0, unitCode: 15)
-        let iatConv = vm.formattedValue(snap.values[0x0F] ?? 0, unitCode: 15)
+        let iatRaw = snap.values[0x0F]
+        let iatConv = vm.formattedValue(iatRaw ?? 0, unitCode: 15)
+        let iatText = iatRaw != nil ? String(format: "%.0f", iatConv.value) : "--"
+        let iatRatio = iatRaw != nil ? (iatConv.value + 10) / 80.0 : 0
         let baroRawKpa = snap.values[0x33] ?? 101.325
-        let baroConv = vm.formattedValue(baroRawKpa, unitCode: 5)
         let boostRawKpa = (snap.values[0x0B] ?? 101.325) - baroRawKpa
         let boostConv = vm.formattedValue(boostRawKpa, unitCode: 5)
-        let fuelRate = snap.calculated.valuesByName["Calculated instant fuel rate (L/h)"] ?? 0
         let econKmL = snap.calculated.valuesByName["Calculated instant fuel consumption (km/L)"] ?? 0
 
         let wide = isLandscape || size.width > size.height
@@ -123,23 +124,20 @@ struct DashboardView: View {
         let tOilTemp = WRRadialGaugeTile(title: "Oil Temp", value: oilTempConv.value, minValue: 0, maxValue: vm.settings.temperatureUnit == .celsius ? 150 : 300, unit: oilTempConv.unit, format: "%.0f", iconName: "drop.fill", isActive: selectedPage == 0)
         // Fuel metrics are derived — they read 0 until a fuel-rate/level PID
         // responds. Show "--" instead of a fake 0.0 so the tile stays honest.
-        let fuelRateText = fuelRate > 0.05 ? String(format: "%.1f", fuelRate) : "--"
         let econKmLText = econKmL > 0.05 ? String(format: "%.1f", econKmL) : "--"
         let avgKmL = snap.calculated.valuesByName["Average fuel consumption (km/L)"] ?? 0
         let avgKmLText = avgKmL > 0.05 ? String(format: "%.1f", avgKmL) : "--"
         let tFuelBars = WRGroupedBarTile(title: "Fuel", headerIcon: "fuelpump.fill", items: [
-            WRBarMetricItem(icon: "drop.fill", valueText: fuelRateText, unit: "L/h", ratio: fuelRate / 18.0),
-            WRBarMetricItem(icon: "leaf.fill", valueText: econKmLText, unit: "km/L", ratio: econKmL / 28.0),
-            WRBarMetricItem(icon: "gauge", valueText: avgKmLText, unit: "km/L", ratio: avgKmL / 28.0)
+            WRBarMetricItem(icon: "leaf.fill", label: "INST", valueText: econKmLText, unit: "km/L", ratio: econKmL / 28.0),
+            WRBarMetricItem(icon: "sum", label: "AVG", valueText: avgKmLText, unit: "km/L", ratio: avgKmL / 28.0)
         ])
         let mapRawKpa = snap.values[0x0B] ?? 0
         let mapConv = vm.formattedValue(mapRawKpa, unitCode: 5)
         let tAirBars = WRGroupedBarTile(title: "Air", headerIcon: "wind", items: [
-            WRBarMetricItem(icon: "gauge", valueText: String(format: "%.1f", mapConv.value), unit: mapConv.unit, ratio: mapRawKpa / 120.0),
-            WRBarMetricItem(icon: "barometer", valueText: String(format: "%.0f", baroConv.value), unit: baroConv.unit, ratio: baroRawKpa / 120.0),
-            WRBarMetricItem(icon: "thermometer", valueText: String(format: "%.0f", iatConv.value), unit: iatConv.unit, ratio: (iatConv.value + 10) / 80.0)
+            WRBarMetricItem(icon: "barometer", label: "MAP", valueText: String(format: "%.1f", mapConv.value), unit: mapConv.unit, ratio: mapRawKpa / 120.0),
+            WRBarMetricItem(icon: "thermometer", label: "IAT", valueText: iatText, unit: iatConv.unit, ratio: iatRatio)
         ])
-        let tIntake = WRAreaSparkTile(title: "Intake", valueText: String(format: "%.0f", iatConv.value), unit: iatConv.unit, iconName: "thermometer.sun", history: snap.histories["STD_0F"] ?? [])
+        let tIntake = WRAreaSparkTile(title: "Intake", valueText: iatText, unit: iatConv.unit, iconName: "thermometer.sun", history: snap.histories["STD_0F"] ?? [])
         let tBoost = WRRadialGaugeTile(title: "Boost", value: boostConv.value, minValue: vm.settings.pressureUnit == .psi ? -15 : -100, maxValue: vm.settings.pressureUnit == .psi ? 26 : 180, unit: boostConv.unit, format: "%.1f", iconName: "gauge", isActive: selectedPage == 0)
 
         if wide {
@@ -177,7 +175,10 @@ struct DashboardView: View {
         let throttle = snap.values[0x49] ?? 0
         let oilTempConv = vm.formattedValue(customVal(matching: "Engine oil temperature") ?? 0, unitCode: 15)
         let coolantConv = vm.formattedValue(snap.values[0x05] ?? 0, unitCode: 15)
-        let intakeConv = vm.formattedValue(snap.values[0x0F] ?? 0, unitCode: 15)
+        let intakeRaw = snap.values[0x0F]
+        let intakeConv = vm.formattedValue(intakeRaw ?? 0, unitCode: 15)
+        let intakeText = intakeRaw != nil ? String(format: "%.0f", intakeConv.value) : "--"
+        let intakeRatio = intakeRaw != nil ? (intakeConv.value + 10.0) / 80.0 : 0
         let load = snap.values[0x04] ?? 0
         let baroRawKpa = snap.values[0x33] ?? 101.325
         let boostRawKpa = (snap.values[0x0B] ?? 101.325) - baroRawKpa
@@ -200,9 +201,9 @@ struct DashboardView: View {
 
         let centerBottom = nTrackCard(
             title: "Intake Air",
-            value: String(format: "%.0f", intakeConv.value),
+            value: intakeText,
             unit: intakeConv.unit,
-            ratio: (intakeConv.value + 10.0) / 80.0
+            ratio: intakeRatio
         )
 
         let rightTop = nTrackNShowcaseCard()
