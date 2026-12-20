@@ -35,7 +35,7 @@ public struct CalculatedSensorSnapshot: Sendable, Equatable {
 public final class CalculatedSensorEngine {
     public var engineDisplacementLiters: Double = 0.998 // 2022 Hyundai i20 N Line 1.0 T-GDI
     public var volumetricEfficiency: Double = 0.82
-    public var fuelPricePerLiter: Double = 100.0
+    public var fuelPricePerLiter: Double = 103.0
 
     private var lastTimestamp: Date?
     private var lastSpeedKmh: Double?

@@ -13,7 +13,15 @@ struct OBDDataCardView: View {
         let unit = channelUnit(for: selectedChannel)
         let minV = vals.min() ?? 0
         let avgV = vals.isEmpty ? 0 : vals.reduce(0, +) / Double(vals.count)
-        let maxV = vals.max() ?? fallbackPeak(for: selectedChannel)
+        let peakFallback = fallbackPeak(for: selectedChannel)
+        let maxV: Double
+        if vals.isEmpty {
+            maxV = peakFallback
+        } else if selectedChannel == 0 || selectedChannel == 1 || selectedChannel == 3 {
+            maxV = max(vals.max() ?? 0, peakFallback)
+        } else {
+            maxV = vals.max() ?? peakFallback
+        }
         
         VStack(alignment: .leading, spacing: 10) {
             HStack {

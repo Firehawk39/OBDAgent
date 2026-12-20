@@ -407,6 +407,8 @@ private struct FuelAndGPSSettingsPage: View {
     @Environment(\.carobdThemeStamp) private var themeStamp
     @State private var odometerText = ""
     @State private var savedOdometerNotice = false
+    @State private var fuelPriceText = ""
+    @State private var savedFuelPriceNotice = false
 
     var body: some View {
         let accent = csAccentColor(for: themeStamp)
@@ -439,6 +441,49 @@ private struct FuelAndGPSSettingsPage: View {
                     }
                     .padding(12)
                     .csCard()
+
+                    VStack(alignment: .leading, spacing: 10) {
+                        Text("FUEL PRICE (₹ / L)")
+                            .font(CSTheme.textFont(size: 11, weight: .bold))
+                            .foregroundColor(CSTheme.textSecondary)
+
+                        HStack(spacing: 10) {
+                            TextField("e.g. 103", text: $fuelPriceText)
+                                .keyboardType(.decimalPad)
+                                .font(CSTheme.headFont(size: 16, weight: .bold))
+                                .monospacedDigit()
+                                .foregroundColor(CSTheme.textPrimary)
+                                .padding(10)
+                                .background(CSTheme.surfaceElevated)
+                                .cornerRadius(8)
+
+                            Button("Save") {
+                                if let val = Double(fuelPriceText.trimmingCharacters(in: .whitespacesAndNewlines)), val >= 0 {
+                                    vm.setFuelPrice(val)
+                                    savedFuelPriceNotice = true
+                                }
+                            }
+                            .font(CSTheme.textFont(size: 14, weight: .bold))
+                            .foregroundColor(.black)
+                            .padding(.horizontal, 16)
+                            .frame(minHeight: 40)
+                            .background(accent)
+                            .cornerRadius(8)
+                        }
+
+                        Text(savedFuelPriceNotice
+                             ? String(format: "Saved: ₹%.2f / L — updated past, current, and future trips.", vm.settings.fuelPricePerLiter)
+                             : String(format: "Current fuel price: ₹%.2f / L. Updating recalculates past, current, and future trip costs.", vm.settings.fuelPricePerLiter))
+                            .font(CSTheme.textFont(size: 12, weight: .regular))
+                            .foregroundColor(savedFuelPriceNotice ? CSTheme.connectGreen : CSTheme.textSecondary)
+                    }
+                    .padding(12)
+                    .csCard()
+                    .onAppear {
+                        if fuelPriceText.isEmpty {
+                            fuelPriceText = String(format: vm.settings.fuelPricePerLiter.truncatingRemainder(dividingBy: 1) == 0 ? "%.0f" : "%.2f", vm.settings.fuelPricePerLiter)
+                        }
+                    }
 
                     VStack(alignment: .leading, spacing: 10) {
                         Text("VEHICLE ODOMETER (KM)")

@@ -160,6 +160,8 @@ public struct AppSettings: Codable, Equatable, Sendable {
     public var fuelEconomyUnitMigrated: Bool = false
     /// Fuel calibration multiplier (0.85...1.15) used to match the car's factory MID.
     public var fuelCalibrationFactor: Double = 1.0
+    /// Fuel price per liter used for live buckets, past trips, and future trips.
+    public var fuelPricePerLiter: Double = 103.0
 
     public init() {}
 
@@ -197,6 +199,8 @@ public struct AppSettings: Codable, Equatable, Sendable {
         }
         fuelCalibrationFactor = try c.decodeIfPresent(Double.self, forKey: .fuelCalibrationFactor) ?? 1.0
         fuelCalibrationFactor = min(max(fuelCalibrationFactor, 0.85), 1.15)
+        let decodedPrice = try c.decodeIfPresent(Double.self, forKey: .fuelPricePerLiter) ?? 103.0
+        fuelPricePerLiter = (decodedPrice.isFinite && decodedPrice >= 0) ? decodedPrice : 103.0
     }
 }
 

@@ -155,6 +155,34 @@ public struct TripRecord: Codable, Identifiable, Sendable, Equatable {
         guard distanceKm > 0.05 else { return 0 }
         return (fuelUsedLiters / distanceKm) * 100.0
     }
+
+    public func withFuelPrice(_ pricePerLiter: Double) -> TripRecord {
+        let safePrice = (pricePerLiter.isFinite && pricePerLiter >= 0) ? pricePerLiter : 0
+        return TripRecord(
+            id: id,
+            startTime: startTime,
+            endTime: endTime,
+            startPlace: startPlace,
+            endPlace: endPlace,
+            distanceKm: distanceKm,
+            maxSpeedKmh: maxSpeedKmh,
+            avgSpeedKmh: avgSpeedKmh,
+            drivingSeconds: drivingSeconds,
+            idleSeconds: idleSeconds,
+            stopsCount: stopsCount,
+            fuelUsedLiters: fuelUsedLiters,
+            fuelCost: fuelUsedLiters * safePrice,
+            maxRPM: maxRPM,
+            maxBoostPsi: maxBoostPsi,
+            maxCoolantC: maxCoolantC,
+            maxOilTempC: maxOilTempC,
+            elevationGainMeters: elevationGainMeters,
+            harshBrakingCount: harshBrakingCount,
+            rapidAccelCount: rapidAccelCount,
+            routePoints: routePoints,
+            telemetryPoints: telemetryPoints
+        )
+    }
 }
 
 /// Tracks a live Point A -> Point B trip using both OBD-II telemetry and iPhone GPS.
@@ -190,6 +218,7 @@ public struct ActiveTripTracker: Sendable {
     private var lastRouteLat: Double?
     private var lastRouteLon: Double?
     private var lastTelemetrySampleTime: Date?
+    private var telemetrySampleIntervalSec: Double = 2.0
     private var lastAcceptedRPM: Double?
     private var pendingPeakSpeed: Double?
     private var pendingPeakRPM: Double?
@@ -227,6 +256,9 @@ public struct ActiveTripTracker: Sendable {
         let rawSpeed = max(0, obdSpeedKmh ?? gpsSpeedKmh ?? 0)
         let validSpeed = (rawSpeed.isFinite && rawSpeed <= 250.0) ? rawSpeed : (lastSpeedKmh ?? 0)
         let dtSinceLast = lastUpdate.map { timestamp.timeIntervalSince($0) }
+
+        let speedBeforeUpdate = maxSpeedKmh
+        let rpmBeforeUpdate = maxRPM
 
         // Slew-rate / single-frame glitch gate for Speed peak
         let speed: Double
@@ -347,18 +379,33 @@ public struct ActiveTripTracker: Sendable {
         }
 
         if let start = startTime {
-            let shouldSample = lastTelemetrySampleTime.map { timestamp.timeIntervalSince($0) >= 2.0 } ?? true
-            if shouldSample && telemetryPoints.count < 1800 {
-                let validCoolant = coolantC.flatMap { ($0.isFinite && $0 >= -40.0 && $0 <= 145.0) ? $0 : nil }
-                let validThrottle = throttlePct.flatMap { ($0.isFinite && $0 >= 0.0 && $0 <= 100.0) ? $0 : nil }
+            let isNewPeak = maxSpeedKmh > speedBeforeUpdate || maxRPM > rpmBeforeUpdate
+            let shouldSample = lastTelemetrySampleTime.map { timestamp.timeIntervalSince($0) >= telemetrySampleIntervalSec } ?? true
+            let validCoolant = coolantC.flatMap { ($0.isFinite && $0 >= -40.0 && $0 <= 145.0) ? $0 : nil }
+            let validThrottle = throttlePct.flatMap { ($0.isFinite && $0 >= 0.0 && $0 <= 100.0) ? $0 : nil }
+            let offsetSec = max(0, timestamp.timeIntervalSince(start))
+
+            if shouldSample {
+                if telemetryPoints.count >= 1800 {
+                    compactTelemetryPointsPreservingPeaks()
+                }
                 telemetryPoints.append(TripTelemetryPoint(
-                    timeOffsetSec: max(0, timestamp.timeIntervalSince(start)),
+                    timeOffsetSec: offsetSec,
                     speedKmh: speed,
                     rpm: sanitizedRPM ?? 0,
                     throttlePct: validThrottle ?? 0,
                     coolantC: validCoolant ?? 0
                 ))
                 lastTelemetrySampleTime = timestamp
+            } else if isNewPeak, let lastIdx = telemetryPoints.indices.last {
+                let prev = telemetryPoints[lastIdx]
+                telemetryPoints[lastIdx] = TripTelemetryPoint(
+                    timeOffsetSec: offsetSec,
+                    speedKmh: max(prev.speedKmh, speed),
+                    rpm: max(prev.rpm, sanitizedRPM ?? 0),
+                    throttlePct: max(prev.throttlePct, validThrottle ?? 0),
+                    coolantC: max(prev.coolantC, validCoolant ?? 0)
+                )
             }
         }
 
@@ -366,9 +413,35 @@ public struct ActiveTripTracker: Sendable {
         lastUpdate = timestamp
     }
 
+    /// Halves `telemetryPoints` while preserving local maxima and doubles the
+    /// sampling interval so long trips cover 0%→100% without dropping the tail.
+    private mutating func compactTelemetryPointsPreservingPeaks() {
+        var compacted: [TripTelemetryPoint] = []
+        compacted.reserveCapacity((telemetryPoints.count + 1) / 2)
+        var i = 0
+        while i < telemetryPoints.count {
+            let a = telemetryPoints[i]
+            if i + 1 < telemetryPoints.count {
+                let b = telemetryPoints[i + 1]
+                compacted.append(TripTelemetryPoint(
+                    timeOffsetSec: b.timeOffsetSec,
+                    speedKmh: max(a.speedKmh, b.speedKmh),
+                    rpm: max(a.rpm, b.rpm),
+                    throttlePct: max(a.throttlePct, b.throttlePct),
+                    coolantC: max(a.coolantC, b.coolantC)
+                ))
+            } else {
+                compacted.append(a)
+            }
+            i += 2
+        }
+        telemetryPoints = compacted
+        telemetrySampleIntervalSec *= 2.0
+    }
+
     public mutating func finish(
         at timestamp: Date = Date(),
-        fuelPricePerLiter: Double = 100.0,
+        fuelPricePerLiter: Double = 103.0,
         endPlace: String? = nil
     ) -> TripRecord? {
         guard isActive, let start = startTime else { return nil }

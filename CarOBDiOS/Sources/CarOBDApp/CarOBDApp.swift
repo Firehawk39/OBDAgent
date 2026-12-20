@@ -316,6 +316,8 @@ final class OBDViewModel: ObservableObject, MCPToolDelegate {
         }
         gpsEnabled = settings.gpsTrackingEnabled
         gpsManager.setBackgroundLogging(settings.backgroundLoggingEnabled)
+        calculatedEngine.fuelPricePerLiter = settings.fuelPricePerLiter
+        syncSavedTripFuelCosts(price: settings.fuelPricePerLiter)
         AppLogger.shared.info(.app, "OBDViewModel initialized (pack=\(selectedPack), profile=\(settings.elmSpeedProfile.rawValue), batchMode01=\(settings.batchMode01))")
         // Restore the MCP bridge if the user left it enabled before the last quit.
         if mcpEnabled {
@@ -1614,6 +1616,21 @@ final class OBDViewModel: ObservableObject, MCPToolDelegate {
     func updateManualOdometer(_ km: Double) {
         manualOdometerKm = km
         UserDefaults.standard.set(km, forKey: "CarOBD.ManualOdometerKm")
+    }
+
+    func setFuelPrice(_ price: Double) {
+        let safePrice = (price.isFinite && price >= 0) ? price : 103.0
+        updateSettings { $0.fuelPricePerLiter = safePrice }
+        calculatedEngine.fuelPricePerLiter = safePrice
+        syncSavedTripFuelCosts(price: safePrice)
+    }
+
+    private func syncSavedTripFuelCosts(price: Double) {
+        let safePrice = (price.isFinite && price >= 0) ? price : 103.0
+        let needsUpdate = savedTrips.contains { abs($0.fuelCost - ($0.fuelUsedLiters * safePrice)) > 0.01 }
+        guard needsUpdate else { return }
+        savedTrips = savedTrips.map { $0.withFuelPrice(safePrice) }
+        TripLogbookStore.save(savedTrips)
     }
 
     func addFuelLog(_ record: FuelFillUpRecord) {

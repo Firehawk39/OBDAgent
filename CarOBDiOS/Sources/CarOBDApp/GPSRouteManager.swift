@@ -338,7 +338,7 @@ struct RouteMapUIView: UIViewRepresentable {
 
         let rect = polyline.boundingMapRect
         if !rect.isNull && !rect.isEmpty {
-            map.setVisibleMapRect(rect, edgePadding: UIEdgeInsets(top: 32, left: 32, bottom: 32, right: 32), animated: false)
+            map.setVisibleMapRect(rect, edgePadding: UIEdgeInsets(top: 40, left: 40, bottom: 44, right: 40), animated: false)
         }
     }
 
@@ -424,7 +424,8 @@ struct RouteMapUIView: UIViewRepresentable {
             guard let endpoint = annotation as? TripEndpointAnnotation else { return nil }
             let reuseID = endpoint.isStart ? "CS_TRIP_START" : "CS_TRIP_END"
             let view = MKAnnotationView(annotation: endpoint, reuseIdentifier: reuseID)
-            view.frame = CGRect(x: 0, y: 0, width: 26, height: 26)
+            view.frame = CGRect(x: 0, y: 0, width: 28, height: 28)
+            view.centerOffset = .zero
             view.image = Self.endpointImage(isStart: endpoint.isStart)
             
             let label = UILabel()
@@ -448,15 +449,24 @@ struct RouteMapUIView: UIViewRepresentable {
         }
 
         static func endpointImage(isStart: Bool) -> UIImage {
-            let size = CGSize(width: 26, height: 26)
+            let size = CGSize(width: 28, height: 28)
             let fill: UIColor = isStart ? .systemGreen : .systemRed
+            let symbolName = isStart ? "mappin" : "flag.checkered"
+            let symbolConfig = UIImage.SymbolConfiguration(pointSize: 12, weight: .bold)
+            let symbol = UIImage(systemName: symbolName, withConfiguration: symbolConfig)?
+                .withTintColor(.white, renderingMode: .alwaysOriginal)
             return UIGraphicsImageRenderer(size: size).image { ctx in
                 UIColor.white.setFill()
-                ctx.cgContext.fillEllipse(in: CGRect(x: 1, y: 1, width: 24, height: 24))
+                ctx.cgContext.fillEllipse(in: CGRect(x: 1, y: 1, width: 26, height: 26))
                 fill.setFill()
-                ctx.cgContext.fillEllipse(in: CGRect(x: 3, y: 3, width: 20, height: 20))
-                UIColor.white.setFill()
-                ctx.cgContext.fillEllipse(in: CGRect(x: 9, y: 9, width: 8, height: 8))
+                ctx.cgContext.fillEllipse(in: CGRect(x: 3, y: 3, width: 22, height: 22))
+                if let symbol {
+                    let s = symbol.size
+                    symbol.draw(at: CGPoint(x: (size.width - s.width) / 2, y: (size.height - s.height) / 2))
+                } else {
+                    UIColor.white.setFill()
+                    ctx.cgContext.fillEllipse(in: CGRect(x: 10, y: 10, width: 8, height: 8))
+                }
             }
         }
 
