@@ -3,16 +3,18 @@ import CarOBDCore
 
 struct FuelTabView: View {
     @EnvironmentObject var vm: OBDViewModel
+    @Environment(\.carobdThemeStamp) private var themeStamp
     @State private var showAddSheet = false
 
     var body: some View {
+        let accent = csAccentColor(for: themeStamp)
         let stats = FuelLogStore.computeStats(for: vm.fuelLogs)
         ZStack {
             CSTheme.background.ignoresSafeArea()
             ScrollView {
                 VStack(spacing: 12) {
                     LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
-                        CSDigitalTile(title: "PUMP ECONOMY", value: String(format: "%.1f", stats.avgKmPerLiter), unit: "km/L", accent: CSTheme.amber)
+                        CSDigitalTile(title: "PUMP ECONOMY", value: String(format: "%.1f", stats.avgKmPerLiter), unit: "km/L", accent: accent)
                         CSDigitalTile(title: "COST PER KM", value: String(format: "₹%.2f", stats.costPerKm), unit: "/km", accent: CSTheme.connectGreen)
                         CSDigitalTile(title: "TOTAL FUEL", value: String(format: "%.1f", stats.totalLiters), unit: "L", accent: CSTheme.cyanAccent)
                         CSDigitalTile(title: "TOTAL SPEND", value: String(format: "₹%.0f", stats.totalCost), unit: "", accent: CSTheme.textPrimary)
@@ -22,7 +24,7 @@ struct FuelTabView: View {
                         VStack(spacing: 8) {
                             Image(systemName: "fuelpump.fill")
                                 .font(CSTheme.textFont(size: 32, weight: .regular))
-                                .foregroundColor(CSTheme.amber)
+                                .foregroundColor(accent)
                             Text("Log your tank fill-ups to track real pump km/L and running cost alongside OBD estimates.")
                                 .font(CSTheme.textFont(size: 13, weight: .regular))
                                 .foregroundColor(CSTheme.textSecondary)
@@ -44,8 +46,8 @@ struct FuelTabView: View {
                                                 .font(CSTheme.textFont(size: 9, weight: .bold))
                                                 .padding(.horizontal, 5)
                                                 .padding(.vertical, 2)
-                                                .background(CSTheme.amberSoft)
-                                                .foregroundColor(CSTheme.amber)
+                                                .background(accent.opacity(0.16))
+                                                .foregroundColor(accent)
                                                 .cornerRadius(4)
                                         }
                                     }
@@ -57,7 +59,7 @@ struct FuelTabView: View {
                                 VStack(alignment: .trailing, spacing: 3) {
                                     Text(String(format: "₹%.0f", entry.totalCost))
                                         .font(CSTheme.headFont(size: 15, weight: .bold))
-                                        .foregroundColor(CSTheme.amber)
+                                        .foregroundColor(accent)
                                     Text(entry.date, style: .date)
                                         .font(CSTheme.textFont(size: 10.5, weight: .regular))
                                         .foregroundColor(CSTheme.textSecondary)
@@ -84,7 +86,7 @@ struct FuelTabView: View {
                     showAddSheet = true
                 } label: {
                     Image(systemName: "plus.circle.fill")
-                        .foregroundColor(CSTheme.amber)
+                        .foregroundColor(accent)
                 }
             }
         }
@@ -96,14 +98,17 @@ struct FuelTabView: View {
 
 private struct AddFuelSheet: View {
     @EnvironmentObject var vm: OBDViewModel
+    @Environment(\.carobdThemeStamp) private var themeStamp
     @Environment(\.dismiss) private var dismiss
     @State private var odometerText = ""
     @State private var litersText = ""
-    @State private var priceText = "100.0"
+    @State private var priceText = ""
     @State private var isFull = true
     @State private var note = ""
 
     var body: some View {
+        let accent = csAccentColor(for: themeStamp)
+        let accentFG = csAccentForeground(for: themeStamp)
         NavigationView {
             ZStack {
                 CSTheme.background.ignoresSafeArea()
@@ -120,7 +125,7 @@ private struct AddFuelSheet: View {
                     Button("Save Fill-Up") {
                         let odo = Double(odometerText) ?? vm.effectiveOdometerKm
                         let lit = Double(litersText) ?? 0
-                        let pr = Double(priceText) ?? 100
+                        let pr = Double(priceText) ?? vm.settings.fuelPricePerLiter
                         if lit > 0 {
                             vm.addFuelLog(FuelFillUpRecord(
                                 odometerKm: odo,
@@ -133,10 +138,16 @@ private struct AddFuelSheet: View {
                         }
                     }
                     .font(CSTheme.textFont(size: 16, weight: .bold))
-                    .foregroundColor(.black)
+                    .foregroundColor(accentFG)
                     .frame(maxWidth: .infinity, minHeight: 48)
-                    .background(CSTheme.amber)
+                    .background(accent)
                     .cornerRadius(12)
+                }
+                .onAppear {
+                    if priceText.isEmpty {
+                        let p = vm.settings.fuelPricePerLiter
+                        priceText = String(format: p.truncatingRemainder(dividingBy: 1) == 0 ? "%.0f" : "%.2f", p)
+                    }
                 }
                 .padding()
             }

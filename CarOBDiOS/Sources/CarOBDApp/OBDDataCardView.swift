@@ -9,6 +9,7 @@ struct OBDDataCardView: View {
     
     var body: some View {
         let accent = csAccentColor(for: themeStamp)
+        let accentFG = csAccentForeground(for: themeStamp)
         let vals = seriesValues(for: selectedChannel)
         let unit = channelUnit(for: selectedChannel)
         let minV = vals.min() ?? 0
@@ -28,7 +29,7 @@ struct OBDDataCardView: View {
                 Spacer()
                 Text(trip.telemetryPoints.isEmpty ? "Summary" : "Time Series")
                     .font(CSTheme.textFont(size: 10.5, weight: .bold))
-                    .foregroundColor(.black)
+                    .foregroundColor(accentFG)
                     .padding(.horizontal, 8)
                     .padding(.vertical, 4)
                     .background(accent)
@@ -44,11 +45,12 @@ struct OBDDataCardView: View {
                         } label: {
                             Text(channels[idx])
                                 .font(CSTheme.textFont(size: 12, weight: .semibold))
-                                .foregroundColor(active ? .black : CSTheme.textSecondary)
-                                .padding(.horizontal, 12)
-                                .padding(.vertical, 6)
+                                .foregroundColor(active ? accentFG : CSTheme.textSecondary)
+                                .padding(.horizontal, 14)
+                                .frame(minHeight: 38)
                                 .background(active ? accent : CSTheme.surfaceElevated)
-                                .cornerRadius(14)
+                                .cornerRadius(19)
+                                .contentShape(Rectangle())
                         }
                     }
                 }

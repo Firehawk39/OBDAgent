@@ -412,6 +412,7 @@ private struct FuelAndGPSSettingsPage: View {
 
     var body: some View {
         let accent = csAccentColor(for: themeStamp)
+        let accentFG = csAccentForeground(for: themeStamp)
 
         ZStack {
             CSTheme.background.ignoresSafeArea()
@@ -464,7 +465,7 @@ private struct FuelAndGPSSettingsPage: View {
                                 }
                             }
                             .font(CSTheme.textFont(size: 14, weight: .bold))
-                            .foregroundColor(.black)
+                            .foregroundColor(accentFG)
                             .padding(.horizontal, 16)
                             .frame(minHeight: 40)
                             .background(accent)
@@ -507,7 +508,7 @@ private struct FuelAndGPSSettingsPage: View {
                                 }
                             }
                             .font(CSTheme.textFont(size: 14, weight: .bold))
-                            .foregroundColor(.black)
+                            .foregroundColor(accentFG)
                             .padding(.horizontal, 16)
                             .frame(minHeight: 40)
                             .background(accent)

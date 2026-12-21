@@ -20,6 +20,22 @@ func csAccentColor(for stamp: Int) -> Color {
     (AccentColorPreset(rawValue: stamp % 100) ?? .electricCyan).color
 }
 
+/// Returns black or white text with high contrast against the active accent fill.
+func csAccentForeground(for stamp: Int) -> Color {
+    (AccentColorPreset(rawValue: stamp % 100) ?? .electricCyan).foregroundOnAccent
+}
+
+extension AccentColorPreset {
+    var foregroundOnAccent: Color {
+        switch self {
+        case .amberGold, .electricCyan, .limeVolt, .pureWhite, .sunsetCoral:
+            return .black
+        case .hyundaiNBlue, .performanceRed, .violet, .magenta:
+            return .white
+        }
+    }
+}
+
 enum AccentColorPreset: Int, CaseIterable, Identifiable {
     case amberGold = 0
     case hyundaiNBlue = 1

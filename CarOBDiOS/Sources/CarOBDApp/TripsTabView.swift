@@ -11,6 +11,7 @@ struct TripsTabView: View {
 
     var body: some View {
         let accent = csAccentColor(for: themeStamp)
+        let accentFG = csAccentForeground(for: themeStamp)
 
         ZStack {
             CSTheme.background.ignoresSafeArea()
@@ -38,17 +39,17 @@ struct TripsTabView: View {
                                 }
                             }
                             .font(CSTheme.textFont(size: 12, weight: .bold))
-                            .foregroundColor(.black)
+                            .foregroundColor(vm.activeTrip.isActive ? accentFG : .black)
                             .padding(.horizontal, 12)
-                            .padding(.vertical, 7)
-                            .background(vm.activeTrip.isActive ? CSTheme.amber : CSTheme.connectGreen)
+                            .frame(minHeight: 38)
+                            .background(vm.activeTrip.isActive ? accent : CSTheme.connectGreen)
                             .cornerRadius(8)
                         }
 
                         NavigationLink(destination: DataRecordingView()) {
                             HStack {
                                 Image(systemName: "waveform.path.ecg")
-                                    .foregroundColor(CSTheme.amber)
+                                    .foregroundColor(accent)
                                 Text("Data Recording & CSV Replay (\(vm.importedLogs.count) logs)")
                                     .font(CSTheme.textFont(size: 13, weight: .semibold))
                                     .foregroundColor(CSTheme.textPrimary)

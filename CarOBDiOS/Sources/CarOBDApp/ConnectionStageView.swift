@@ -7,6 +7,7 @@ import CarOBDCore
 /// view never invents ordering or progress. Only the checkmark/spinner swaps
 /// briefly; no numbers count up and no repeating shimmer is used.
 struct ConnectionStageView: View {
+    @Environment(\.carobdThemeStamp) private var themeStamp
     let stage: ConnectionStage
     var compact: Bool = false
 
@@ -16,7 +17,7 @@ struct ConnectionStageView: View {
         VStack(alignment: .leading, spacing: stepSpacing) {
             if stage.isInProgress {
                 ProgressView(value: stage.progress)
-                    .accentColor(CSTheme.amber)
+                    .accentColor(csAccentColor(for: themeStamp))
                     .scaleEffect(x: 1, y: compact ? 0.7 : 0.85, anchor: .center)
             }
 

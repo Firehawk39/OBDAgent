@@ -3,6 +3,7 @@ import CarOBDCore
 
 struct VehicleTabView: View {
     @EnvironmentObject var vm: OBDViewModel
+    @Environment(\.carobdThemeStamp) private var themeStamp
     @Environment(\.verticalSizeClass) private var verticalSizeClass
     @Binding var showConnectionSheet: Bool
 
@@ -13,6 +14,8 @@ struct VehicleTabView: View {
     }
 
     var body: some View {
+        let accent = csAccentColor(for: themeStamp)
+        let accentFG = csAccentForeground(for: themeStamp)
         let battVal = vm.uiLiveValues[0x42] ?? vm.customPIDs.first(where: { $0.name == "[ECM] Battery voltage" }).flatMap { vm.uiCustomValues[$0.id] }
 
         ZStack {
@@ -24,7 +27,7 @@ struct VehicleTabView: View {
                         HStack {
                             Image(systemName: "car.fill")
                                 .font(CSTheme.textFont(size: 24, weight: .regular))
-                                .foregroundColor(CSTheme.amber)
+                                .foregroundColor(accent)
                             VStack(alignment: .leading, spacing: 2) {
                                 Text("i20 N Line")
                                     .font(CSTheme.textFont(size: 16, weight: .bold))
@@ -42,10 +45,10 @@ struct VehicleTabView: View {
                                 }
                             }
                             .font(CSTheme.textFont(size: 12, weight: .bold))
-                            .foregroundColor(vm.isConnected ? .white : .black)
+                            .foregroundColor(vm.isConnected ? .white : accentFG)
                             .padding(.horizontal, 12)
-                            .padding(.vertical, 7)
-                            .background(vm.isConnected ? CSTheme.disconnectRed : CSTheme.amber)
+                            .frame(minHeight: 36)
+                            .background(vm.isConnected ? CSTheme.disconnectRed : accent)
                             .cornerRadius(8)
                         }
 
@@ -54,12 +57,12 @@ struct VehicleTabView: View {
                                 .foregroundColor(vm.isConnected ? CSTheme.connectGreen : CSTheme.textSecondary)
                             if let b = battVal {
                                 Label(String(format: "%.2f V", b), systemImage: "bolt.fill")
-                                    .foregroundColor(CSTheme.amber)
+                                    .foregroundColor(accent)
                             }
                             if vm.isDashboardPolling && vm.lastPollCycleMs > 0 {
                                 Label("\(vm.lastPollCycleMs) ms", systemImage: "timer")
                                     .monospacedDigit()
-                                    .foregroundColor(CSTheme.amber)
+                                    .foregroundColor(accent)
                             }
                             if vm.vin != "-" && !vm.vin.isEmpty {
                                 Text("VIN: \(vm.vin)")
@@ -73,28 +76,28 @@ struct VehicleTabView: View {
 
                     LazyVGrid(columns: gridColumns, spacing: 10) {
                         NavigationLink(destination: DataRecordingView()) {
-                            CSHomeTile(title: "Live Data", systemImage: "chart.xyaxis.line", tint: CSTheme.amber, compact: isLandscape)
+                            CSHomeTile(title: "Live Data", systemImage: "chart.xyaxis.line", tint: accent, compact: isLandscape)
                         }
                         NavigationLink(destination: AllSensorsView()) {
-                            CSHomeTile(title: "All Sensors", systemImage: "list.bullet.rectangle.portrait", tint: CSTheme.amber, badge: "\(PIDRegistry.standardPIDs.count + vm.customPIDs.count)", compact: isLandscape)
+                            CSHomeTile(title: "All Sensors", systemImage: "list.bullet.rectangle.portrait", tint: accent, badge: "\(PIDRegistry.standardPIDs.count + vm.customPIDs.count)", compact: isLandscape)
                         }
                         NavigationLink(destination: DTCView()) {
-                            CSHomeTile(title: "Trouble Codes", systemImage: "exclamationmark.triangle", tint: vm.dtcs.isEmpty ? CSTheme.amber : CSTheme.disconnectRed, badge: vm.dtcs.isEmpty ? nil : "\(vm.dtcs.count)", compact: isLandscape)
+                            CSHomeTile(title: "Trouble Codes", systemImage: "exclamationmark.triangle", tint: vm.dtcs.isEmpty ? accent : CSTheme.disconnectRed, badge: vm.dtcs.isEmpty ? nil : "\(vm.dtcs.count)", compact: isLandscape)
                         }
                         NavigationLink(destination: SpeedTestView()) {
-                            CSHomeTile(title: "0–100 Timer", systemImage: "stopwatch", tint: CSTheme.amber, compact: isLandscape)
+                            CSHomeTile(title: "0–100 Timer", systemImage: "stopwatch", tint: accent, compact: isLandscape)
                         }
                         NavigationLink(destination: ECUInfoView()) {
-                            CSHomeTile(title: "ECU Info", systemImage: "cpu", tint: CSTheme.amber, compact: isLandscape)
+                            CSHomeTile(title: "ECU Info", systemImage: "cpu", tint: accent, compact: isLandscape)
                         }
                         NavigationLink(destination: TerminalView()) {
-                            CSHomeTile(title: "Terminal", systemImage: "terminal", tint: CSTheme.amber, compact: isLandscape)
+                            CSHomeTile(title: "Terminal", systemImage: "terminal", tint: accent, compact: isLandscape)
                         }
                         NavigationLink(destination: MCPBridgeView()) {
-                            CSHomeTile(title: "MCP Bridge", systemImage: "network", tint: vm.mcpEnabled ? CSTheme.connectGreen : CSTheme.amber, badge: vm.mcpEnabled ? "ON" : nil, compact: isLandscape)
+                            CSHomeTile(title: "MCP Bridge", systemImage: "network", tint: vm.mcpEnabled ? CSTheme.connectGreen : accent, badge: vm.mcpEnabled ? "ON" : nil, compact: isLandscape)
                         }
                         NavigationLink(destination: SettingsAndToolsView()) {
-                            CSHomeTile(title: "Settings", systemImage: "gearshape.fill", tint: CSTheme.amber, compact: isLandscape)
+                            CSHomeTile(title: "Settings", systemImage: "gearshape.fill", tint: accent, compact: isLandscape)
                         }
                     }
                 }

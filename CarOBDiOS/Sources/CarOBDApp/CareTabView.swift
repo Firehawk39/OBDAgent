@@ -3,6 +3,7 @@ import CarOBDCore
 
 struct CareTabView: View {
     @EnvironmentObject var vm: OBDViewModel
+    @Environment(\.carobdThemeStamp) private var themeStamp
     @State private var mode = 0 // 0=Programmed, 1=Completed
     @State private var searchText = ""
     @State private var showAddKit = false
@@ -15,6 +16,7 @@ struct CareTabView: View {
     }
     
     var body: some View {
+        let accent = csAccentColor(for: themeStamp)
         let odo = vm.effectiveOdometerKm
         let scheduled = vm.maintenanceItems.filter { !$0.isCompleted }
         let overdue = scheduled.filter { $0.isOverdue(currentOdometerKm: odo) }
@@ -47,10 +49,10 @@ struct CareTabView: View {
                 ScrollView {
                     VStack(spacing: 12) {
                         LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
-                            careKPICard(icon: "calendar", title: "Scheduled", count: scheduled.count, sub: "Odometer: \(Int(odo)) km")
-                            careKPICard(icon: "exclamationmark.circle", title: "Overdue", count: overdue.count, sub: overdue.isEmpty ? "No overdue services" : "Attention needed")
-                            careKPICard(icon: "checkmark.circle", title: "Completed", count: completed.count, sub: "Logged services")
-                            careKPICard(icon: "drop.fill", title: "Oil Changes This Year", count: oilThisYear, sub: "i20 N Line")
+                            careKPICard(icon: "calendar", title: "Scheduled", count: scheduled.count, sub: "Odometer: \(Int(odo)) km", accent: accent)
+                            careKPICard(icon: "exclamationmark.circle", title: "Overdue", count: overdue.count, sub: overdue.isEmpty ? "No overdue services" : "Attention needed", accent: accent)
+                            careKPICard(icon: "checkmark.circle", title: "Completed", count: completed.count, sub: "Logged services", accent: accent)
+                            careKPICard(icon: "drop.fill", title: "Oil Changes This Year", count: oilThisYear, sub: "i20 N Line", accent: accent)
                         }
                         
                         if filteredItems.isEmpty {
@@ -62,7 +64,7 @@ struct CareTabView: View {
                                 .csCard()
                         } else {
                             ForEach(filteredItems) { item in
-                                careItemCard(item, currentOdo: odo)
+                                careItemCard(item, currentOdo: odo, accent: accent)
                             }
                         }
                     }
@@ -79,7 +81,7 @@ struct CareTabView: View {
                     showAddKit = true
                 } label: {
                     Image(systemName: "plus.circle.fill")
-                        .foregroundColor(CSTheme.amber)
+                        .foregroundColor(accent)
                 }
             }
         }
@@ -88,14 +90,14 @@ struct CareTabView: View {
         }
     }
 
-    private func careKPICard(icon: String, title: String, count: Int, sub: String) -> some View {
+    private func careKPICard(icon: String, title: String, count: Int, sub: String, accent: Color) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 8) {
                 Image(systemName: icon)
                     .font(CSTheme.textFont(size: 14, weight: .semibold))
-                    .foregroundColor(CSTheme.amber)
+                    .foregroundColor(accent)
                     .frame(width: 28, height: 28)
-                    .background(CSTheme.amberSoft)
+                    .background(accent.opacity(0.16))
                     .clipShape(Circle())
                 VStack(alignment: .leading, spacing: 0) {
                     Text(title)
@@ -117,7 +119,7 @@ struct CareTabView: View {
         .csCard()
     }
     
-    private func careItemCard(_ item: MaintenanceItem, currentOdo: Double) -> some View {
+    private func careItemCard(_ item: MaintenanceItem, currentOdo: Double, accent: Color) -> some View {
         let remKm = item.remainingKm(currentOdometerKm: currentOdo)
         let ratio = item.progressRatio(currentOdometerKm: currentOdo)
         let overdue = item.isOverdue(currentOdometerKm: currentOdo)
@@ -126,9 +128,9 @@ struct CareTabView: View {
             HStack(alignment: .top, spacing: 10) {
                 Image(systemName: "wrench.and.screwdriver.fill")
                     .font(CSTheme.textFont(size: 14, weight: .regular))
-                    .foregroundColor(CSTheme.amber)
+                    .foregroundColor(accent)
                     .frame(width: 32, height: 32)
-                    .background(CSTheme.amberSoft)
+                    .background(accent.opacity(0.16))
                     .clipShape(Circle())
                 
                 VStack(alignment: .leading, spacing: 2) {
@@ -179,7 +181,7 @@ struct CareTabView: View {
                     ZStack(alignment: .leading) {
                         Capsule().fill(CSTheme.textPrimary.opacity(0.08))
                         Capsule()
-                            .fill(overdue ? CSTheme.disconnectRed : CSTheme.amber)
+                            .fill(overdue ? CSTheme.disconnectRed : accent)
                             .frame(width: max(6, geo.size.width * ratio))
                     }
                 }
@@ -192,7 +194,9 @@ struct CareTabView: View {
                         vm.completeMaintenanceItem(id: item.id, odometerKm: currentOdo)
                     }
                     .font(CSTheme.textFont(size: 12, weight: .bold))
-                    .foregroundColor(CSTheme.amber)
+                    .foregroundColor(accent)
+                    .frame(minHeight: 36)
+                    .contentShape(Rectangle())
                 }
                 Spacer()
                 Button("Delete", role: .destructive) {
@@ -209,12 +213,15 @@ struct CareTabView: View {
 
 private struct SelectServiceKitSheet: View {
     @EnvironmentObject var vm: OBDViewModel
+    @Environment(\.carobdThemeStamp) private var themeStamp
     @Environment(\.dismiss) private var dismiss
     @State private var mode = 0 // 0=Kit, 1=All
     @State private var customTitle = ""
     @State private var customIntervalKm = "10000"
 
     var body: some View {
+        let accent = csAccentColor(for: themeStamp)
+        let accentFG = csAccentForeground(for: themeStamp)
         NavigationView {
             ZStack {
                 CSTheme.background.ignoresSafeArea()
@@ -248,7 +255,7 @@ private struct SelectServiceKitSheet: View {
                                         VStack(alignment: .leading, spacing: 8) {
                                             HStack {
                                                 Image(systemName: kit.iconName)
-                                                    .foregroundColor(CSTheme.amber)
+                                                    .foregroundColor(accent)
                                                 VStack(alignment: .leading, spacing: 1) {
                                                     Text(kit.title)
                                                         .font(CSTheme.textFont(size: 15, weight: .bold))
@@ -260,7 +267,7 @@ private struct SelectServiceKitSheet: View {
                                                 Spacer()
                                                 Text(kit.badge)
                                                     .font(CSTheme.textFont(size: 11, weight: .semibold))
-                                                    .foregroundColor(CSTheme.amber)
+                                                    .foregroundColor(accent)
                                             }
                                             Text(kit.description)
                                                 .font(CSTheme.textFont(size: 12.5, weight: .regular))
@@ -271,7 +278,7 @@ private struct SelectServiceKitSheet: View {
                                                 HStack(spacing: 6) {
                                                     Image(systemName: "checkmark.circle.fill")
                                                         .font(CSTheme.textFont(size: 10, weight: .regular))
-                                                        .foregroundColor(CSTheme.amber)
+                                                        .foregroundColor(accent)
                                                     Text(sub)
                                                         .font(CSTheme.textFont(size: 11.5, weight: .regular))
                                                         .foregroundColor(CSTheme.textSecondary)
@@ -310,9 +317,9 @@ private struct SelectServiceKitSheet: View {
                                         dismiss()
                                     }
                                     .font(CSTheme.textFont(size: 15, weight: .bold))
-                                    .foregroundColor(.black)
+                                    .foregroundColor(accentFG)
                                     .frame(maxWidth: .infinity, minHeight: 44)
-                                    .background(CSTheme.amber)
+                                    .background(accent)
                                     .cornerRadius(10)
                                 }
                                 .padding(14)
