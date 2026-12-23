@@ -463,13 +463,15 @@ struct WRRadialGaugeTile: View {
         let color = CSTheme.textPrimary.opacity(isMajor ? 0.55 : 0.22)
         
         let rad = (angle - 90.0) * .pi / 180.0
+        let cosR = CGFloat(Foundation.cos(rad))
+        let sinR = CGFloat(Foundation.sin(rad))
         let p1 = CGPoint(
-            x: center.x + (radius - 3) * cos(rad),
-            y: center.y + (radius - 3) * sin(rad)
+            x: center.x + (radius - 3) * cosR,
+            y: center.y + (radius - 3) * sinR
         )
         let p2 = CGPoint(
-            x: center.x + (radius - 3 - tickLen) * cos(rad),
-            y: center.y + (radius - 3 - tickLen) * sin(rad)
+            x: center.x + (radius - 3 - tickLen) * cosR,
+            y: center.y + (radius - 3 - tickLen) * sinR
         )
         
         var path = Path()
