@@ -56,7 +56,7 @@ struct TripDetailView: View {
                                         locationTimelineCard(accent: accent)
                                         statGrid(accent: accent)
                                         ConsumptionCardView(trip: trip)
-                                        OBDDataCardView(trip: trip, selectedChannel: $selectedChannel, channels: channels)
+                                        OBDDataCardView(trip: trip, selectedChannel: $selectedChannel, channels: channels, isImperial: isImperial)
                                     }
                                     .padding(.bottom, 12)
                                 }
@@ -73,7 +73,7 @@ struct TripDetailView: View {
                                     locationTimelineCard(accent: accent)
                                     statGrid(accent: accent)
                                     ConsumptionCardView(trip: trip)
-                                    OBDDataCardView(trip: trip, selectedChannel: $selectedChannel, channels: channels)
+                                    OBDDataCardView(trip: trip, selectedChannel: $selectedChannel, channels: channels, isImperial: isImperial)
                                 }
                                 .padding(.horizontal, 12)
                                 .padding(.bottom, 12)
@@ -130,7 +130,7 @@ struct TripDetailView: View {
             Text(vehicleTitle)
                 .font(CSTheme.textFont(size: 13.5, weight: .medium))
                 .foregroundColor(CSTheme.textSecondary)
-            Text("\(dateStr) at \(startStr) – \(endStr)")
+            Text("\(dateStr) at \(startStr) – \(endStr) (\(formatDuration(trip.durationSeconds)))")
                 .font(CSTheme.textFont(size: 12, weight: .regular))
                 .foregroundColor(CSTheme.textSecondary)
         }
@@ -171,7 +171,7 @@ struct TripDetailView: View {
                 title: trip.endPlace,
                 coordinates: endCoord,
                 time: trip.endTime,
-                icon: "flag.checkered",
+                icon: "flag.fill",
                 color: accent
             )
         }
@@ -186,8 +186,6 @@ struct TripDetailView: View {
         return LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
             statTile(icon: "clock", label: "Duration", value: formatDuration(trip.drivingSeconds), accent: accent)
             statTile(icon: "gauge", label: "Avg Speed", value: String(format: "%.0f %@", trip.avgSpeedKmh * speedScale, speedUnit), accent: accent)
-            statTile(icon: "speedometer", label: "Top Speed", value: String(format: "%.0f %@", trip.maxSpeedKmh * speedScale, speedUnit), accent: accent)
-            statTile(icon: "waveform.path.ecg", label: "Max RPM", value: String(format: "%.0f rpm", trip.maxRPM), accent: accent)
             statTile(icon: "exclamationmark.triangle", label: "Harsh Brakes", value: "\(trip.harshBrakingCount)", accent: accent)
             statTile(icon: "bolt.fill", label: "Rapid Accels", value: "\(trip.rapidAccelCount)", accent: accent)
             statTile(icon: "pause.circle", label: "Stops", value: "\(trip.stopsCount)", accent: accent)

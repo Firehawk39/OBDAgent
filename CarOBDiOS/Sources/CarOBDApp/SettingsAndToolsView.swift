@@ -257,12 +257,12 @@ private struct UnitsSettingsPage: View {
                         Slider(
                             value: Binding(
                                 get: { vm.settings.fuelCalibrationFactor },
-                                set: { v in vm.updateSettings { $0.fuelCalibrationFactor = min(max(v, 0.85), 1.15) } }
+                                set: { v in vm.updateSettings { $0.fuelCalibrationFactor = min(max(v, 0.75), 1.35) } }
                             ),
-                            in: 0.85...1.15,
+                            in: 0.75...1.35,
                             step: 0.01
                         )
-                        Text("Scales fuel flow rate (L/h) to match the car's MID. Raise toward 1.15x if km/L reads high vs the cluster, lower toward 0.85x if km/L reads low. 1.00x uses the empirical model.")
+                        Text("Scales fuel flow rate (L/h) to match the car's MID. Raise toward 1.35x if km/L reads high vs the cluster, lower toward 0.75x if km/L reads low. 1.00x uses the empirical model.")
                             .font(CSTheme.textFont(size: 12, weight: .regular))
                             .foregroundColor(CSTheme.textSecondary)
                     }

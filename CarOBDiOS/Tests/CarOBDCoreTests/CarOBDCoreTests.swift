@@ -500,11 +500,11 @@ final class CarOBDCoreTests: XCTestCase {
     func testFuelCalibrationFactorClampsOnDecode() throws {
         let json = Data(#"{"fuelCalibrationFactor": 2.0}"#.utf8)
         let high = try JSONDecoder().decode(AppSettings.self, from: json)
-        XCTAssertEqual(high.fuelCalibrationFactor, 1.15, accuracy: 1e-9)
+        XCTAssertEqual(high.fuelCalibrationFactor, 1.35, accuracy: 1e-9)
 
         let lowJSON = Data(#"{"fuelCalibrationFactor": 0.1}"#.utf8)
         let low = try JSONDecoder().decode(AppSettings.self, from: lowJSON)
-        XCTAssertEqual(low.fuelCalibrationFactor, 0.85, accuracy: 1e-9)
+        XCTAssertEqual(low.fuelCalibrationFactor, 0.75, accuracy: 1e-9)
 
         let missing = try JSONDecoder().decode(AppSettings.self, from: Data("{}".utf8))
         XCTAssertEqual(missing.fuelCalibrationFactor, 1.0, accuracy: 1e-9)

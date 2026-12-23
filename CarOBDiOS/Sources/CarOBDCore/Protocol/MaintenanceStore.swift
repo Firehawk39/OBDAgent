@@ -172,13 +172,11 @@ public enum MaintenanceStore {
 
     public static func load(from url: URL? = nil) -> [MaintenanceItem] {
         let target = url ?? defaultURL
-        if let data = try? Data(contentsOf: target),
-           let decoded = try? JSONDecoder().decode([MaintenanceItem].self, from: data) {
-            return decoded
+        guard let data = try? Data(contentsOf: target),
+              let decoded = try? JSONDecoder().decode([MaintenanceItem].self, from: data) else {
+            return []
         }
-        let seeded = defaultItems()
-        save(seeded, to: target)
-        return seeded
+        return decoded
     }
 
     public static func save(_ items: [MaintenanceItem], to url: URL? = nil) {

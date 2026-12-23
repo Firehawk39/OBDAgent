@@ -17,7 +17,7 @@ struct CarOBDApp: App {
     static func applyNavBarAppearance(light: Bool, accentIndex: Int = AccentColorPreset.savedAccentIndex) {
         let appearance = UINavigationBarAppearance()
         appearance.configureWithOpaqueBackground()
-        let accentUI = (AccentColorPreset(rawValue: accentIndex) ?? .electricCyan).uiColor
+        let accentUI = (AccentColorPreset(rawValue: accentIndex) ?? .performanceRed).uiColor
         let titleColor = light ? UIColor(red: 0.08, green: 0.10, blue: 0.14, alpha: 1.0) : UIColor.white
         let headFont = UIFont(name: "HyundaiSansHeadOffice-Bold", size: 17) ?? UIFont.boldSystemFont(ofSize: 17)
         let largeHeadFont = UIFont(name: "HyundaiSansHeadOffice-Bold", size: 32) ?? UIFont.boldSystemFont(ofSize: 32)
@@ -1546,6 +1546,9 @@ final class OBDViewModel: ObservableObject, MCPToolDelegate {
             gpsManager.setEnabled(true)
         }
         AppLogger.shared.info(.app, "Trip started (gpsEnabled=\(gpsEnabled), auth=\(gpsManager.authorizationStatus.rawValue), bg=\(settings.backgroundLoggingEnabled))")
+        if settings.recordAllSensors && !isRecordingCSV {
+            startCSVRecording()
+        }
         activeTrip.start(at: Date(), startPlace: "Start")
         objectWillChange.send()
         if let coord = gpsManager.latestCoordinate {
@@ -1560,6 +1563,9 @@ final class OBDViewModel: ObservableObject, MCPToolDelegate {
 
     func finishAndSaveTrip() {
         guard activeTrip.isActive else { return }
+        if isRecordingCSV && settings.recordAllSensors {
+            stopCSVRecording()
+        }
         let lastCoord = gpsManager.latestCoordinate
         let price = calculatedEngine.fuelPricePerLiter
         guard let record = activeTrip.finish(at: Date(), fuelPricePerLiter: price) else {
@@ -1610,7 +1616,7 @@ final class OBDViewModel: ObservableObject, MCPToolDelegate {
         if let firstFuel = fuelLogs.first, firstFuel.odometerKm > 0 {
             return max(manualOdometerKm, firstFuel.odometerKm)
         }
-        return manualOdometerKm > 0 ? manualOdometerKm : 15000
+        return max(0, manualOdometerKm)
     }
 
     func updateManualOdometer(_ km: Double) {
@@ -1717,6 +1723,29 @@ final class OBDViewModel: ObservableObject, MCPToolDelegate {
             return url
         }
         return nil
+    }
+
+    func savedRecordingURLs() -> [URL] {
+        let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first
+            ?? FileManager.default.temporaryDirectory
+        let candidates = [docs, docs.appendingPathComponent("CarOBD/Recordings", isDirectory: true)]
+        var urls: [URL] = []
+        for dir in candidates {
+            guard let items = try? FileManager.default.contentsOfDirectory(
+                at: dir,
+                includingPropertiesForKeys: [.contentModificationDateKey],
+                options: [.skipsHiddenFiles]
+            ) else { continue }
+            urls.append(contentsOf: items.filter {
+                let ext = $0.pathExtension.lowercased()
+                return ext == "csv" || ext == "gpx"
+            })
+        }
+        return urls.sorted {
+            let d1 = (try? $0.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
+            let d2 = (try? $1.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
+            return d1 > d2
+        }
     }
 
     func exportDashboardJSONFileURL() -> URL? {

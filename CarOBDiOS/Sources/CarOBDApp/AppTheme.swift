@@ -1,7 +1,7 @@
 import SwiftUI
 
 private struct CarOBDThemeStampKey: EnvironmentKey {
-    static let defaultValue = 0
+    static let defaultValue = AccentColorPreset.performanceRed.rawValue
 }
 
 extension EnvironmentValues {
@@ -17,12 +17,12 @@ extension EnvironmentValues {
 /// their stored inputs (title/value) do not change, so without this dependency
 /// SwiftUI would skip them and the old accent would linger until a page rebuild.
 func csAccentColor(for stamp: Int) -> Color {
-    (AccentColorPreset(rawValue: stamp % 100) ?? .electricCyan).color
+    (AccentColorPreset(rawValue: stamp % 100) ?? .performanceRed).color
 }
 
 /// Returns black or white text with high contrast against the active accent fill.
 func csAccentForeground(for stamp: Int) -> Color {
-    (AccentColorPreset(rawValue: stamp % 100) ?? .electricCyan).foregroundOnAccent
+    (AccentColorPreset(rawValue: stamp % 100) ?? .performanceRed).foregroundOnAccent
 }
 
 extension AccentColorPreset {
@@ -91,7 +91,7 @@ enum AccentColorPreset: Int, CaseIterable, Identifiable {
     }
 
     static var savedAccentIndex: Int {
-        (UserDefaults.standard.object(forKey: "CarOBD.AccentIndex") as? Int) ?? AccentColorPreset.electricCyan.rawValue
+        (UserDefaults.standard.object(forKey: "CarOBD.AccentIndex") as? Int) ?? AccentColorPreset.performanceRed.rawValue
     }
 }
 
@@ -122,7 +122,7 @@ enum CSTheme {
     // Core OLED + Customizable Accent Infotainment Palette
     static var brandBlue: Color { amber }
     static var amber: Color {
-        (AccentColorPreset(rawValue: accentIndex) ?? .electricCyan).color
+        (AccentColorPreset(rawValue: accentIndex) ?? .performanceRed).color
     }
     static var amberSoft: Color {
         amber.opacity(0.16)
@@ -255,7 +255,7 @@ struct CSCardModifier: ViewModifier {
     @Environment(\.carobdThemeStamp) private var themeStamp
 
     func body(content: Content) -> some View {
-        let accent = (AccentColorPreset(rawValue: themeStamp % 100) ?? .electricCyan).color
+        let accent = (AccentColorPreset(rawValue: themeStamp % 100) ?? .performanceRed).color
         let isLight = themeStamp >= 100
         let resolvedBg = backgroundColor ?? (isLight ? Color.white : Color(red: 0.03, green: 0.035, blue: 0.05))
         return content

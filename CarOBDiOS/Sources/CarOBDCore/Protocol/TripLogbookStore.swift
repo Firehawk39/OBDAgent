@@ -220,6 +220,8 @@ public struct ActiveTripTracker: Sendable {
     private var lastTelemetrySampleTime: Date?
     private var telemetrySampleIntervalSec: Double = 2.0
     private var lastAcceptedRPM: Double?
+    private var lastAcceptedCoolantC: Double?
+    private var lastAcceptedThrottlePct: Double?
     private var pendingPeakSpeed: Double?
     private var pendingPeakRPM: Double?
 
@@ -305,11 +307,18 @@ public struct ActiveTripTracker: Sendable {
         if let c = coolantC, c.isFinite, c >= -40.0, c <= 145.0 { maxCoolantC = max(maxCoolantC, c) }
         if let o = oilTempC, o.isFinite, o >= -40.0, o <= 165.0 { maxOilTempC = max(maxOilTempC, o) }
 
-        if let alt = altitudeMeters {
-            if let prevAlt = lastAltitude, alt > prevAlt && (alt - prevAlt) < 50.0 {
-                elevationGainMeters += (alt - prevAlt)
+        if let alt = altitudeMeters, alt.isFinite {
+            if let prevAlt = lastAltitude {
+                let delta = alt - prevAlt
+                if delta >= 2.5 && delta < 50.0 {
+                    elevationGainMeters += delta
+                    lastAltitude = alt
+                } else if delta <= -2.5 {
+                    lastAltitude = alt
+                }
+            } else {
+                lastAltitude = alt
             }
-            lastAltitude = alt
         }
 
         if let prev = lastUpdate {
@@ -381,8 +390,14 @@ public struct ActiveTripTracker: Sendable {
         if let start = startTime {
             let isNewPeak = maxSpeedKmh > speedBeforeUpdate || maxRPM > rpmBeforeUpdate
             let shouldSample = lastTelemetrySampleTime.map { timestamp.timeIntervalSince($0) >= telemetrySampleIntervalSec } ?? true
-            let validCoolant = coolantC.flatMap { ($0.isFinite && $0 >= -40.0 && $0 <= 145.0) ? $0 : nil }
-            let validThrottle = throttlePct.flatMap { ($0.isFinite && $0 >= 0.0 && $0 <= 100.0) ? $0 : nil }
+            if let c = coolantC, c.isFinite, c >= -40.0, c <= 145.0 {
+                lastAcceptedCoolantC = c
+            }
+            if let t = throttlePct, t.isFinite, t >= 0.0, t <= 100.0 {
+                lastAcceptedThrottlePct = t
+            }
+            let effectiveCoolant = lastAcceptedCoolantC ?? 0
+            let effectiveThrottle = lastAcceptedThrottlePct ?? 0
             let offsetSec = max(0, timestamp.timeIntervalSince(start))
 
             if shouldSample {
@@ -393,8 +408,8 @@ public struct ActiveTripTracker: Sendable {
                     timeOffsetSec: offsetSec,
                     speedKmh: speed,
                     rpm: sanitizedRPM ?? 0,
-                    throttlePct: validThrottle ?? 0,
-                    coolantC: validCoolant ?? 0
+                    throttlePct: effectiveThrottle,
+                    coolantC: effectiveCoolant
                 ))
                 lastTelemetrySampleTime = timestamp
             } else if isNewPeak, let lastIdx = telemetryPoints.indices.last {
@@ -403,8 +418,8 @@ public struct ActiveTripTracker: Sendable {
                     timeOffsetSec: offsetSec,
                     speedKmh: max(prev.speedKmh, speed),
                     rpm: max(prev.rpm, sanitizedRPM ?? 0),
-                    throttlePct: max(prev.throttlePct, validThrottle ?? 0),
-                    coolantC: max(prev.coolantC, validCoolant ?? 0)
+                    throttlePct: max(prev.throttlePct, effectiveThrottle),
+                    coolantC: max(prev.coolantC, effectiveCoolant)
                 )
             }
         }
@@ -447,8 +462,9 @@ public struct ActiveTripTracker: Sendable {
         guard isActive, let start = startTime else { return nil }
         isActive = false
         if let e = endPlace, !e.isEmpty { self.endPlace = e }
-        let totalSecs = max(1.0, timestamp.timeIntervalSince(start))
-        let avgSpd = distanceKm / (totalSecs / 3600.0)
+        let activeSecs = drivingSeconds + idleSeconds
+        let avgDenomSecs = activeSecs >= 1.0 ? activeSecs : max(1.0, timestamp.timeIntervalSince(start))
+        let avgSpd = distanceKm / (avgDenomSecs / 3600.0)
         return TripRecord(
             id: UUID(),
             startTime: start,

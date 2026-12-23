@@ -6,6 +6,7 @@ struct OBDDataCardView: View {
     let trip: TripRecord
     @Binding var selectedChannel: Int
     let channels: [String]
+    var isImperial: Bool = false
     
     var body: some View {
         let accent = csAccentColor(for: themeStamp)
@@ -26,6 +27,9 @@ struct OBDDataCardView: View {
         
         VStack(alignment: .leading, spacing: 10) {
             HStack {
+                Label("OBD Data", systemImage: "waveform.path.ecg")
+                    .font(CSTheme.textFont(size: 14, weight: .bold))
+                    .foregroundColor(CSTheme.textPrimary)
                 Spacer()
                 Text(trip.telemetryPoints.isEmpty ? "Summary" : "Time Series")
                     .font(CSTheme.textFont(size: 10.5, weight: .bold))
@@ -120,7 +124,7 @@ struct OBDDataCardView: View {
 
     private func seriesValues(for idx: Int) -> [Double] {
         switch idx {
-        case 0: return trip.telemetryPoints.map(\.speedKmh)
+        case 0: return trip.telemetryPoints.map { $0.speedKmh * (isImperial ? 0.621371 : 1.0) }
         case 1: return trip.telemetryPoints.map(\.rpm)
         case 2: return trip.telemetryPoints.map(\.throttlePct)
         default: return trip.telemetryPoints.map(\.coolantC)
@@ -129,7 +133,7 @@ struct OBDDataCardView: View {
     
     private func channelUnit(for idx: Int) -> String {
         switch idx {
-        case 0: return "km/h"
+        case 0: return isImperial ? "mph" : "km/h"
         case 1: return "rpm"
         case 2: return "%"
         default: return "°C"
@@ -138,9 +142,9 @@ struct OBDDataCardView: View {
     
     private func fallbackPeak(for idx: Int) -> Double {
         switch idx {
-        case 0: return trip.maxSpeedKmh
+        case 0: return isImperial ? trip.maxSpeedKmh * 0.621371 : trip.maxSpeedKmh
         case 1: return trip.maxRPM
-        case 2: return 100
+        case 2: return 0
         default: return trip.maxCoolantC
         }
     }

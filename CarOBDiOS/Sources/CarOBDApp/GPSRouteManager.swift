@@ -316,6 +316,7 @@ struct RouteMapUIView: UIViewRepresentable {
         context.coordinator.maxSpeedKmh = maxSpeedKmh
         context.coordinator.startTitle = startTitle
         context.coordinator.endTitle = endTitle
+        context.coordinator.routeMapPoints = coordinates.map { MKMapPoint($0) }
         context.coordinator.stopReveal()
 
         map.removeOverlays(map.overlays)
@@ -354,6 +355,7 @@ struct RouteMapUIView: UIViewRepresentable {
         var maxSpeedKmh: Double = 0
         var startTitle: String = "Start"
         var endTitle: String = "End"
+        var routeMapPoints: [MKMapPoint] = []
         private weak var activeRenderer: SpeedGradientPolylineRenderer?
         private var displayLink: CADisplayLink?
         private var revealStartTime: CFTimeInterval?
@@ -404,7 +406,7 @@ struct RouteMapUIView: UIViewRepresentable {
             guard let poly = overlay as? MKPolyline else { return MKOverlayRenderer(overlay: overlay) }
             let rawPts = poly.points()
             let pts = Array(UnsafeBufferPointer(start: rawPts, count: poly.pointCount))
-            let accent = (AccentColorPreset(rawValue: CSTheme.accentIndex) ?? .electricCyan).uiColor
+            let accent = (AccentColorPreset(rawValue: CSTheme.accentIndex) ?? .performanceRed).uiColor
             let initialDot: CGFloat? = (displayLink != nil && pts.count >= 2) ? 0.0 : nil
             let renderer = SpeedGradientPolylineRenderer(
                 polyline: poly,
@@ -420,6 +422,66 @@ struct RouteMapUIView: UIViewRepresentable {
             return renderer
         }
 
+        private enum LabelSide {
+            case above, below, leading, trailing
+        }
+
+        private func bestLabelSide(isStart: Bool) -> LabelSide {
+            guard routeMapPoints.count >= 2 else { return isStart ? .above : .below }
+            let anchor = isStart ? routeMapPoints[0] : routeMapPoints[routeMapPoints.count - 1]
+            let sliceCount = min(40, routeMapPoints.count - 1)
+            let nearby: ArraySlice<MKMapPoint> = isStart
+                ? routeMapPoints[1...sliceCount]
+                : routeMapPoints[(routeMapPoints.count - 1 - sliceCount)..<(routeMapPoints.count - 1)]
+
+            // Compute route bounding-box center so ties favor pointing outward.
+            var minX = routeMapPoints[0].x, maxX = routeMapPoints[0].x
+            var minY = routeMapPoints[0].y, maxY = routeMapPoints[0].y
+            for p in routeMapPoints {
+                if p.x < minX { minX = p.x }
+                if p.x > maxX { maxX = p.x }
+                if p.y < minY { minY = p.y }
+                if p.y > maxY { maxY = p.y }
+            }
+            let cx = (minX + maxX) / 2, cy = (minY + maxY) / 2
+            let outX = anchor.x - cx, outY = anchor.y - cy
+            let outLen = max(1e-6, hypot(outX, outY))
+
+            let candidates: [(LabelSide, Double, Double, Double)] = [
+                (.below, 0, 1, 0.04),
+                (.above, 0, -1, 0.03),
+                (.trailing, 1, 0, 0.0),
+                (.leading, -1, 0, 0.0)
+            ]
+
+            var bestSide: LabelSide = isStart ? .above : .below
+            var bestScore = -Double.infinity
+            for (side, dx, dy, layoutBias) in candidates {
+                // Penalize route segments heading into this candidate direction.
+                var maxAlignment = 0.0
+                var avgAlignment = 0.0
+                var n = 0.0
+                for p in nearby {
+                    let vx = p.x - anchor.x
+                    let vy = p.y - anchor.y
+                    let dist = hypot(vx, vy)
+                    guard dist > 1e-6 else { continue }
+                    let dot = (vx * dx + vy * dy) / dist
+                    if dot > maxAlignment { maxAlignment = dot }
+                    avgAlignment += max(0, dot)
+                    n += 1
+                }
+                let meanPos = n > 0 ? avgAlignment / n : 0
+                let outward = (outX * dx + outY * dy) / outLen
+                let score = -(maxAlignment * 0.65 + meanPos * 0.35) + outward * 0.25 + layoutBias
+                if score > bestScore {
+                    bestScore = score
+                    bestSide = side
+                }
+            }
+            return bestSide
+        }
+
         func mapView(_ mapView: MKMapView, viewFor annotation: MKAnnotation) -> MKAnnotationView? {
             guard let endpoint = annotation as? TripEndpointAnnotation else { return nil }
             let reuseID = endpoint.isStart ? "CS_TRIP_START" : "CS_TRIP_END"
@@ -427,31 +489,63 @@ struct RouteMapUIView: UIViewRepresentable {
             view.frame = CGRect(x: 0, y: 0, width: 28, height: 28)
             view.centerOffset = .zero
             view.image = Self.endpointImage(isStart: endpoint.isStart)
-            
-            let label = UILabel()
-            label.text = endpoint.title
-            label.font = .systemFont(ofSize: 9.5, weight: .semibold)
-            label.textColor = .white
-            label.textAlignment = .center
-            label.backgroundColor = UIColor.black.withAlphaComponent(0.55)
-            label.layer.cornerRadius = 4
-            label.layer.masksToBounds = true
-            label.numberOfLines = 1
-            label.translatesAutoresizingMaskIntoConstraints = false
-            view.addSubview(label)
-            NSLayoutConstraint.activate([
-                label.centerXAnchor.constraint(equalTo: view.centerXAnchor),
-                label.topAnchor.constraint(equalTo: view.bottomAnchor, constant: 2),
-                label.widthAnchor.constraint(lessThanOrEqualToConstant: 150),
-                label.heightAnchor.constraint(equalToConstant: 16)
-            ])
+            view.canShowCallout = true
+
+            if let text = endpoint.title, !text.isEmpty {
+                let container = UIView()
+                container.backgroundColor = UIColor.black.withAlphaComponent(0.68)
+                container.layer.cornerRadius = 5
+                container.layer.masksToBounds = true
+                container.translatesAutoresizingMaskIntoConstraints = false
+
+                let label = UILabel()
+                label.text = text
+                label.font = .systemFont(ofSize: 9.5, weight: .semibold)
+                label.textColor = .white
+                label.lineBreakMode = .byTruncatingTail
+                label.numberOfLines = 1
+                label.translatesAutoresizingMaskIntoConstraints = false
+                container.addSubview(label)
+                view.addSubview(container)
+
+                NSLayoutConstraint.activate([
+                    label.leadingAnchor.constraint(equalTo: container.leadingAnchor, constant: 5),
+                    label.trailingAnchor.constraint(equalTo: container.trailingAnchor, constant: -5),
+                    label.topAnchor.constraint(equalTo: container.topAnchor, constant: 2),
+                    label.bottomAnchor.constraint(equalTo: container.bottomAnchor, constant: -2),
+                    container.widthAnchor.constraint(lessThanOrEqualToConstant: 140)
+                ])
+
+                switch bestLabelSide(isStart: endpoint.isStart) {
+                case .above:
+                    NSLayoutConstraint.activate([
+                        container.centerXAnchor.constraint(equalTo: view.centerXAnchor),
+                        container.bottomAnchor.constraint(equalTo: view.topAnchor, constant: -4)
+                    ])
+                case .below:
+                    NSLayoutConstraint.activate([
+                        container.centerXAnchor.constraint(equalTo: view.centerXAnchor),
+                        container.topAnchor.constraint(equalTo: view.bottomAnchor, constant: 4)
+                    ])
+                case .leading:
+                    NSLayoutConstraint.activate([
+                        container.centerYAnchor.constraint(equalTo: view.centerYAnchor),
+                        container.trailingAnchor.constraint(equalTo: view.leadingAnchor, constant: -4)
+                    ])
+                case .trailing:
+                    NSLayoutConstraint.activate([
+                        container.centerYAnchor.constraint(equalTo: view.centerYAnchor),
+                        container.leadingAnchor.constraint(equalTo: view.trailingAnchor, constant: 4)
+                    ])
+                }
+            }
             return view
         }
 
         static func endpointImage(isStart: Bool) -> UIImage {
             let size = CGSize(width: 28, height: 28)
             let fill: UIColor = isStart ? .systemGreen : .systemRed
-            let symbolName = isStart ? "mappin" : "flag.checkered"
+            let symbolName = isStart ? "mappin" : "flag.fill"
             let symbolConfig = UIImage.SymbolConfiguration(pointSize: 12, weight: .bold)
             let symbol = UIImage(systemName: symbolName, withConfiguration: symbolConfig)?
                 .withTintColor(.white, renderingMode: .alwaysOriginal)

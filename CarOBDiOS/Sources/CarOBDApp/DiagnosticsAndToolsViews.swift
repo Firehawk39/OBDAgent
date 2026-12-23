@@ -737,6 +737,22 @@ struct DataRecordingView: View {
                             .font(CSTheme.textFont(size: 13, weight: .semibold))
                             .foregroundColor(CSTheme.cyanAccent)
                         }
+                        let pastFiles = vm.savedRecordingURLs()
+                        if !pastFiles.isEmpty {
+                            Divider()
+                            Text("Saved Recordings (\(pastFiles.count))")
+                                .font(CSTheme.textFont(size: 12, weight: .bold))
+                                .foregroundColor(CSTheme.textSecondary)
+                            ForEach(pastFiles.prefix(15), id: \.path) { fileURL in
+                                Button("Share \(fileURL.lastPathComponent)") {
+                                    shareURL = fileURL
+                                    showShare = true
+                                }
+                                .font(CSTheme.textFont(size: 12.5, weight: .medium))
+                                .foregroundColor(CSTheme.cyanAccent)
+                                .lineLimit(1)
+                            }
+                        }
                     }
                     .padding(12)
                     .csCard()
